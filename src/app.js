@@ -383,7 +383,7 @@
     out += '<div class="list" id="projlist">' + (list.length ? list.map(function (m) {
       var name = m.project || 'Без проекта', pct = m.margin == null ? null : Math.round(m.margin * 100), noIncome = m.income === 0 && m.expense > 0;
       var doneMeta = S.meta.projects[m.project || ''], isDone = doneMeta && doneMeta.status === 'done';
-      return '<button type="button" class="op glass" data-act="openproject" data-p="' + esc(m.project || '__none__') + '" style="' + (noIncome ? 'border-color:var(--neg)' : '') + '"><div style="flex:1;min-width:0"><div class="t">' + esc(name) + (isDone ? ' <span class="pill">завершён</span>' : '') + '</div><div class="s num">приход ' + money(m.income) + ', расход ' + money(m.expense) + (noIncome ? ' · приход не внесён?' : '') + '</div>' + (pct != null && pct > 0 ? '<div class="track"><div class="fill" style="width:' + Math.min(100, pct) + '%"></div></div>' : '') + '</div><div style="text-align:right"><div class="t num ' + (m.profit < 0 ? 'neg' : '') + '">' + money(m.profit) + '</div><div class="s">' + (pct == null ? 'нет данных' : pct + '%') + '</div></div></button>';
+      return projectCardWithTask(m.project, '<button type="button" class="op glass" data-act="openproject" data-p="' + esc(m.project || '__none__') + '" style="' + (noIncome ? 'border-color:var(--neg)' : '') + '"><div style="flex:1;min-width:0"><div class="t">' + esc(name) + (isDone ? ' <span class="pill">завершён</span>' : '') + '</div><div class="s num">приход ' + money(m.income) + ', расход ' + money(m.expense) + (noIncome ? ' · приход не внесён?' : '') + '</div>' + (pct != null && pct > 0 ? '<div class="track"><div class="fill" style="width:' + Math.min(100, pct) + '%"></div></div>' : '') + '</div><div style="text-align:right"><div class="t num ' + (m.profit < 0 ? 'neg' : '') + '">' + money(m.profit) + '</div><div class="s">' + (pct == null ? 'нет данных' : pct + '%') + '</div></div></button>');
     }).join('') : '<div class="glass mu" style="padding:18px;text-align:center">Проектов пока нет</div>') + '</div>';
     return out + projectTrashHtml();
   }
@@ -812,6 +812,15 @@
     if (task) tkDrop(task, z.getAttribute('data-tzone')); else if (lead) ldDrop(lead, +z.getAttribute('data-lstage')); else crmDrop(key, +z.getAttribute('data-stage'));
   }
   function crmTile(c) {
+    return projectCardWithTask(c.key, crmTileButton(c));
+  }
+  function projectCardWithTask(key, card) {
+    if (!key) return card;
+    var label = 'Добавить задачу в проект «' + key + '»';
+    var add = '<button type="button" class="iconbtn main task-add-compact" data-act="tk-new" data-ot="project" data-ok="' + esc(key) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + svg('plus', 18) + '</button>';
+    return '<div class="project-card-actions">' + card + add + '</div>';
+  }
+  function crmTileButton(c) {
     if (c.closed) {
       return '<button type="button" class="kcard glass" data-act="openproject" data-p="' + esc(c.key) + '" data-key="' + esc(c.key) + '"' + (DESK ? ' draggable="true"' : '') + '><span class="kt">' + esc(c.key) + '</span><span class="tiny mu num">закрыт ' + esc(ruDate(c.doneAt)) + '</span>' +
         (c.net == null ? '<span class="tiny mu">итог не сохранён</span>' : '<span class="tiny num bold ' + (c.net < 0 ? 'neg' : 'pos') + '">чистая прибыль ' + money(c.net) + '</span>') + '</button>';
@@ -1467,16 +1476,17 @@
   function viewTasks() {
     var m = S.taskMode, Z = KC.TASKS.ZONES;
     var b = KC.tasksBoard(S.meta.tasks, Object.assign(tkNowOpts(), { zone: m === 'board' ? 'all' : S.taskZone, status: m === 'done' ? 'done' : 'open', query: S.taskQuery }));
-    var out = '<div class="row between"><div class="h2" style="margin:0">Задачи</div><button type="button" class="iconbtn glass" data-act="theme" aria-label="Сменить тему">' + svg(S.theme === 'dark' ? 'sun' : 'moon') + '</button></div>';
+    var out = '<div class="row between"><div class="row gap8"><div class="h2" style="margin:0">Задачи</div><button type="button" class="iconbtn main" data-act="tk-new" data-ot="" data-ok="" aria-label="Новая задача" title="Новая задача">' + svg('plus', 22) + '</button></div><button type="button" class="iconbtn glass" data-act="theme" aria-label="Сменить тему">' + svg(S.theme === 'dark' ? 'sun' : 'moon') + '</button></div>';
     out += '<div class="searchbox">' + svg('search', 18) + '<input id="tq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по задаче, описанию, карточке" value="' + esc(S.taskQuery) + '" autocomplete="off"></div>';
     out += '<div class="wsel" role="group" aria-label="Вид задач">' + [['board', 'Доска', b.openCount], ['list', 'Список', b.openCount], ['done', 'Выполненные', b.doneCount]].map(function (x) { return '<button type="button" class="chip ' + (m === x[0] ? 'on' : '') + '" data-act="tk-mode" data-v="' + x[0] + '">' + x[1] + ' · ' + x[2] + '</button>'; }).join('') + '</div>';
     if (m !== 'board') out += '<div class="wsel" role="group" aria-label="Зона">' + [['all', 'Все']].concat(Z.map(function (z) { return [z.id, z.name]; })).map(function (x) { return '<button type="button" class="chip ' + (S.taskZone === x[0] ? 'on' : '') + '" data-act="tk-zone" data-v="' + x[0] + '">' + esc(x[1]) + (m === 'done' ? '' : ' · ' + b.zoneCounts[x[0]]) + '</button>'; }).join('') + '</div>';
-    out += '<button type="button" class="btn main" data-act="tk-new" data-ot="" data-ok="">+ Новая задача</button>';
     var body;
     if (m === 'board') {
       body = '<div class="kb" id="kb">' + Z.map(function (z) {
         var cards = b.items.filter(function (c) { return c.zone === z.id; });
-        return '<section class="kcol" aria-label="' + esc(z.name) + '"><div class="kch"><b>' + esc(z.name) + '</b><span class="pill">' + cards.length + '</span></div><div class="kst" data-tzone="' + z.id + '">' + (cards.length ? cards.map(tkTile).join('') : '<div class="kempty">пусто' + (DESK ? ', перетащите сюда' : '') + '</div>') + '</div></section>';
+        var addLabel = 'Добавить задачу: ' + z.name;
+        var add = '<button type="button" class="iconbtn main task-add-compact" data-act="tk-new" data-zone="' + esc(z.id) + '" aria-label="' + esc(addLabel) + '" title="' + esc(addLabel) + '">' + svg('plus', 18) + '</button>';
+        return '<section class="kcol" aria-label="' + esc(z.name) + '"><div class="kch"><div class="row gap8"><b>' + esc(z.name) + '</b>' + add + '</div><span class="pill">' + cards.length + '</span></div><div class="kst" data-tzone="' + z.id + '">' + (cards.length ? cards.map(tkTile).join('') : '<div class="kempty">пусто' + (DESK ? ', перетащите сюда' : '') + '</div>') + '</div></section>';
       }).join('') + '</div><div class="tiny mu">' + (DESK ? 'Задачу можно перетащить в другую зону. ' : 'Зона меняется в самой задаче. ') + 'Выполненные задачи уходят с доски: они во вкладке «Выполненные» и в карточке проекта или лида с пометой «выполнена». Значок будильника появляется, когда наступило время напоминания, а задача не выполнена.</div>';
     } else {
       body = b.items.length ? '<div class="list">' + b.items.map(function (c) { return tkRow(c, true); }).join('') + '</div>' : '<div class="glass mu" style="padding:18px;text-align:center">' + (m === 'done' ? 'Выполненных задач нет' : 'Открытых задач нет') + '</div>';
@@ -1541,7 +1551,7 @@
     var c = S.tcard, now = KC.nowISO();
     if (a === 'tk-zone') { S.taskZone = t.getAttribute('data-v'); return render(); }
     if (a === 'tk-mode') { S.taskMode = t.getAttribute('data-v'); return render(); }
-    if (a === 'tk-new') { S.tcard = { id: null, isNew: true, draft: KC.newTask('', { ownerType: t.getAttribute('data-ot'), ownerKey: t.getAttribute('data-ok') }, now) }; return renderTCard(); }
+    if (a === 'tk-new') { S.tcard = { id: null, isNew: true, draft: KC.newTask('', { zone: t.getAttribute('data-zone'), ownerType: t.getAttribute('data-ot'), ownerKey: t.getAttribute('data-ok') }, now) }; return renderTCard(); }
     if (a === 'tk-open') { S.tcard = { id: t.getAttribute('data-id') }; return renderTCard(); }
     if (a === 'tk-close') { tkFlush(); S.tcard = null; renderTCard(); if (S.pcard) renderPCard(); if (S.lcard) renderLCard(); if (S.view === 'tasks') render(); return; }
     if (!c) return;

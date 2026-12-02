@@ -37,7 +37,7 @@ button{cursor:pointer}
 .chip{height:36px;padding:0 14px;border-radius:18px;border:1px solid var(--chipb);background:var(--chipoff);color:var(--tx);font-size:14px;white-space:nowrap}
 .chip.on{background:var(--chiponbg);border-color:var(--chiponb);color:var(--chipontx);font-weight:600}
 .btn{min-height:44px;border-radius:12px;border:1px solid var(--inputb);background:transparent;color:var(--tx);padding:0 16px;font-size:14px}
-.btn.main{border:0;background:linear-gradient(135deg,var(--acc1),var(--acc2));color:#fff;font-weight:600}
+.btn.main,.iconbtn.main{border:0;background:linear-gradient(135deg,var(--acc1),var(--acc2));color:#fff;font-weight:600}
 .btn.danger{border-color:var(--neg);color:var(--neg)}
 .btn.wide{width:100%}
 .input{width:100%;height:44px;border-radius:12px;border:1px solid var(--inputb);background:var(--inputbg);padding:0 12px;color:var(--tx);outline:none}
@@ -124,6 +124,10 @@ html{touch-action:manipulation;-webkit-text-size-adjust:100%}
 .kb{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px;-webkit-overflow-scrolling:touch;align-items:flex-start}
 .kcol{flex:0 0 min(88vw,320px);scroll-snap-align:start;display:flex;flex-direction:column;gap:10px}
 .kch{display:flex;align-items:center;justify-content:space-between;padding:0 4px;font-size:15px}
+.task-add-compact{width:32px;height:32px}
+.project-card-actions{position:relative;min-width:0}
+.project-card-actions>[data-act="openproject"]{padding-right:54px}
+.project-card-actions>.task-add-compact{position:absolute;top:8px;right:10px}
 .kst{display:flex;flex-direction:column;gap:8px;padding:8px;border-radius:16px;border:1px dashed var(--div);min-height:44px}
 .kst.over{border-color:var(--chiponb);background:var(--chiponbg)}
 .ksh{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--mu)}
