@@ -80,6 +80,13 @@ const settle = (p) => p.waitForTimeout(1800).then(() => p.evaluate(() => window.
   await A.page.click('.nav button[data-v="projects"]'); await A.page.click('button[data-act="projmode"][data-v="list"]');
   const pname = await A.page.locator('#projlist .op[data-p]:not([data-p="__none__"])').first().getAttribute('data-p');
   await A.page.locator('#projlist .op[data-p]:not([data-p="__none__"])').first().click();
+  const client = A.page.locator('#cf-client');
+  await client.fill('Тестовый клиент');
+  await client.evaluate(el => { el.setSelectionRange(2, 5); window.__projectRoot = document.querySelector('#main'); });
+  await A.page.waitForFunction(() => KCApp.S.sync.state === 'online' && document.querySelector('#main') !== window.__projectRoot);
+  const cursor = await client.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd]);
+  ok('project input keeps focus and selection after cloud sync', cursor[0] && cursor[1] === 2 && cursor[2] === 5, cursor);
+  ok('project field synced while focused', store.money_test_meta.state.projects.some(p => p.key === pname && p.f.client === 'Тестовый клиент'));
   await A.page.click('#pcard button[data-act="pc-done"]'); await A.page.click('#pcard button[data-act="pc-useperiod"]');
   await A.page.click('#pcard button[data-act="pc-calc2"]'); await A.page.click('#pcard button[data-act="pc-save"]'); await A.page.click('#pcard button[data-act="pc-close"]'); await settle(A.page);
   await B.page.reload(); await settle(B.page);

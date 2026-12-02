@@ -1606,7 +1606,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (r.autofill === 'suggested') p.push('<span class="pill warn">статья подставлена</span>');
     return p.join('');
   }
-  function opRow(r) {
+  function opRow(r, readOnly) {
     var tr = KC.isTransfer(r), amt = tr ? money(Math.abs(r.amount)) : money(r.amount, { sign: r.amount > 0 });
     var title = tr ? 'Перевод между счетами' : (r.article || 'Статья не указана');
     var sub = tr ? transferText(r) + (r.description ? ' · ' + r.description : '') : [r.counterparty, r.description].filter(Boolean).join(', ');
@@ -1619,14 +1619,16 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var desk = '<div class="c-date d-only">' + esc(dateTxt) + '</div><div class="c-amt d-only t num ' + cls + '">' + amt + '</div>' +
       '<div class="c-main d-only"><div class="t ' + (!tr && !r.article ? 'neg' : '') + '">' + esc(line1) + '</div><div class="s">' + esc(line2) + '</div><div class="tags">' + pills(r) + '</div></div>' +
       '<div class="c-cp d-only">' + esc(tr ? '' : r.counterparty || '') + '</div><div class="c-w d-only">' + esc(tr ? '' : wname(r.wallet)) + '</div>';
-    return '<button type="button" class="op row-op" data-act="edit" data-id="' + esc(r.id) + '">' + phone + '<div class="t num m-only ' + cls + '">' + amt + '</div>' + desk + '</button>';
+    var content = phone + '<div class="t num m-only ' + cls + '">' + amt + '</div>' + desk;
+    if (readOnly) return '<div class="op row-op">' + content + '</div>';
+    return '<button type="button" class="op row-op" data-act="edit" data-id="' + esc(r.id) + '">' + content + '</button>';
   }
   function listHtml() {
     var list = KC.filterRecords(S.records, filterOpts()), t = KC.today();
     if (!list.length) return '<div class="glass mu" style="padding:18px;text-align:center">' + (S.records.length ? 'Ничего не найдено' : 'Пока пусто') + '</div>';
     var head = '<div class="thead d-only"><div>Дата</div><div class="r">Сумма</div><div>Детали</div><div>Контрагент</div><div>Кошелёк</div></div>';
     return '<div class="tbl">' + head + KC.groupByDay(list).map(function (g) {
-      return '<div class="dayh">' + esc(KC.dayLabel(g.date, t)) + '</div>' + g.items.map(opRow).join('');
+      return '<div class="dayh">' + esc(KC.dayLabel(g.date, t)) + '</div>' + g.items.map(function (r) { return opRow(r); }).join('');
     }).join('') + '</div>';
   }
   function totalCard() {
@@ -1726,7 +1728,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     keys.sort(function (a, b) { return projects[b].trash.at.localeCompare(projects[a].trash.at) || a.localeCompare(b, 'ru'); });
     var body = '';
     if (open) body = keys.length ? keys.map(function (key) {
-      return '<div class="row between gap8 wrap"><span style="overflow-wrap:anywhere">' + esc(key) + '</span><button type="button" class="btn" data-act="project-restore" data-p="' + esc(key) + '">Восстановить</button></div>';
+      return '<div class="row between gap8 wrap"><button type="button" class="btn" style="flex:1;min-width:0;overflow-wrap:anywhere;text-align:left" data-act="project-trash-open" data-p="' + esc(key) + '">' + esc(key) + '</button><button type="button" class="btn" data-act="project-restore" data-p="' + esc(key) + '">Восстановить</button></div>';
     }).join('') : '<div class="small mu">Корзина пуста</div>';
     return '<section class="dec glass"><button type="button" class="btn wide" data-act="project-trash-toggle" aria-expanded="' + open + '" aria-controls="project-trash">Корзина (' + keys.length + ')</button><div id="project-trash"' + (open ? '' : ' hidden') + '>' + (open ? '<div class="list">' + body + '</div>' : '') + '</div></section>';
   }
@@ -1771,7 +1773,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var decs = S.decisions.filter(function (x) { return !x.resolvedAt; }).map(decisionHtml).filter(Boolean);
     out += '<div class="dayh">Нужно ваше решение: ' + decs.length + '</div>' + (decs.length ? decs.join('') : '<div class="glass mu small" style="padding:14px">Всё сверено, решений нет</div>');
     var un = KC.unpairedTransfers(S.records);
-    if (un.length) out += '<div class="dayh">Переводы без пары: ' + un.length + '</div><div class="list">' + un.map(opRow).join('') + '</div>';
+    if (un.length) out += '<div class="dayh">Переводы без пары: ' + un.length + '</div><div class="list">' + un.map(function (r) { return opRow(r); }).join('') + '</div>';
     return out;
   }
 
@@ -2059,7 +2061,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   var cfTimer = null, dragKey = null, dragLead = null, dragTask = null;
   function cfFlush() { if (cfTimer) { clearTimeout(cfTimer); cfTimer = null; persist(); } }
   function cfInput(k, el) {
-    var key = pkey(); if (!key) return;
+    var key = pkey(); if (!key || KC.projectInTrash(S.meta.projects[key])) return;
     S.meta.projects[key] = KC.crmSetField(S.meta.projects[key], k, el.value, KC.nowISO());
     var ms = S.pcard.missing || [], i = ms.indexOf(k);
     if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
@@ -2169,7 +2171,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     }).join('');
     return '<div class="kb" id="kb">' + cols + '</div><div class="tiny mu">' + (b.total ? 'В работе: ' + b.total + '. ' : 'Проектов в работе нет. ') + 'Закрытые проекты (' + b.done + ') лежат в колонке «Сдано»; перенос закрытого проекта на другую стадию возвращает его в работу. ' + (DESK ? 'Карточку можно перетащить на другую стадию. ' : 'Стадия меняется кнопками в карточке. ') + 'Проекты без стадии стоят на первой.</div>';
   }
-  function crmCardHtml(key, pm) {
+  function crmCardHtml(key, pm, readOnly) {
     if (!key) return '';
     pm = pm || { status: 'work' };
     var C = KC.CRM, st = KC.crmStage(pm), info = KC.crmStageInfo(st), done = pm.status === 'done', miss = (S.pcard && S.pcard.missing) || [], req = C.REQUIRED[st] || [];
@@ -2179,15 +2181,15 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var prev = st > C.FIRST ? '<button type="button" class="btn" data-act="pc-crm-prev">← ' + esc(KC.crmStageInfo(st - 1).name) + '</button>' : '';
     var next = st < C.LAST ? '<button type="button" class="btn main" data-act="pc-crm-next">' + esc(KC.crmStageInfo(st + 1).name) + ' →</button>' : '';
     var warn = miss.length ? '<div class="banner warn" role="alert">Чтобы перейти дальше, заполните: <b>' + miss.map(function (k) { return esc(KC.crmFieldLabel(k)); }).join(', ') + '</b>.<br><button type="button" class="linkbtn" data-act="pc-crm-force">Перенести без проверки полей (для старых проектов)</button></div>' : '';
-    var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between wrap gap8"><div class="bold" style="font-size:16px">Стадия: ' + esc(info.name) + '</div><span class="tiny mu">' + tnote + '</span></div>' + seg + (done ? '<div class="small mu">Проект завершён (итог сохранён). Перенос на другую стадию вернёт его в работу, итог пересчитается при следующем закрытии.</div>' : '') + '<div class="row gap8 wrap">' + prev + next + '</div>' + warn + '</div>';
+    var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between wrap gap8"><div class="bold" style="font-size:16px">Стадия: ' + esc(info.name) + '</div><span class="tiny mu">' + tnote + '</span></div>' + seg + (done ? '<div class="small mu">Проект завершён (итог сохранён). Перенос на другую стадию вернёт его в работу, итог пересчитается при следующем закрытии.</div>' : '') + (readOnly ? '' : '<div class="row gap8 wrap">' + prev + next + '</div>' + warn) + '</div>';
     var secs = C.FIELDS.map(function (sec) {
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
-        return '<label class="cflabel"><span>' + esc(fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '" type="' + fd[2] + '" value="' + esc(KC.crmField(pm, k)) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + ' autocomplete="off"></label>';
+        return '<label class="cflabel"><span>' + esc(fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '" type="' + fd[2] + '" value="' + esc(KC.crmField(pm, k)) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + ' autocomplete="off"></label>';
       }).join('') + '</div></div>';
     }).join('');
     var hist = (pm.hist || []).slice(0, 8).map(function (x) { return '<div class="small"><span class="mu">' + esc(ruDate(x.at)) + '</span> ' + esc(x.t) + '</div>'; }).join('');
-    return head + tasksBlock('project', key) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '');
+    return head + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '');
   }
 
   /* ---------- CRM: лиды ---------- */
@@ -2332,14 +2334,18 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (a === 'ld-back') { S.meta.leads[l.id] = KC.leadBack(l, now); addLog('lead', 'Лид «' + l.name + '» возвращён в воронку', ''); persist(); c.panel = ''; render(); return toast('Возвращено в воронку'); }
     if (a === 'ld-openproject') { var pk = l.projectKey; ldFlush(); S.lcard = null; renderLCard(); S.view = 'projects'; render(); return openProjectCard(pk); }
   }
-  function openProjectCard(name) { if (KC.projectInTrash(S.meta.projects[name])) return toast('Проект находится в корзине'); S.pcard = { project: name, step: 'view', custom: false, from: '', to: '', inc: {}, missing: [] }; renderPCard(); }
+  function openProjectCard(name, fromTrash) {
+    if (!fromTrash && KC.projectInTrash(S.meta.projects[name])) return toast('Проект находится в корзине');
+    S.pcard = { project: name, fromTrash: fromTrash, step: 'view', custom: false, from: '', to: '', inc: {}, missing: [] };
+    renderPCard();
+  }
   function incomeIds() { var ids = []; for (var k in S.pcard.inc) if (S.pcard.inc[k]) ids.push(k); return ids; }
   function calcOpts() { var p = S.pcard; return { from: p.from, to: p.to, mode: 'articles', fixedArticles: fixedNames(), incomeIds: incomeIds() }; }
   function initIncomes() { var p = S.pcard; p.inc = {}; KC.periodIncomes(S.records, p.from, p.to).forEach(function (r) { p.inc[r.id] = !!r.project; }); }
   function frow(label, val, cls, bold) { return '<div class="row between" style="padding:6px 0;border-top:1px solid var(--div);gap:12px"><span class="' + (bold ? 'bold' : '') + '">' + label + '</span><span class="num ' + (bold ? 'bold ' : '') + (cls || '') + '">' + val + '</span></div>'; }
   function cb(on) { return '<span class="cb ' + (on ? 'on' : '') + '" role="img" aria-label="' + (on ? 'отмечено' : 'не отмечено') + '">' + (on ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>' : '') + '</span>'; }
-  function pcView(key, title) {
-    var fx = fixedNames(), f = KC.projectFinance(S.records, key, fx), pm = S.meta.projects[key], done = pm && pm.status === 'done', ops = KC.projectOps(S.records, key), h = crmCardHtml(key, pm);
+  function pcView(key, readOnly) {
+    var fx = fixedNames(), f = KC.projectFinance(S.records, key, fx), pm = S.meta.projects[key], done = pm && pm.status === 'done', ops = KC.projectOps(S.records, key), h = crmCardHtml(key, pm, readOnly);
     h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:2px">Финансовый результат без постоянных расходов</div>' +
       frow('Поступления (факт)', money(f.income), 'pos') + frow('Переменные расходы (себестоимость)', money(-f.variable), 'neg') +
       frow('Прибыль до постоянных расходов', money(f.gross), f.gross < 0 ? 'neg' : '', true) + frow('Рентабельность до постоянных расходов', pct(f.margin)) +
@@ -2349,16 +2355,17 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       var w = f.variable ? Math.round(x.sum / f.variable * 100) : 0;
       return '<div style="padding:5px 0"><div class="row between small"><span>' + esc(x.article) + '</span><span class="num bold">' + money(x.sum) + '</span></div><div class="track"><div class="fill" style="width:' + w + '%"></div></div></div>';
     }).join('') + '</div>';
-    if (done) {
+    if (done && pm.result) {
       var r = pm.result;
       h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:2px">Итог завершённого проекта</div><div class="tiny mu">Закрыт ' + esc(ruDate(pm.doneAt)) + '. Период расчёта: ' + esc(ruDate(r.from)) + ' — ' + esc(ruDate(r.to)) + '. Доля заказа в поступлениях периода: ' + pct(r.share) + '.</div>' +
         frow('Поступления', money(r.income), 'pos') + frow('Переменные расходы', money(-r.variable), 'neg') + frow('Постоянные расходы на заказ', money(-r.fixedAllocated), 'neg') +
         frow('Чистая прибыль', money(r.net), r.net < 0 ? 'neg' : 'pos', true) + frow('Рентабельность', pct(r.netMargin)) +
-        '<div class="row gap8 wrap" style="margin-top:10px"><button type="button" class="btn" data-act="pc-done">Пересчитать</button><button type="button" class="btn" data-act="pc-reopen">Вернуть в работу</button></div></div>';
-    } else if (key) h += '<button type="button" class="btn main wide" data-act="pc-done">Проект завершён</button>';
-    h += '<button type="button" class="btn wide" data-act="pc-ops">Показать в операциях</button>';
-    h += '<div class="dayh">Операции проекта: ' + ops.length + '</div><div class="list">' + (ops.length ? ops.map(function (r) { return KC.isTransfer(r) ? '' : opRow(r); }).join('') : '<div class="glass mu small" style="padding:14px">Операций пока нет</div>') + '</div>';
-    if (key) h += '<button type="button" class="btn danger wide" data-act="pc-trash">Удалить карточку</button>';
+        (readOnly ? '' : '<div class="row gap8 wrap" style="margin-top:10px"><button type="button" class="btn" data-act="pc-done">Пересчитать</button><button type="button" class="btn" data-act="pc-reopen">Вернуть в работу</button></div>') + '</div>';
+    } else if (key && !readOnly) h += '<button type="button" class="btn main wide" data-act="pc-done">Проект завершён</button>';
+    if (!readOnly) h += '<button type="button" class="btn wide" data-act="pc-ops">Показать в операциях</button>';
+    h += '<div class="dayh">Операции проекта: ' + ops.length + '</div><div class="list">' + (ops.length ? ops.map(function (r) { return KC.isTransfer(r) ? '' : opRow(r, readOnly); }).join('') : '<div class="glass mu small" style="padding:14px">Операций пока нет</div>') + '</div>';
+    if (readOnly) h += '<button type="button" class="btn main wide" data-act="pc-restore">Восстановить карточку</button>';
+    else if (key) h += '<button type="button" class="btn danger wide" data-act="pc-trash">Удалить карточку</button>';
     return h;
   }
   function pcPeriod(key) {
@@ -2414,16 +2421,19 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   }
   function renderPCard() {
     var p = S.pcard, host = $('#pcard');
-    if (!p || KC.projectInTrash(S.meta.projects[pkey()])) { S.pcard = null; if (host) host.remove(); return; }
+    var inTrash = p && KC.projectInTrash(S.meta.projects[pkey()]);
+    if (!p || (inTrash && !p.fromTrash)) { S.pcard = null; if (host) host.remove(); return; }
     if (!host) { host = document.createElement('div'); host.id = 'pcard'; document.body.appendChild(host); }
     var key = pkey(), title = key || 'Без проекта', pm = S.meta.projects[key], done = pm && pm.status === 'done';
-    var body = p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, title);
+    var body = inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
-    host.innerHTML = '<div class="sheet" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done ? '' : 'warn') + '">' + (done ? 'завершён' : 'в работе') + '</span></div>' + body + '</div></div>';
+    host.innerHTML = '<div class="sheet" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done && !inTrash ? '' : 'warn') + '">' + (inTrash ? 'в корзине' : done ? 'завершён' : 'в работе') + '</span></div>' + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
   }
   function pcAction(a, t) {
     var p = S.pcard, key = pkey();
+    if (a === 'pc-restore') return setProjectTrash(key, false);
+    if (a !== 'pc-close' && KC.projectInTrash(S.meta.projects[key])) return;
     if (a === 'pc-crm-next' || a === 'pc-crm-prev' || a === 'pc-crm-force') {
       var cur = KC.crmStage(S.meta.projects[key]), to = a === 'pc-crm-prev' ? cur - 1 : cur + 1, rr = crmMoveTo(key, to, a === 'pc-crm-force');
       if (rr.missing) { p.missing = rr.missing; return renderPCard(); }
@@ -2764,17 +2774,20 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   function tkNowOpts() { return { today: KC.today(), nowLocal: KC.nowLocal(), leads: S.meta.leads }; }
   function tkDt(v) { return v ? ruDate(v) + (v.length > 10 ? ' ' + v.slice(11, 16) : '') : ''; }
   function tkAlarmIcon(c) { return c.alarm ? '<span class="tkalarm" role="img" aria-label="Напоминание сработало" title="Напоминание: ' + esc(tkDt(c.remind)) + '">' + svg('bell', 16) + '</span>' : ''; }
-  function tkRow(c, showOwner) {
+  function tkRow(c, showOwner, readOnly) {
     var meta = [];
     if (c.status === 'done') meta.push('<span class="pill">выполнена ' + esc(ruDate(c.doneAt)) + '</span>');
     else { meta.push('<span class="pill' + (c.zone === 'none' ? ' warn' : '') + '">' + esc(c.zoneName) + '</span>'); if (c.due) meta.push('<span class="' + (c.late ? 'neg bold' : 'mu') + '">срок ' + esc(ruDate(c.due)) + (c.late ? ' (просрочена)' : '') + '</span>'); }
     if (showOwner && c.owner) meta.push('<span class="mu">' + esc(c.owner) + '</span>');
-    return '<button type="button" class="op glass tkrow' + (c.status === 'done' ? ' tkdone' : '') + '" data-act="tk-open" data-id="' + esc(c.id) + '"><div style="flex:1;min-width:0"><div class="t">' + esc(c.title) + '</div><div class="s tkmeta">' + meta.join(' ') + '</div></div>' + tkAlarmIcon(c) + '</button>';
+    var cls = 'op glass tkrow' + (c.status === 'done' ? ' tkdone' : '');
+    var content = '<div style="flex:1;min-width:0"><div class="t">' + esc(c.title) + '</div><div class="s tkmeta">' + meta.join(' ') + '</div></div>' + tkAlarmIcon(c);
+    if (readOnly) return '<div class="' + cls + '">' + content + '</div>';
+    return '<button type="button" class="' + cls + '" data-act="tk-open" data-id="' + esc(c.id) + '">' + content + '</button>';
   }
-  function tasksBlock(type, key) {
+  function tasksBlock(type, key, readOnly) {
     var r = KC.tasksFor(S.meta.tasks, type, key, tkNowOpts());
-    return '<div class="glass" id="tkblock" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px"><div class="row between wrap gap8"><div class="bold">Задачи · ' + r.open.length + ' открытых' + (r.alarms ? ' ' + tkAlarmIcon({ alarm: true, remind: '' }) : '') + '</div><button type="button" class="btn" data-act="tk-new" data-ot="' + esc(type) + '" data-ok="' + esc(key) + '">+ Задача</button></div>' +
-      (r.list.length ? '<div class="list">' + r.list.map(function (c) { return tkRow(c, false); }).join('') + '</div>' : '<div class="small mu">Задач нет</div>') + '</div>';
+    return '<div class="glass" id="tkblock" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px"><div class="row between wrap gap8"><div class="bold">Задачи · ' + r.open.length + ' открытых' + (r.alarms ? ' ' + tkAlarmIcon({ alarm: true, remind: '' }) : '') + '</div>' + (readOnly ? '' : '<button type="button" class="btn" data-act="tk-new" data-ot="' + esc(type) + '" data-ok="' + esc(key) + '">+ Задача</button>') + '</div>' +
+      (r.list.length ? '<div class="list">' + r.list.map(function (c) { return tkRow(c, false, readOnly); }).join('') + '</div>' : '<div class="small mu">Задач нет</div>') + '</div>';
   }
   function tkTile(c) {
     var who = c.owner ? '<span class="tiny mu">' + esc(c.owner) + '</span>' : '';
@@ -2939,7 +2952,9 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     $('#root').innerHTML = '<div class="app"><main class="page" id="main">' + body + '</main>' + nav + fab + '</div>';
     var kb1 = $('#kb'); if (kb1 && kbl) kb1.scrollLeft = kbl;
     if (S.view === 'ops' && S.sync.text) { var sp = $('#syncpill'); if (sp) sp.textContent = S.sync.text; }
-    if (S.pcard) renderPCard();
+    // Фоновая перерисовка не заменяет активное поле и не сбрасывает курсор.
+    var editingProject = $('#pcard input:not([readonly]):focus, #pcard textarea:not([readonly]):focus, #pcard select:focus');
+    if (S.pcard && (!editingProject || KC.projectInTrash(S.meta.projects[pkey()]))) renderPCard();
     if (S.lcard) renderLCard();
     if (S.tcard) renderTCard();
     if (S.dimp) renderDImp();
@@ -2988,6 +3003,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (a === 'newrec') return openForm(null);
     if (a === 'edit') { var rec = byId(t.getAttribute('data-id')); if (rec) openForm(rec); return; }
     if (a === 'project-trash-toggle') { S.projectTrashOpen = !S.projectTrashOpen; render(); $('[data-act="project-trash-toggle"]').focus(); return; }
+    if (a === 'project-trash-open') return openProjectCard(t.getAttribute('data-p'), true);
     if (a === 'project-restore') return setProjectTrash(t.getAttribute('data-p'), false);
     if (a === 'doneall') { S.doneAll = !S.doneAll; return render(); }
     if (a === 'projmode') { S.projMode = t.getAttribute('data-v'); return render(); }
