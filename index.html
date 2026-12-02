@@ -526,9 +526,17 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var out = {}, k;
     function at(p) { return (p && (p.updatedAt || p.doneAt)) || ''; }
     for (k in (local || {})) out[k] = local[k];
-    for (k in (remote || {})) if (!out[k] || at(remote[k]) > at(out[k])) out[k] = remote[k];
+    for (k in (remote || {})) {
+      var mine = out[k], theirs = remote[k];
+      var latest = !mine || at(theirs) > at(mine) ? theirs : mine;
+      var l = mine && mine.trash, r = theirs && theirs.trash;
+      // Удаление и восстановление объединяются отдельно от правок полей карточки.
+      var trash = r && (!l || r.at > l.at || (r.at === l.at && r.deleted)) ? r : l;
+      out[k] = trash && latest.trash !== trash ? Object.assign({}, latest, { trash: trash }) : latest;
+    }
     return out;
   }
+  function projectInTrash(pm) { return !!(pm && pm.trash && pm.trash.deleted); }
   function projectsToList(map) { return Object.keys(map || {}).sort().map(function (k) { return Object.assign({ key: k }, map[k]); }); }
   function projectsFromList(list) { var m = {}; (list || []).forEach(function (p) { var o = Object.assign({}, p); delete o.key; m[p.key] = o; }); return m; }
 
@@ -632,6 +640,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     Object.keys(keys).forEach(function (k) {
       if (q && k.toLowerCase().indexOf(q) < 0) return;
       var pm = projectsMeta && projectsMeta[k];
+      if (projectInTrash(pm)) return;
       var isDone = !!(pm && pm.status === 'done'); if (isDone) done++;
       var f = fin[k] || { income: 0, expense: 0, profit: 0, margin: null }, st = crmStage(pm), card = Object.assign({ key: k, stage: st, income: f.income, expense: f.expense, profit: f.profit, sum: Number(crmField(pm, 'sum')) || 0, next: crmField(pm, 'next'), due: crmField(pm, 'due'), closed: isDone, doneAt: isDone ? (pm.doneAt || '') : '', net: isDone && pm.result ? pm.result.net : null }, crmTiming(pm, todayIso));
       (byStage[st] = byStage[st] || []).push(card); if (!isDone) total++;
@@ -1225,7 +1234,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   function closedProjectsAnalysis(projectsMeta, from, to) {
     var list = [], tot = { count: 0, income: 0, variable: 0, fixed: 0, expense: 0, net: 0, margin: null };
     Object.keys(projectsMeta || {}).forEach(function (key) {
-      var m = projectsMeta[key]; if (!key || !m || m.status !== 'done' || !m.result) return;
+      var m = projectsMeta[key]; if (!key || !m || projectInTrash(m) || m.status !== 'done' || !m.result) return;
       var stamp = m.doneAt || m.updatedAt || '', doneDate = stamp ? isoDate(new Date(stamp)) : '';
       if (!doneDate) return;
       if (from && doneDate < from) return;
@@ -1315,7 +1324,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     balances: balances, matchQuery: matchQuery, filterRecords: filterRecords, groupByDay: groupByDay,
     suggestCounterparties: suggestCounterparties, suggestArticles: suggestArticles, suggestProjects: suggestProjects, suggestArticleFor: suggestArticleFor,
     projectStats: projectStats, projectOps: projectOps, projectFinance: projectFinance, fixedAllocation: fixedAllocation, projectResult: projectResult, expenseArticles: expenseArticles, suggestFixedArticles: suggestFixedArticles, periodIncomes: periodIncomes, expenseSumsByArticle: expenseSumsByArticle,
-    ACTIVITIES: ACTIVITIES, defaultActivity: defaultActivity, activityName: activityName, newArticle: newArticle, findArticle: findArticle, validateArticleDraft: validateArticleDraft, ensureCatalog: ensureCatalog, fixedArticleNames: fixedArticleNames, articleUsage: articleUsage, suggestCatalog: suggestCatalog, renameArticlePatches: renameArticlePatches, sampleCatalog: sampleCatalog, mergeDecisions: mergeDecisions, mergeLog: mergeLog, mergeStatements: mergeStatements, mergeKeys: mergeKeys, hashStr: hashStr, mergeArticles: mergeArticles, mergeProjects: mergeProjects, projectsToList: projectsToList, projectsFromList: projectsFromList, LEADS: LEADS, leadFieldLabel: leadFieldLabel, leadStage: leadStage, leadField: leadField, newLead: newLead, leadMissing: leadMissing, leadSetField: leadSetField, leadMove: leadMove, leadToLater: leadToLater, leadToLost: leadToLost, leadBack: leadBack, leadConvert: leadConvert, mergeLeads: mergeLeads, leadsToList: leadsToList, leadsFromList: leadsFromList, leadsBoard: leadsBoard, TASKS: TASKS, taskZone: taskZone, nowLocal: nowLocal, newTask: newTask, taskSet: taskSet, taskSetOwner: taskSetOwner, taskMoveZone: taskMoveZone, taskDone: taskDone, taskReopen: taskReopen, taskAlarm: taskAlarm, taskLate: taskLate, mergeTasks: mergeTasks, tasksToList: tasksToList, tasksFromList: tasksFromList, taskOwnerName: taskOwnerName, tasksFor: tasksFor, tasksBoard: tasksBoard, dashList: dashList, dashStage: dashStage, dashZone: dashZone, dashSimilar: dashSimilar, dashPlan: dashPlan, dashApply: dashApply, addWorkDays: addWorkDays, crmDueAuto: crmDueAuto, crmNewCard: crmNewCard, findProjectName: findProjectName, suggestProjectNames: suggestProjectNames, CRM: CRM, crmStageInfo: crmStageInfo, crmFieldLabel: crmFieldLabel, crmStage: crmStage, crmField: crmField, crmMissing: crmMissing, crmSetField: crmSetField, crmMove: crmMove, crmTiming: crmTiming, crmBoard: crmBoard, workDaysBetween: workDaysBetween, reconcile: reconcile, resolveDecision: resolveDecision, stampKeys: stampKeys,
+    ACTIVITIES: ACTIVITIES, defaultActivity: defaultActivity, activityName: activityName, newArticle: newArticle, findArticle: findArticle, validateArticleDraft: validateArticleDraft, ensureCatalog: ensureCatalog, fixedArticleNames: fixedArticleNames, articleUsage: articleUsage, suggestCatalog: suggestCatalog, renameArticlePatches: renameArticlePatches, sampleCatalog: sampleCatalog, mergeDecisions: mergeDecisions, mergeLog: mergeLog, mergeStatements: mergeStatements, mergeKeys: mergeKeys, hashStr: hashStr, mergeArticles: mergeArticles, mergeProjects: mergeProjects, projectInTrash: projectInTrash, projectsToList: projectsToList, projectsFromList: projectsFromList, LEADS: LEADS, leadFieldLabel: leadFieldLabel, leadStage: leadStage, leadField: leadField, newLead: newLead, leadMissing: leadMissing, leadSetField: leadSetField, leadMove: leadMove, leadToLater: leadToLater, leadToLost: leadToLost, leadBack: leadBack, leadConvert: leadConvert, mergeLeads: mergeLeads, leadsToList: leadsToList, leadsFromList: leadsFromList, leadsBoard: leadsBoard, TASKS: TASKS, taskZone: taskZone, nowLocal: nowLocal, newTask: newTask, taskSet: taskSet, taskSetOwner: taskSetOwner, taskMoveZone: taskMoveZone, taskDone: taskDone, taskReopen: taskReopen, taskAlarm: taskAlarm, taskLate: taskLate, mergeTasks: mergeTasks, tasksToList: tasksToList, tasksFromList: tasksFromList, taskOwnerName: taskOwnerName, tasksFor: tasksFor, tasksBoard: tasksBoard, dashList: dashList, dashStage: dashStage, dashZone: dashZone, dashSimilar: dashSimilar, dashPlan: dashPlan, dashApply: dashApply, addWorkDays: addWorkDays, crmDueAuto: crmDueAuto, crmNewCard: crmNewCard, findProjectName: findProjectName, suggestProjectNames: suggestProjectNames, CRM: CRM, crmStageInfo: crmStageInfo, crmFieldLabel: crmFieldLabel, crmStage: crmStage, crmField: crmField, crmMissing: crmMissing, crmSetField: crmSetField, crmMove: crmMove, crmTiming: crmTiming, crmBoard: crmBoard, workDaysBetween: workDaysBetween, reconcile: reconcile, resolveDecision: resolveDecision, stampKeys: stampKeys,
     detectColumns: detectColumns, findHeaderRow: findHeaderRow, rowsFromTable: rowsFromTable, importSummary: importSummary,
     backupObject: backupObject, validateBackup: validateBackup, recordsToTable: recordsToTable, sampleRecords: sampleRecords, sampleStatement: sampleStatement
   };
@@ -1402,7 +1411,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     mode: 'test', theme: 'dark', view: 'ops', month: KC.monthKey(KC.today()),
     type: 'all', query: '', project: '', unfilled: false, walletsOpen: true, projQuery: '',
     records: [], log: [], decisions: [], pcard: null, meta: { ignoredKeys: [], dirty: {}, lastBackupAt: '', statements: [], projects: {}, leads: {}, tasks: {}, articles: [], deletedArticles: [], synced: {}, stmUrl: '', stmUrlAt: '', stmFiles: {}, stmCheckedAt: '' },
-    admin: false, projMode: 'board', doneAll: false, leadMode: 'funnel', leadQuery: '', lcard: null, tcard: null, dimp: null, taskZone: 'all', taskMode: 'board', taskQuery: '', artListOpen: false, logOpen: false, anOpen: false, anPeriod: { mode: 'year', from: '', to: '' }, form: null, modal: null, settingsTab: 'articles', artSheet: null, online: navigator.onLine !== false, sync: { state: 'local', text: '' }
+    admin: false, projMode: 'board', doneAll: false, projectTrashOpen: false, leadMode: 'funnel', leadQuery: '', lcard: null, tcard: null, dimp: null, taskZone: 'all', taskMode: 'board', taskQuery: '', artListOpen: false, logOpen: false, anOpen: false, anPeriod: { mode: 'year', from: '', to: '' }, form: null, modal: null, settingsTab: 'articles', artSheet: null, online: navigator.onLine !== false, sync: { state: 'local', text: '' }
   };
   function pref() { return 'kc.' + S.mode + '.'; }
   function load() {
@@ -1681,7 +1690,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (!open) return head + '<div class="tiny mu">Только закрытые проекты. Свёрнуто, чтобы не мешать в работе.</div></div>';
     var p = S.anPeriod, range = p.mode === 'custom' ? { from: p.from, to: p.to } : KC.periodRange(p.mode);
     var res = KC.closedProjectsAnalysis(S.meta.projects, range.from, range.to), t = res.total;
-    var openCount = 0; KC.projectStats(S.records).list.forEach(function (m) { var pm = S.meta.projects[m.project || '']; if (m.project && !(pm && pm.status === 'done')) openCount++; });
+    var openCount = 0; KC.projectStats(S.records).list.forEach(function (m) { var pm = S.meta.projects[m.project || '']; if (m.project && !KC.projectInTrash(pm) && !(pm && pm.status === 'done')) openCount++; });
     var chips = '<div class="wsel" style="flex-wrap:wrap">' + AN_PERIODS.map(function (x) { return '<button type="button" class="chip ' + (p.mode === x[0] ? 'on' : '') + '" data-act="anper" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
     var custom = p.mode === 'custom' ? '<div class="row" style="gap:8px"><input class="input" type="date" id="an-from" value="' + esc(p.from) + '" aria-label="С"><input class="input" type="date" id="an-to" value="' + esc(p.to) + '" aria-label="По"></div>' : '';
     var span = (range.from || range.to) ? ruDateFull(range.from) + ' — ' + ruDateFull(range.to) : 'весь период';
@@ -1698,18 +1707,37 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   function ruDateFull(iso) { if (!iso) return '…'; var p = iso.split('-'); return p[2] + '.' + p[1] + '.' + p[0]; }
   function viewProjects() {
     var st = KC.projectStats(S.records), q = S.projQuery.toLowerCase();
-    var list = st.list.filter(function (m) { return !q || (m.project || 'без проекта').toLowerCase().indexOf(q) >= 0; });
+    var list = st.list.filter(function (m) { return !KC.projectInTrash(S.meta.projects[m.project]) && (!q || (m.project || 'без проекта').toLowerCase().indexOf(q) >= 0); });
     var out = '<div class="row between"><div class="h2" style="margin:0">Проекты</div><button type="button" class="iconbtn glass" data-act="theme" aria-label="Сменить тему">' + svg(S.theme === 'dark' ? 'sun' : 'moon') + '</button></div>';
     out += '<div class="searchbox">' + svg('search', 18) + '<input id="pq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию" value="' + esc(S.projQuery) + '" autocomplete="off"></div>';
     out += '<div class="wsel" role="group" aria-label="Вид проектов">' + [['board', 'Доска'], ['list', 'Список']].map(function (x) { return '<button type="button" class="chip ' + (S.projMode === x[0] ? 'on' : '') + '" data-act="projmode" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
     out += analysisHtml();
-    if (S.projMode === 'board') return out + '<div id="projlist">' + crmBoardHtml() + '</div>';
+    if (S.projMode === 'board') return out + '<div id="projlist">' + crmBoardHtml() + '</div>' + projectTrashHtml();
     out += '<div class="list" id="projlist">' + (list.length ? list.map(function (m) {
       var name = m.project || 'Без проекта', pct = m.margin == null ? null : Math.round(m.margin * 100), noIncome = m.income === 0 && m.expense > 0;
       var doneMeta = S.meta.projects[m.project || ''], isDone = doneMeta && doneMeta.status === 'done';
       return '<button type="button" class="op glass" data-act="openproject" data-p="' + esc(m.project || '__none__') + '" style="' + (noIncome ? 'border-color:var(--neg)' : '') + '"><div style="flex:1;min-width:0"><div class="t">' + esc(name) + (isDone ? ' <span class="pill">завершён</span>' : '') + '</div><div class="s num">приход ' + money(m.income) + ', расход ' + money(m.expense) + (noIncome ? ' · приход не внесён?' : '') + '</div>' + (pct != null && pct > 0 ? '<div class="track"><div class="fill" style="width:' + Math.min(100, pct) + '%"></div></div>' : '') + '</div><div style="text-align:right"><div class="t num ' + (m.profit < 0 ? 'neg' : '') + '">' + money(m.profit) + '</div><div class="s">' + (pct == null ? 'нет данных' : pct + '%') + '</div></div></button>';
     }).join('') : '<div class="glass mu" style="padding:18px;text-align:center">Проектов пока нет</div>') + '</div>';
-    return out;
+    return out + projectTrashHtml();
+  }
+  function projectTrashHtml() {
+    var projects = S.meta.projects, open = S.projectTrashOpen;
+    var keys = Object.keys(projects).filter(function (key) { return KC.projectInTrash(projects[key]); });
+    keys.sort(function (a, b) { return projects[b].trash.at.localeCompare(projects[a].trash.at) || a.localeCompare(b, 'ru'); });
+    var body = '';
+    if (open) body = keys.length ? keys.map(function (key) {
+      return '<div class="row between gap8 wrap"><span style="overflow-wrap:anywhere">' + esc(key) + '</span><button type="button" class="btn" data-act="project-restore" data-p="' + esc(key) + '">Восстановить</button></div>';
+    }).join('') : '<div class="small mu">Корзина пуста</div>';
+    return '<section class="dec glass"><button type="button" class="btn wide" data-act="project-trash-toggle" aria-expanded="' + open + '" aria-controls="project-trash">Корзина (' + keys.length + ')</button><div id="project-trash"' + (open ? '' : ' hidden') + '>' + (open ? '<div class="list">' + body + '</div>' : '') + '</div></section>';
+  }
+  function setProjectTrash(key, deleted) {
+    var pm = S.meta.projects[key], now = KC.nowISO();
+    if (!key || KC.projectInTrash(pm) === deleted) return;
+    S.meta.projects[key] = Object.assign({}, pm || KC.crmNewCard(now), { trash: { at: now, deleted: deleted } });
+    addLog('project', 'Проект «' + key + '» ' + (deleted ? 'перемещён в корзину' : 'восстановлен из корзины'));
+    persist();
+    render();
+    toast(deleted ? 'Проект перемещён в корзину' : 'Проект восстановлен');
   }
 
   /* ---------- экран: выписки ---------- */
@@ -2061,7 +2089,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   // Переход в «Сдано» закрывает проект в «Деньгах» (итог считается автоматически); выход из «Сдано» возвращает проект в работу.
   function crmMoveTo(key, to, force) {
     var C = KC.CRM, pm = S.meta.projects[key], from = KC.crmStage(pm), wasDone = !!(pm && pm.status === 'done');
-    if (!key || to === from || to < C.FIRST || to > C.LAST) return { ok: false };
+    if (!key || KC.projectInTrash(pm) || to === from || to < C.FIRST || to > C.LAST) return { ok: false };
     var miss = to > from ? KC.crmMissing(pm, from, to) : [];
     if (miss.length && !force) return { ok: false, missing: miss };
     var prev = pm ? JSON.parse(JSON.stringify(pm)) : KC.crmNewCard(KC.nowISO()), now = KC.nowISO(), out = { ok: true, reopened: wasDone };
@@ -2074,7 +2102,15 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       if (ac.res) { saveProjectResult(key, ac.res, ac.fixed, ac.count); out.closed = { net: ac.res.net }; } else out.closeError = ac.error;
     }
     persist();
-    out.undo = function () { S.meta.projects[key] = Object.assign({}, prev, { updatedAt: KC.nowISO() }); addLog('project', 'Проект «' + key + '»: перенос отменён', ''); persist(); render(); };
+    out.undo = function () {
+      var current = S.meta.projects[key];
+      if (!current || KC.projectInTrash(current)) return;
+      var restored = Object.assign({}, prev, { updatedAt: KC.nowISO() });
+      if (current.trash) restored.trash = current.trash;
+      S.meta.projects[key] = restored;
+      addLog('project', 'Проект «' + key + '»: перенос отменён', '');
+      persist(); render();
+    };
     return out;
   }
   function crmMoveToast(key, to, r) {
@@ -2296,7 +2332,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (a === 'ld-back') { S.meta.leads[l.id] = KC.leadBack(l, now); addLog('lead', 'Лид «' + l.name + '» возвращён в воронку', ''); persist(); c.panel = ''; render(); return toast('Возвращено в воронку'); }
     if (a === 'ld-openproject') { var pk = l.projectKey; ldFlush(); S.lcard = null; renderLCard(); S.view = 'projects'; render(); return openProjectCard(pk); }
   }
-  function openProjectCard(name) { S.pcard = { project: name, step: 'view', custom: false, from: '', to: '', inc: {}, missing: [] }; renderPCard(); }
+  function openProjectCard(name) { if (KC.projectInTrash(S.meta.projects[name])) return toast('Проект находится в корзине'); S.pcard = { project: name, step: 'view', custom: false, from: '', to: '', inc: {}, missing: [] }; renderPCard(); }
   function incomeIds() { var ids = []; for (var k in S.pcard.inc) if (S.pcard.inc[k]) ids.push(k); return ids; }
   function calcOpts() { var p = S.pcard; return { from: p.from, to: p.to, mode: 'articles', fixedArticles: fixedNames(), incomeIds: incomeIds() }; }
   function initIncomes() { var p = S.pcard; p.inc = {}; KC.periodIncomes(S.records, p.from, p.to).forEach(function (r) { p.inc[r.id] = !!r.project; }); }
@@ -2322,6 +2358,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     } else if (key) h += '<button type="button" class="btn main wide" data-act="pc-done">Проект завершён</button>';
     h += '<button type="button" class="btn wide" data-act="pc-ops">Показать в операциях</button>';
     h += '<div class="dayh">Операции проекта: ' + ops.length + '</div><div class="list">' + (ops.length ? ops.map(function (r) { return KC.isTransfer(r) ? '' : opRow(r); }).join('') : '<div class="glass mu small" style="padding:14px">Операций пока нет</div>') + '</div>';
+    if (key) h += '<button type="button" class="btn danger wide" data-act="pc-trash">Удалить карточку</button>';
     return h;
   }
   function pcPeriod(key) {
@@ -2377,7 +2414,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   }
   function renderPCard() {
     var p = S.pcard, host = $('#pcard');
-    if (!p) { if (host) host.remove(); return; }
+    if (!p || KC.projectInTrash(S.meta.projects[pkey()])) { S.pcard = null; if (host) host.remove(); return; }
     if (!host) { host = document.createElement('div'); host.id = 'pcard'; document.body.appendChild(host); }
     var key = pkey(), title = key || 'Без проекта', pm = S.meta.projects[key], done = pm && pm.status === 'done';
     var body = p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, title);
@@ -2391,6 +2428,11 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       var cur = KC.crmStage(S.meta.projects[key]), to = a === 'pc-crm-prev' ? cur - 1 : cur + 1, rr = crmMoveTo(key, to, a === 'pc-crm-force');
       if (rr.missing) { p.missing = rr.missing; return renderPCard(); }
       p.missing = []; renderPCard(); render(); return crmMoveToast(key, to, rr);
+    }
+    if (a === 'pc-trash') {
+      if (!key || !confirm('Переместить проект «' + key + '» в корзину? Операции и задачи сохранятся.')) return;
+      cfFlush(); S.pcard = null; renderPCard();
+      return setProjectTrash(key, true);
     }
     if (a === 'pc-close') { cfFlush(); S.pcard = null; renderPCard(); if (S.view === 'projects') render(); return; }
     if (a === 'pc-ops') { S.project = key || '__none__'; S.view = 'ops'; S.query = ''; S.pcard = null; renderPCard(); return render(); }
@@ -2945,6 +2987,8 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (a === 'walletstoggle') { S.walletsOpen = !S.walletsOpen; return render(); }
     if (a === 'newrec') return openForm(null);
     if (a === 'edit') { var rec = byId(t.getAttribute('data-id')); if (rec) openForm(rec); return; }
+    if (a === 'project-trash-toggle') { S.projectTrashOpen = !S.projectTrashOpen; render(); $('[data-act="project-trash-toggle"]').focus(); return; }
+    if (a === 'project-restore') return setProjectTrash(t.getAttribute('data-p'), false);
     if (a === 'doneall') { S.doneAll = !S.doneAll; return render(); }
     if (a === 'projmode') { S.projMode = t.getAttribute('data-v'); return render(); }
     if (a === 'openproject') return openProjectCard(t.getAttribute('data-p'));
