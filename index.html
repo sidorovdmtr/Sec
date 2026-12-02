@@ -52,7 +52,7 @@ button{cursor:pointer}
 .chip{height:36px;padding:0 14px;border-radius:18px;border:1px solid var(--chipb);background:var(--chipoff);color:var(--tx);font-size:14px;white-space:nowrap}
 .chip.on{background:var(--chiponbg);border-color:var(--chiponb);color:var(--chipontx);font-weight:600}
 .btn{min-height:44px;border-radius:12px;border:1px solid var(--inputb);background:transparent;color:var(--tx);padding:0 16px;font-size:14px}
-.btn.main,.iconbtn.main{border:0;background:linear-gradient(135deg,var(--acc1),var(--acc2));color:#fff;font-weight:600}
+.btn.main{border:0;background:linear-gradient(135deg,var(--acc1),var(--acc2));color:#fff;font-weight:600}
 .btn.danger{border-color:var(--neg);color:var(--neg)}
 .btn.wide{width:100%}
 .input{width:100%;height:44px;border-radius:12px;border:1px solid var(--inputb);background:var(--inputbg);padding:0 12px;color:var(--tx);outline:none}
@@ -139,6 +139,9 @@ html{touch-action:manipulation;-webkit-text-size-adjust:100%}
 .kb{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px;-webkit-overflow-scrolling:touch;align-items:flex-start}
 .kcol{flex:0 0 min(88vw,320px);scroll-snap-align:start;display:flex;flex-direction:column;gap:10px}
 .kch{display:flex;align-items:center;justify-content:space-between;padding:0 4px;font-size:15px}
+.task-add{background:var(--chiponbg);color:var(--chipontx);border:1px solid var(--chipb)}
+.task-add:hover{border-color:var(--chiponb)}
+.task-add:focus-visible{outline:2px solid var(--chiponb);outline-offset:2px}
 .task-add-compact{width:32px;height:32px}
 .project-card-actions{position:relative;min-width:0}
 .project-card-actions>[data-act="openproject"]{padding-right:54px}
@@ -181,6 +184,29 @@ textarea.input{height:auto;min-height:64px;padding:10px 12px;resize:vertical;lin
 input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display:block;text-align:left;line-height:normal;min-height:44px;padding-top:0;padding-bottom:0}
 .tkrow{align-items:center}.tkdone .t{text-decoration:line-through;color:var(--mu)}.tkmeta{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;white-space:normal}
 .tkalarm{display:inline-flex;align-items:center;color:var(--warntx);flex:none}
+
+.project-card-body,.project-card-summary,.project-card-details,.project-field-groups,.project-card-finance{
+ display:flex;flex-direction:column;gap:10px;min-width:0
+}
+@media (min-width:900px){
+ .sheet.project-overview{padding:12px 24px}
+ .project-overview .inner{max-width:none;min-height:0;height:100%}
+ .project-card-body{display:grid;grid-template-rows:minmax(0,1fr) auto auto;flex:1;min-height:0}
+ .project-card-summary{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);min-height:0}
+ .project-card-no-details{grid-template-columns:minmax(0,1fr)}
+ .project-card-details,.project-card-finance{overflow:auto;overscroll-behavior:contain}
+ .project-card-details>*,.project-card-finance>*{flex-shrink:0}
+ .project-field-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+ .project-field-groups .cfgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .project-card-operations{min-width:0}
+ .project-card-operations .list{max-height:24vh;overflow:auto;overscroll-behavior:contain;gap:0}
+ .project-card-operations .row-op{flex-shrink:0;grid-template-columns:96px 130px minmax(0,1fr) minmax(0,1fr) minmax(0,.65fr)}
+ .project-card-operations .c-main{min-width:0;overflow-wrap:anywhere}
+ .project-card-body>.btn{width:auto;justify-self:start}
+}
+@media (min-width:1440px){
+ .project-field-groups{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
 
 </style>
 </head>
@@ -2156,7 +2182,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   function projectCardWithTask(key, card) {
     if (!key) return card;
     var label = 'Добавить задачу в проект «' + key + '»';
-    var add = '<button type="button" class="iconbtn main task-add-compact" data-act="tk-new" data-ot="project" data-ok="' + esc(key) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + svg('plus', 18) + '</button>';
+    var add = '<button type="button" class="iconbtn task-add task-add-compact" data-act="tk-new" data-ot="project" data-ok="' + esc(key) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + svg('plus', 18) + '</button>';
     return '<div class="project-card-actions">' + card + add + '</div>';
   }
   function crmTileButton(c) {
@@ -2202,7 +2228,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       }).join('') + '</div></div>';
     }).join('');
     var hist = (pm.hist || []).slice(0, 8).map(function (x) { return '<div class="small"><span class="mu">' + esc(ruDate(x.at)) + '</span> ' + esc(x.t) + '</div>'; }).join('');
-    return head + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '');
+    return head + '<div class="project-field-groups">' + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
   }
 
   /* ---------- CRM: лиды ---------- */
@@ -2358,7 +2384,10 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   function frow(label, val, cls, bold) { return '<div class="row between" style="padding:6px 0;border-top:1px solid var(--div);gap:12px"><span class="' + (bold ? 'bold' : '') + '">' + label + '</span><span class="num ' + (bold ? 'bold ' : '') + (cls || '') + '">' + val + '</span></div>'; }
   function cb(on) { return '<span class="cb ' + (on ? 'on' : '') + '" role="img" aria-label="' + (on ? 'отмечено' : 'не отмечено') + '">' + (on ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>' : '') + '</span>'; }
   function pcView(key, readOnly) {
-    var fx = fixedNames(), f = KC.projectFinance(S.records, key, fx), pm = S.meta.projects[key], done = pm && pm.status === 'done', ops = KC.projectOps(S.records, key), h = crmCardHtml(key, pm, readOnly);
+    var fx = fixedNames(), f = KC.projectFinance(S.records, key, fx), pm = S.meta.projects[key], done = pm && pm.status === 'done', ops = KC.projectOps(S.records, key);
+    var h = '<div class="project-card-body"><div class="project-card-summary' + (key ? '' : ' project-card-no-details') + '">';
+    if (key) h += '<div class="project-card-details" data-project-scroll>' + crmCardHtml(key, pm, readOnly) + '</div>';
+    h += '<div class="project-card-finance" data-project-scroll>';
     h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:2px">Финансовый результат без постоянных расходов</div>' +
       frow('Поступления (факт)', money(f.income), 'pos') + frow('Переменные расходы (себестоимость)', money(-f.variable), 'neg') +
       frow('Прибыль до постоянных расходов', money(f.gross), f.gross < 0 ? 'neg' : '', true) + frow('Рентабельность до постоянных расходов', pct(f.margin)) +
@@ -2376,10 +2405,10 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
         (readOnly ? '' : '<div class="row gap8 wrap" style="margin-top:10px"><button type="button" class="btn" data-act="pc-done">Пересчитать</button><button type="button" class="btn" data-act="pc-reopen">Вернуть в работу</button></div>') + '</div>';
     } else if (key && !readOnly) h += '<button type="button" class="btn main wide" data-act="pc-done">Проект завершён</button>';
     if (!readOnly) h += '<button type="button" class="btn wide" data-act="pc-ops">Показать в операциях</button>';
-    h += '<div class="dayh">Операции проекта: ' + ops.length + '</div><div class="list">' + (ops.length ? ops.map(function (r) { return KC.isTransfer(r) ? '' : opRow(r, readOnly); }).join('') : '<div class="glass mu small" style="padding:14px">Операций пока нет</div>') + '</div>';
+    h += '</div></div><section class="project-card-operations"><div class="dayh" id="project-operations-label">Операции проекта: ' + ops.length + '</div><div class="list" data-project-scroll tabindex="0" role="region" aria-labelledby="project-operations-label">' + (ops.length ? ops.map(function (r) { return KC.isTransfer(r) ? '' : opRow(r, readOnly); }).join('') : '<div class="glass mu small" style="padding:14px">Операций пока нет</div>') + '</div></section>';
     if (readOnly) h += '<button type="button" class="btn main wide" data-act="pc-restore">Восстановить карточку</button>';
     else if (key) h += '<button type="button" class="btn danger wide" data-act="pc-trash">Удалить карточку</button>';
-    return h;
+    return h + '</div>';
   }
   function pcPeriod(key) {
     var f = KC.projectFinance(S.records, key), p = S.pcard, h = '<div class="glass" style="padding:14px;display:flex;flex-direction:column;gap:10px"><div class="bold">Завершение проекта</div>';
@@ -2440,8 +2469,11 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var key = pkey(), title = key || 'Без проекта', pm = S.meta.projects[key], done = pm && pm.status === 'done';
     var body = inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
-    host.innerHTML = '<div class="sheet" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done && !inTrash ? '' : 'warn') + '">' + (inTrash ? 'в корзине' : done ? 'завершён' : 'в работе') + '</span></div>' + body + '</div></div>';
+    var overview = inTrash || p.step === 'view';
+    var offsets = Array.from(host.querySelectorAll('[data-project-scroll]'), function (el) { return el.scrollTop; });
+    host.innerHTML = '<div class="sheet' + (overview ? ' project-overview' : '') + '" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done && !inTrash ? '' : 'warn') + '">' + (inTrash ? 'в корзине' : done ? 'завершён' : 'в работе') + '</span></div>' + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
+    host.querySelectorAll('[data-project-scroll]').forEach(function (el, i) { el.scrollTop = offsets[i] || 0; });
   }
   function pcAction(a, t) {
     var p = S.pcard, key = pkey();
@@ -2815,7 +2847,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   function viewTasks() {
     var m = S.taskMode, Z = KC.TASKS.ZONES;
     var b = KC.tasksBoard(S.meta.tasks, Object.assign(tkNowOpts(), { zone: m === 'board' ? 'all' : S.taskZone, status: m === 'done' ? 'done' : 'open', query: S.taskQuery }));
-    var out = '<div class="row between"><div class="row gap8"><div class="h2" style="margin:0">Задачи</div><button type="button" class="iconbtn main" data-act="tk-new" data-ot="" data-ok="" aria-label="Новая задача" title="Новая задача">' + svg('plus', 22) + '</button></div><button type="button" class="iconbtn glass" data-act="theme" aria-label="Сменить тему">' + svg(S.theme === 'dark' ? 'sun' : 'moon') + '</button></div>';
+    var out = '<div class="row between"><div class="row gap8"><div class="h2" style="margin:0">Задачи</div><button type="button" class="iconbtn task-add" data-act="tk-new" data-ot="" data-ok="" aria-label="Новая задача" title="Новая задача">' + svg('plus', 22) + '</button></div><button type="button" class="iconbtn glass" data-act="theme" aria-label="Сменить тему">' + svg(S.theme === 'dark' ? 'sun' : 'moon') + '</button></div>';
     out += '<div class="searchbox">' + svg('search', 18) + '<input id="tq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по задаче, описанию, карточке" value="' + esc(S.taskQuery) + '" autocomplete="off"></div>';
     out += '<div class="wsel" role="group" aria-label="Вид задач">' + [['board', 'Доска', b.openCount], ['list', 'Список', b.openCount], ['done', 'Выполненные', b.doneCount]].map(function (x) { return '<button type="button" class="chip ' + (m === x[0] ? 'on' : '') + '" data-act="tk-mode" data-v="' + x[0] + '">' + x[1] + ' · ' + x[2] + '</button>'; }).join('') + '</div>';
     if (m !== 'board') out += '<div class="wsel" role="group" aria-label="Зона">' + [['all', 'Все']].concat(Z.map(function (z) { return [z.id, z.name]; })).map(function (x) { return '<button type="button" class="chip ' + (S.taskZone === x[0] ? 'on' : '') + '" data-act="tk-zone" data-v="' + x[0] + '">' + esc(x[1]) + (m === 'done' ? '' : ' · ' + b.zoneCounts[x[0]]) + '</button>'; }).join('') + '</div>';
@@ -2824,7 +2856,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       body = '<div class="kb" id="kb">' + Z.map(function (z) {
         var cards = b.items.filter(function (c) { return c.zone === z.id; });
         var addLabel = 'Добавить задачу: ' + z.name;
-        var add = '<button type="button" class="iconbtn main task-add-compact" data-act="tk-new" data-zone="' + esc(z.id) + '" aria-label="' + esc(addLabel) + '" title="' + esc(addLabel) + '">' + svg('plus', 18) + '</button>';
+        var add = '<button type="button" class="iconbtn task-add task-add-compact" data-act="tk-new" data-zone="' + esc(z.id) + '" aria-label="' + esc(addLabel) + '" title="' + esc(addLabel) + '">' + svg('plus', 18) + '</button>';
         return '<section class="kcol" aria-label="' + esc(z.name) + '"><div class="kch"><div class="row gap8"><b>' + esc(z.name) + '</b>' + add + '</div><span class="pill">' + cards.length + '</span></div><div class="kst" data-tzone="' + z.id + '">' + (cards.length ? cards.map(tkTile).join('') : '<div class="kempty">пусто' + (DESK ? ', перетащите сюда' : '') + '</div>') + '</div></section>';
       }).join('') + '</div><div class="tiny mu">' + (DESK ? 'Задачу можно перетащить в другую зону. ' : 'Зона меняется в самой задаче. ') + 'Выполненные задачи уходят с доски: они во вкладке «Выполненные» и в карточке проекта или лида с пометой «выполнена». Значок будильника появляется, когда наступило время напоминания, а задача не выполнена.</div>';
     } else {
