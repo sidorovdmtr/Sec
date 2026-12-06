@@ -648,8 +648,8 @@
   }
   function onFormKey(e) {
     if (e.key === 'Enter' && !e.isComposing && e.target.hasAttribute('data-estimate-supplier')) {
-      e.preventDefault();
-      e.target.blur();
+      var supplierInput = e.target;
+      setTimeout(function () { if (document.activeElement === supplierInput) supplierInput.blur(); }, 0);
       return;
     }
     if (e.key !== 'Enter') return;
@@ -1562,17 +1562,45 @@
     });
     return '<section class="estimate-supplier-group"' + (key === null ? ' data-estimate-workshop' : ' data-supplier-group="' + esc(key) + '"') + '><div class="row gap8 wrap"><h3>' + esc(label) + '</h3>' + action + '</div><ol class="estimate-items">' + content + '</ol></section>';
   }
+  function recentEstimateSuppliers(key) {
+    var values = jparse(lsGet(key), []);
+    return Array.isArray(values) ? values.filter(function (name) { return typeof name === 'string' && name.trim(); }) : [];
+  }
+  function estimateSupplierHistoryKey() {
+    return pref() + 'recent-estimate-suppliers.' + (Remote.user ? Remote.user.uid : 'local');
+  }
+  function estimateSupplierOptions(estimate) {
+    var seen = new Set(), options = [];
+    recentEstimateSuppliers(estimateSupplierHistoryKey()).concat(estimate.items.map(function (row) { return row.supplier; })).forEach(function (name) {
+      var key = estimateSupplierKey(name);
+      if (!key || seen.has(key) || options.length >= 12) return;
+      seen.add(key);
+      options.push('<option value="' + esc(name) + '"></option>');
+    });
+    return options.join('');
+  }
   function changeEstimateSupplier(input) {
     var key = projectEstimateKey(), estimate = projectEstimates.get(key), index = +input.getAttribute('data-estimate-supplier');
     if (!estimate) return;
-    var supplier = input.value.trim().replace(/\s+/g, ' ');
+    var supplier = input.value.trim().replace(/\s+/g, ' '), historyKey = estimateSupplierHistoryKey();
     var revision = input.closest('.project-estimate').getAttribute('data-estimate-revision');
     return updateEstimate(key, revision, function (latest) {
       var item = latest.items[index];
       if (item.status[estimateAssembly] || item.inStock) throw new Error('Поставщик этой позиции сейчас недоступен для изменения.');
       item.supplier = supplier;
       return latest;
-    }).then(function () { if (!CFG.firebase) refreshEstimateCard(key); }, function (error) { estimateWriteError(error, key); });
+    }).then(function () {
+      if (supplier) {
+        var supplierKey = estimateSupplierKey(supplier);
+        var recent = recentEstimateSuppliers(historyKey).filter(function (name) { return estimateSupplierKey(name) !== supplierKey; });
+        lsSet(historyKey, JSON.stringify([supplier].concat(recent).slice(0, 12)));
+      }
+      if (!CFG.firebase) refreshEstimateCard(key);
+      if (S.pcard && projectEstimateKey() === key) {
+        var options = $('#estimate-supplier-suggestions');
+        if (options) options.innerHTML = estimateSupplierOptions(projectEstimates.get(key) || estimate);
+      }
+    }, function (error) { estimateWriteError(error, key); });
   }
   function copyEstimateOrder(supplier) {
     var estimate = projectEstimates.get(projectEstimateKey());
@@ -1626,7 +1654,7 @@
       group.rows.push('<li class="glass estimate-item' + (assembled ? ' estimate-item-assembled' : '') + '" data-estimate-index="' + index + '" data-estimate-search="' + esc(estimateSearchTerms(row.name + ' ' + row.article)) + '">' + estimatePhotoHtml(row, index, readOnly || assembled) +
         '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') + '</div>' +
         '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
-        '<label class="estimate-supplier cflabel"><span>Поставщик</span><input class="input" type="text" data-estimate-supplier="' + index + '" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' +
+        '<label class="estimate-supplier cflabel"><span>Поставщик</span><input class="input" type="text" data-estimate-supplier="' + index + '" list="estimate-supplier-suggestions" autocomplete="off" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' +
         (notes ? '<div class="estimate-notes small mu">' + notes + '</div>' : '') +
         '<div class="estimate-progress"><label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly || assembled ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
         '<details class="estimate-stage-menu"><summary title="Показать стадии">' + esc(currentStage) + (assembled ? ' · в отгрузке' : '') + '</summary><div class="estimate-stages">' + statuses + '</div></details><details class="estimate-history small"' + (row.cancellations.length ? '' : ' hidden') + '>' + estimateHistory(row) + '</details></div></li>');
@@ -1638,7 +1666,7 @@
     return '<section class="project-estimate" data-estimate-revision="' + esc(estimate.revision) + '"><div class="row between wrap gap12"><div><div class="h2">Смета проекта</div><div class="small mu">' + esc(estimate.name) + ' · позиций: ' + estimate.items.length + '</div></div>' +
       '<div class="row wrap gap8" id="estimate-counts">' + estimateCounts(estimate) + '</div></div>' +
       '<div class="searchbox">' + svg('search', 18) + '<input class="input" type="search" id="estimate-search" aria-label="Поиск по названию или артикулу" placeholder="Поиск по названию или артикулу" autocomplete="off" value="' + esc(S.pcard.estimateQuery || '') + '"></div>' +
-      '<div class="estimate-no-results small mu" role="status" hidden>Позиции не найдены</div><div class="estimate-suppliers">' + sections + '</div></section>';
+      '<datalist id="estimate-supplier-suggestions">' + estimateSupplierOptions(estimate) + '</datalist><div class="estimate-no-results small mu" role="status" hidden>Позиции не найдены</div><div class="estimate-suppliers">' + sections + '</div></section>';
   }
   function shipmentView(estimate, readOnly) {
     var p = S.pcard, draft = p.shipmentDraft;
