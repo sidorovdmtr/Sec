@@ -137,6 +137,12 @@
       var app = m[0].initializeApp(CFG.firebase);
       Remote.authMod = m[1]; Remote.fs = m[2]; Remote.auth = m[1].getAuth(app); Remote.db = m[2].getFirestore(app);
       m[1].onAuthStateChanged(Remote.auth, function (u) {
+        if (Remote.user !== u) {
+          if (estimateWatch) estimateWatch.stop();
+          estimateWatch = null;
+          projectEstimates.clear();
+          hardwareCloudReads.clear();
+        }
         Remote.user = u; Remote.ready = !!u;
         if (u) { setSync('online', 'Облако: подключено'); syncNow(); } else setSync('signedout', 'Облако: нужен вход');
         render();
@@ -1104,8 +1110,94 @@
     h += '<button type="button" class="btn main wide" data-act="pc-save"' + (a.share == null ? ' disabled' : '') + '>' + (done ? 'Сохранить пересчёт' : 'Завершить проект и сохранить итог') + '</button>';
     return h;
   }
-  // Прототип: сметы хранятся в памяти открытой страницы, отдельно от облачных данных.
-  var projectEstimates = new Map();
+  // Отдельный документ сметы в существующей коллекции meta. Изменения применяются к актуальной версии в транзакции.
+  var projectEstimates = new Map(), estimateWrites = new Map(), estimateWatch = null;
+  function estimateLocalKey(key) {
+    var parts = JSON.parse(key);
+    return 'kc.' + parts[0] + '.estimate.' + parts[1];
+  }
+  function estimateRef(key) {
+    var parts = JSON.parse(key);
+    return Remote.fs.doc(Remote.fs.collection(Remote.db, 'money_' + parts[0] + '_meta'), 'estimate_' + encodeURIComponent(parts[1]));
+  }
+  function estimateData(estimate) {
+    return { type: 'project-estimate', revision: estimate.revision, name: estimate.name,
+      items: estimate.items, invoices: Array.from(estimate.invoices.values()) };
+  }
+  function estimateFromData(data) {
+    return { revision: data.revision, name: data.name, items: data.items,
+      invoices: new Map((data.invoices || []).map(function (invoice) { return [invoice.id, invoice]; })) };
+  }
+  function receivedEstimate(key, data) {
+    var current = projectEstimates.get(key);
+    if (!data) { projectEstimates.delete(key); return; }
+    var next = estimateFromData(data);
+    if (current && current.revision === next.revision) {
+      // Черновик загрузки счёта содержит локальный File и не попадает в базу.
+      Object.assign(current, next);
+    } else projectEstimates.set(key, next);
+  }
+  function syncEstimateWatch(key) {
+    if (estimateWatch && (estimateWatch.key !== key || estimateWatch.user !== Remote.user)) {
+      estimateWatch.stop(); estimateWatch = null;
+    }
+    if (!key || estimateWatch) return;
+    if (!CFG.firebase) {
+      receivedEstimate(key, jparse(lsGet(estimateLocalKey(key)), null));
+      estimateWatch = { key: key, user: Remote.user, stop: function () {} };
+      return;
+    }
+    if (!Remote.ready || !Remote.fs.onSnapshot) return;
+    var watch = { key: key, user: Remote.user, loaded: false, error: false, stop: function () {} };
+    estimateWatch = watch;
+    watch.stop = Remote.fs.onSnapshot(estimateRef(key), { includeMetadataChanges: true }, function (snap) {
+      if (estimateWatch !== watch || snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+      receivedEstimate(key, snap.exists() ? snap.data() : null);
+      watch.loaded = true; watch.error = false;
+      refreshEstimateCard(key);
+    }, function () {
+      if (estimateWatch !== watch) return;
+      watch.error = true;
+      refreshEstimateCard(key);
+    });
+  }
+  function refreshEstimateCard(key) {
+    if (!S.pcard || projectEstimateKey() !== key) return;
+    // Обновление от другого пользователя не должно прерывать ввод.
+    if ($('#pcard input[type="text"]:focus:not([readonly])')) {
+      S.pcard.estimateRefresh = true;
+      return;
+    }
+    S.pcard.estimateRefresh = false;
+    renderPCard();
+  }
+  function updateEstimate(key, revision, change) {
+    var user = Remote.user;
+    var previous = estimateWrites.get(key) || Promise.resolve();
+    function nextData(data) {
+      if ((data ? data.revision : '') !== revision) throw new Error('Смета заменена на другом устройстве. Повторите действие в новой версии.');
+      return estimateData(change(data ? estimateFromData(data) : null));
+    }
+    var write = previous.catch(function () {}).then(function () {
+      if (!CFG.firebase) {
+        var local = nextData(jparse(lsGet(estimateLocalKey(key)), null));
+        if (!lsSet(estimateLocalKey(key), JSON.stringify(local))) throw new Error('Не удалось сохранить смету на устройстве.');
+        receivedEstimate(key, local);
+        return;
+      }
+      if (!Remote.ready || !S.online || user !== Remote.user) throw new Error('Для сохранения сметы нужен вход в облако и интернет.');
+      var ref = estimateRef(key), fs = Remote.fs;
+      return fs.runTransaction(Remote.db, function (tx) {
+        return tx.get(ref).then(function (snap) { tx.set(ref, nextData(snap.exists() ? snap.data() : null)); });
+      });
+    });
+    estimateWrites.set(key, write);
+    return write.finally(function () { if (estimateWrites.get(key) === write) estimateWrites.delete(key); });
+  }
+  function estimateWriteError(error, key) {
+    toast(error && error.message || 'Не удалось сохранить изменения сметы.');
+    refreshEstimateCard(key);
+  }
   var estimateStages = ['Запрошен счёт', 'Счёт получен', 'На оплате', 'Оплачено', 'Готово к отгрузке', 'Доставлено', 'Укомплектовано'];
   var estimateInvoiceStage = estimateStages.indexOf('Счёт получен');
   var estimateAssembly = estimateStages.length - 1;
@@ -1137,17 +1229,88 @@
       '<input type="file" accept="image/*" aria-label="Загрузить фото: ' + esc(row.name) + '" data-estimate-photo-file="' + index + '"></label>';
     return '<span class="estimate-photo" data-estimate-photo="' + index + '">' + control + '</span>';
   }
-  function displayHardwarePhoto(slot, photo) {
+  function displayHardwarePhoto(slot, photo, keepUpload) {
     var img = new Image(), url = URL.createObjectURL(photo.image);
     img.alt = photo.name;
     img.onload = function () {
       URL.revokeObjectURL(url);
-      if (slot.isConnected) slot.replaceChildren(img);
+      if (!slot.isConnected) return;
+      var label = keepUpload && $('.estimate-photo-upload', slot);
+      if (label) {
+        var old = $('img', label) || $('svg', label);
+        if (old) old.replaceWith(img);
+        label.title = 'Местное фото · нажмите, чтобы загрузить фото в общий справочник';
+      } else slot.replaceChildren(img);
     };
     img.onerror = function () { URL.revokeObjectURL(url); };
     img.src = url;
   }
+  var hardwareCloudReads = new Map(), hardwarePhotoLimit = 5 * 1024 * 1024;
+  function hardwareCloudRef(row, mode) {
+    var identity = new TextEncoder().encode(JSON.stringify(hardwarePhotoKey(row)));
+    return crypto.subtle.digest('SHA-256', identity).then(function (digest) {
+      var hex = Array.from(new Uint8Array(digest), function (byte) { return byte.toString(16).padStart(2, '0'); }).join('');
+      var fs = Remote.fs;
+      return fs.doc(fs.collection(Remote.db, 'money_' + mode + '_meta'), 'hardware_photo_' + hex);
+    });
+  }
+  function readHardwareCloud(row, mode) {
+    var key = JSON.stringify([mode, hardwarePhotoKey(row)]);
+    if (!hardwareCloudReads.has(key)) {
+      var request = hardwareCloudRef(row, mode).then(function (ref) {
+        return Remote.fs.getDoc(ref);
+      }).then(function (snap) {
+        if (!snap.exists()) return null;
+        return new Blob([snap.data().image.toUint8Array()], { type: 'image/jpeg' });
+      }).finally(function () {
+        if (hardwareCloudReads.get(key) === request) hardwareCloudReads.delete(key);
+      });
+      hardwareCloudReads.set(key, request);
+    }
+    return hardwareCloudReads.get(key);
+  }
+  function hardwareThumbnail(img) {
+    var scale = Math.min(1, 480 / Math.max(img.naturalWidth, img.naturalHeight));
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    var context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return new Promise(function (resolve, reject) {
+      canvas.toBlob(function (blob) {
+        if (!blob || blob.size > 512 * 1024) return reject(new Error('Не удалось подготовить миниатюру.'));
+        resolve(blob);
+      }, 'image/jpeg', 0.82);
+    });
+  }
+  function fillCloudEstimatePhotos(host, estimate) {
+    var mode = S.mode, user = Remote.user;
+    host.querySelectorAll('[data-estimate-photo]').forEach(function (slot) {
+      var row = estimate.items[+slot.getAttribute('data-estimate-photo')];
+      if (!row || slot.querySelector(':scope > img')) return;
+      readHardwareCloud(row, mode).catch(function () {
+        if (slot.isConnected) slot.title = 'Не удалось прочитать фото из общего справочника';
+        return null;
+      }).then(function (image) {
+        if (!slot.isConnected || user !== Remote.user) return;
+        if (image) { displayHardwarePhoto(slot, { name: row.name, image: image }); return; }
+        return openHardwarePhotos().then(function (db) {
+          var request = db.transaction('photos').objectStore('photos').get(hardwarePhotoKey(row));
+          request.onsuccess = function () {
+            if (request.result && slot.isConnected && user === Remote.user) {
+              var input = $('input[type="file"]', slot);
+              if (input) input.setAttribute('aria-label', 'Загрузить фото в общий справочник: ' + row.name);
+              displayHardwarePhoto(slot, request.result, true);
+            }
+          };
+        });
+      }).catch(function () {});
+    });
+  }
   function fillEstimatePhotos(host, estimate) {
+    if (CFG.firebase && Remote.ready) return fillCloudEstimatePhotos(host, estimate);
     openHardwarePhotos().then(function (db) {
       var store = db.transaction('photos').objectStore('photos');
       host.querySelectorAll('[data-estimate-photo]').forEach(function (slot) {
@@ -1162,33 +1325,53 @@
     if (!S.pcard || S.pcard.step !== 'estimate' || KC.projectInTrash(S.meta.projects[pkey()])) return;
     var estimate = projectEstimates.get(projectEstimateKey()), row = estimate && estimate.items[index];
     if (!row || !/^image\/(jpeg|png|webp|gif|avif|bmp|heic|heif)$/i.test(file.type)) return toast('Выберите файл изображения');
+    if (file.size > hardwarePhotoLimit) return toast('Размер фото не должен превышать 5 МБ.');
+    var shared = !!CFG.firebase, mode = S.mode, user = Remote.user;
+    if (shared && (!Remote.ready || !S.online)) return toast('Для загрузки в общий справочник нужен вход в Google и интернет.');
     var url = URL.createObjectURL(file), img = new Image();
     img.src = url;
-    img.decode().then(function () {
-      return openHardwarePhotos();
-    }, function () {
+    img.decode().catch(function () {
       throw new Error('Браузер не смог открыть изображение. Попробуйте JPG, PNG или WebP.');
-    }).then(function (db) {
-      return new Promise(function (resolve, reject) {
-        var transaction = db.transaction('photos', 'readwrite');
-        transaction.oncomplete = resolve;
-        transaction.onabort = function () { reject(new Error('Не удалось сохранить фото в справочнике.')); };
-        transaction.objectStore('photos').put({ key: hardwarePhotoKey(row), article: row.article, name: row.name, image: file });
+    }).then(function () {
+      if (shared) return Promise.all([hardwareCloudRef(row, mode), hardwareThumbnail(img)]).then(async function (parts) {
+        var fs = Remote.fs, ref = parts[0], thumbnail = parts[1];
+        var bytes = fs.Bytes.fromUint8Array(new Uint8Array(await thumbnail.arrayBuffer()));
+        return fs.runTransaction(Remote.db, async function (transaction) {
+          if (user !== Remote.user) throw new Error('Вход в Google изменился.');
+          var previous = await transaction.get(ref);
+          if (!previous.exists()) transaction.set(ref, {
+            type: 'hardware-photo', article: row.article, name: row.name, image: bytes
+          });
+        });
+      });
+      return openHardwarePhotos().then(function (db) {
+        return new Promise(function (resolve, reject) {
+          var transaction = db.transaction('photos', 'readwrite');
+          transaction.oncomplete = resolve;
+          transaction.onabort = function () { reject(new Error('Не удалось сохранить фото в справочнике.')); };
+          transaction.objectStore('photos').put({ key: hardwarePhotoKey(row), article: row.article, name: row.name, image: file });
+        });
       });
     }).then(function () {
+      if (shared) hardwareCloudReads.delete(JSON.stringify([mode, hardwarePhotoKey(row)]));
       if (S.pcard && S.pcard.step === 'estimate' && projectEstimates.get(projectEstimateKey()) === estimate) fillEstimatePhotos($('#pcard'), estimate);
-      toast('Фото сохранено в справочнике «Фурнитура»');
+      toast(shared ? 'Фото доступно в общем справочнике «Фурнитура»' : 'Фото сохранено на этом устройстве');
     }).catch(function (error) {
       toast(error instanceof Error ? error.message : 'Не удалось сохранить фото в справочнике.');
     }).finally(function () { URL.revokeObjectURL(url); });
   }
   function estimateToolbar(estimate, readOnly) {
     var selected = S.pcard.step === 'estimate';
+    var syncMessage = CFG.firebase && (!Remote.ready ? 'Войдите в Google в настройках, чтобы открыть общую смету.' :
+      estimateWatch && estimateWatch.error ? 'Не удалось открыть общую смету. Проверьте доступ к базе.' :
+      !estimateWatch || !estimateWatch.loaded ? 'Загрузка сметы из облака…' :
+      !S.online ? 'Нет связи. Изменения сметы можно сохранить после подключения.' : '');
     var tabs = estimate ? '<div class="row gap8" role="group" aria-label="Разделы карточки">' +
       '<button type="button" class="chip' + (selected ? '' : ' on') + '" aria-pressed="' + !selected + '" data-act="pc-estimate-tab" data-v="view">Карточка</button>' +
       '<button type="button" class="chip' + (selected ? ' on' : '') + '" aria-pressed="' + selected + '" data-act="pc-estimate-tab" data-v="estimate">Смета · ' + estimate.items.length + '</button></div>' : '';
-    var upload = readOnly || (estimate && estimate.invoiceDraft && estimate.invoiceDraft.busy) ? '' : '<label class="estimate-upload"><span>' + (estimate ? 'Заменить смету Excel' : 'Загрузить смету Excel') + '</span><input id="project-estimate-file" type="file" accept=".xlsx,.xls"></label>';
-    return tabs || upload ? '<div class="project-estimate-toolbar row between wrap gap8">' + tabs + upload + '</div>' : '';
+    var upload = readOnly || syncMessage || (estimate && estimate.invoiceDraft && estimate.invoiceDraft.busy) ? '' : '<label class="estimate-upload"><span>' + (estimate ? 'Заменить смету Excel' : 'Загрузить смету Excel') + '</span><input id="project-estimate-file" type="file" accept=".xlsx,.xls"></label>';
+    return tabs || upload || syncMessage ? '<div class="project-estimate-toolbar row between wrap gap8">' + tabs + upload +
+      (syncMessage ? '<span class="small mu" role="status">' + esc(syncMessage) + '</span>' : '') + '</div>' : '';
   }
   function estimateCounts(estimate) {
     var counts = estimateStages.map(function (_, i) { return estimate.items.filter(function (row) { return row.status[i]; }).length; });
@@ -1201,30 +1384,28 @@
     }).join('') + '</ul>';
   }
   function changeEstimateStatus(input) {
-    var estimate = projectEstimates.get(projectEstimateKey()), row = estimate && estimate.items[+input.getAttribute('data-estimate-row')];
+    var key = projectEstimateKey(), estimate = projectEstimates.get(key);
+    var index = +input.getAttribute('data-estimate-row'), row = estimate && estimate.items[index];
     if (!row) return;
+    var revision = input.closest('.project-estimate').getAttribute('data-estimate-revision');
     var at = KC.nowISO(), stock = input.hasAttribute('data-estimate-stock');
-    function uncheck(i, inStock) {
-      if (row.status[i]) row.cancellations.push({ stage: i, at: at, inStock: inStock });
-      row.status[i] = false;
-    }
-    if (stock) {
-      row.inStock = input.checked;
-      input.closest('.estimate-item').querySelectorAll('[data-estimate-stage]').forEach(function (control) {
-        var i = +control.getAttribute('data-estimate-stage');
-        if (i === estimateAssembly) return;
-        if (row.inStock) { uncheck(i, true); control.checked = false; }
-        control.disabled = row.inStock;
-      });
-    } else {
-      var i = +input.getAttribute('data-estimate-stage');
-      if (input.checked) row.status[i] = true;
-      else uncheck(i, false);
-    }
-    var history = input.closest('.estimate-item').querySelector('.estimate-history');
-    history.hidden = !row.cancellations.length;
-    history.innerHTML = estimateHistory(row);
-    $('#estimate-counts').innerHTML = estimateCounts(estimate);
+    var stage = +input.getAttribute('data-estimate-stage'), checked = input.checked;
+    return updateEstimate(key, revision, function (latest) {
+      var item = latest.items[index];
+      function uncheck(i, inStock) {
+        if (item.status[i]) item.cancellations.push({ stage: i, at: at, inStock: inStock });
+        item.status[i] = false;
+      }
+      if (stock) {
+        item.inStock = checked;
+        if (checked) estimateStages.forEach(function (_, i) { if (i !== estimateAssembly) uncheck(i, true); });
+      } else {
+        if (item.inStock && stage !== estimateAssembly) throw new Error('Позиция уже отмечена как «Не закупать».');
+        if (checked) item.status[stage] = true;
+        else uncheck(stage, false);
+      }
+      return latest;
+    }).then(function () { if (!CFG.firebase) refreshEstimateCard(key); }, function (error) { estimateWriteError(error, key); });
   }
   function estimateSupplierKey(name) { return name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru'); }
   var invoiceIdentity;
@@ -1313,48 +1494,50 @@
     var estimate = projectEstimates.get(projectEstimateKey()), draft = estimate && estimate.invoiceDraft;
     if (!draft || draft.supplier !== supplier || !draft.ready || draft.busy) return;
     if (!estimate.items.some(function (row) { return !row.inStock && estimateSupplierKey(row.supplier) === supplier; })) return toast('У поставщика нет позиций для закупки');
+    if (CFG.firebase && (!Remote.ready || !S.online)) return toast('Для сохранения счёта в смете нужен вход в облако и интернет.');
+    var key = projectEstimateKey(), revision = estimate.revision, user = Remote.user;
     draft.busy = true;
-    var token = invoiceDriveToken();
+    var token = draft.savedId ? Promise.resolve('') : invoiceDriveToken();
     refreshInvoiceView(estimate);
     return token.then(function (access) {
-      return storeInvoiceOnDrive(access, draft);
+      return draft.savedId || storeInvoiceOnDrive(access, draft);
     }).then(function (id) {
-      estimate.invoices.set(supplier, { id: id, name: draft.file.name });
-      estimate.items.forEach(function (row) {
-        if (!row.inStock && estimateSupplierKey(row.supplier) === supplier) row.status[estimateInvoiceStage] = true;
+      draft.savedId = id;
+      if (CFG.firebase && user !== Remote.user) throw new Error('Вход в облако изменился.');
+      return updateEstimate(key, revision, function (latest) {
+        latest.invoices.set(id, { supplier: supplier, id: id, name: draft.file.name });
+        latest.items.forEach(function (row) {
+          if (!row.inStock && estimateSupplierKey(row.supplier) === supplier) row.status[estimateInvoiceStage] = true;
+        });
+        return latest;
       });
+    }).then(function () {
       estimate.invoiceDraft = null;
       toast('Счёт сохранён на Google Диске');
     }).catch(function (error) {
-      toast(error instanceof Error ? error.message : 'Не удалось сохранить счёт на Google Диске.');
+      toast(draft.savedId ? 'Файл на Google Диске, но смета не обновилась. Повторите сохранение.' :
+        error instanceof Error ? error.message : 'Не удалось сохранить счёт на Google Диске.');
     }).finally(function () { draft.busy = false; refreshInvoiceView(estimate); });
   }
   function estimateSupplierGroup(key, label, content, estimate, readOnly) {
     var action = key ? '<button type="button" class="iconbtn task-add task-add-compact" data-act="pc-estimate-copy" data-supplier="' + esc(key) + '" aria-label="Скопировать заявку для ' + esc(label) + '" title="Скопировать заявку">' + svg('estimateMail', 18) + '</button>' : '';
-    var draft = estimate.invoiceDraft, saved = estimate.invoices.get(key);
+    var draft = estimate.invoiceDraft;
     if (key && !readOnly) action += '<label class="btn invoice-pick">Счёт<input type="file" aria-label="Загрузить счёт от ' + esc(label) + '" data-invoice-supplier="' + esc(key) + '"' + (draft && draft.busy ? ' disabled' : '') + '></label>';
     if (draft && draft.supplier === key && !readOnly) action += '<span class="small mu">' + esc(draft.file.name) + '</span><button type="button" class="btn" data-act="pc-invoice-save" data-supplier="' + esc(key) + '"' + (!draft.ready || draft.busy ? ' disabled' : '') + '>' + (draft.busy ? 'Сохраняется…' : 'Сохранить на Google Диск') + '</button>';
-    if (saved) action += '<a class="small" href="https://drive.google.com/open?id=' + encodeURIComponent(saved.id) + '" target="_blank" rel="noopener noreferrer">' + esc(saved.name) + '</a>';
+    estimate.invoices.forEach(function (saved) {
+      if (saved.supplier === key) action += '<a class="small" href="https://drive.google.com/open?id=' + encodeURIComponent(saved.id) + '" target="_blank" rel="noopener noreferrer">' + esc(saved.name) + '</a>';
+    });
     return '<section class="estimate-supplier-group" data-supplier-group="' + esc(key) + '"><div class="row gap8 wrap"><h3>' + esc(label) + '</h3>' + action + '</div><ol class="estimate-items">' + content + '</ol></section>';
   }
   function changeEstimateSupplier(input) {
-    var estimate = projectEstimates.get(projectEstimateKey());
-    var index = +input.getAttribute('data-estimate-supplier'), item = input.closest('.estimate-item');
-    var source = item.closest('.estimate-supplier-group'), container = source.parentElement;
-    var supplier = input.value.trim().replace(/\s+/g, ' '), key = estimateSupplierKey(supplier);
-    estimate.items[index].supplier = supplier;
-    input.value = supplier;
-    if (source.getAttribute('data-supplier-group') === key) return;
-    var group = Array.from(container.children).find(function (section) { return section.getAttribute('data-supplier-group') === key; });
-    if (!group) {
-      var position = key ? 'beforeend' : 'afterbegin';
-      container.insertAdjacentHTML(position, estimateSupplierGroup(key, supplier || 'Без поставщика', '', estimate, false));
-      group = key ? container.lastElementChild : container.firstElementChild;
-    }
-    var list = group.querySelector('.estimate-items');
-    var next = Array.from(list.children).find(function (row) { return +row.getAttribute('data-estimate-index') > index; });
-    list.insertBefore(item, next || null);
-    if (!source.querySelector('.estimate-item')) source.remove();
+    var key = projectEstimateKey(), estimate = projectEstimates.get(key), index = +input.getAttribute('data-estimate-supplier');
+    if (!estimate) return;
+    var supplier = input.value.trim().replace(/\s+/g, ' ');
+    var revision = input.closest('.project-estimate').getAttribute('data-estimate-revision');
+    return updateEstimate(key, revision, function (latest) {
+      latest.items[index].supplier = supplier;
+      return latest;
+    }).then(function () { if (!CFG.firebase) refreshEstimateCard(key); }, function (error) { estimateWriteError(error, key); });
   }
   function copyEstimateOrder(supplier) {
     var estimate = projectEstimates.get(projectEstimateKey());
@@ -1397,9 +1580,9 @@
     var sections = '';
     if (groups.has('')) sections = estimateSupplierGroup('', 'Без поставщика', groups.get('').rows.join(''), estimate, readOnly);
     groups.forEach(function (group, key) { if (key) sections += estimateSupplierGroup(key, group.name, group.rows.join(''), estimate, readOnly); });
-    return '<section class="project-estimate"><div class="row between wrap gap12"><div><div class="h2">Смета проекта</div><div class="small mu">' + esc(estimate.name) + ' · позиций: ' + estimate.items.length + '</div></div>' +
+    return '<section class="project-estimate" data-estimate-revision="' + esc(estimate.revision) + '"><div class="row between wrap gap12"><div><div class="h2">Смета проекта</div><div class="small mu">' + esc(estimate.name) + ' · позиций: ' + estimate.items.length + '</div></div>' +
       '<div class="row wrap gap8" id="estimate-counts">' + estimateCounts(estimate) + '</div></div>' +
-      '<div class="tiny mu">Данные прототипа сохраняются до перезагрузки страницы.</div><div class="estimate-suppliers">' + sections + '</div></section>';
+      '<div class="estimate-suppliers">' + sections + '</div></section>';
   }
   function loadProjectEstimate(file) {
     var card = S.pcard;
@@ -1432,21 +1615,24 @@
         });
       });
       if (!items.length) return toast('В файле не найдены позиции сметы. Проверьте столбцы «Наименование» и «Кол-во».');
-      if (projectEstimates.has(key) && !confirm('Заменить загруженную смету? Отметки в текущей смете будут заменены.')) return;
+      var current = projectEstimates.get(key);
+      if (current && !confirm('Заменить загруженную смету? Отметки в текущей смете будут заменены.')) return;
       cfFlush();
-      projectEstimates.set(key, { name: file.name, items: items, invoices: new Map() });
-      card.step = 'estimate';
-      renderPCard();
+      var estimate = { revision: KC.uid(), name: file.name, items: items, invoices: new Map() };
+      return updateEstimate(key, current ? current.revision : '', function () { return estimate; }).then(function () {
+        if (S.pcard === card) { card.step = 'estimate'; refreshEstimateCard(key); }
+      }, function (error) { estimateWriteError(error, key); });
     }).catch(function () { toast('Не удалось прочитать смету Excel.'); });
   }
   function renderPCard() {
     var p = S.pcard, host = $('#pcard');
     var inTrash = p && KC.projectInTrash(S.meta.projects[pkey()]);
-    if (!p || (inTrash && !p.fromTrash)) { S.pcard = null; if (host) host.remove(); return; }
+    if (!p || (inTrash && !p.fromTrash)) { syncEstimateWatch(null); S.pcard = null; if (host) host.remove(); return; }
     if (!host) { host = document.createElement('div'); host.id = 'pcard'; document.body.appendChild(host); }
     var key = pkey(), title = key || 'Без проекта', pm = S.meta.projects[key], done = pm && pm.status === 'done';
+    syncEstimateWatch(key ? projectEstimateKey() : null);
     var estimate = key && projectEstimates.get(projectEstimateKey()), estimateOpen = estimate && p.step === 'estimate';
-    var body = estimateOpen ? estimateView(estimate, inTrash) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
+    var body = estimateOpen ? estimateView(estimate, inTrash || !!(CFG.firebase && (!Remote.ready || !S.online || !estimateWatch || estimateWatch.error))) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
     var overview = !estimateOpen && (inTrash || p.step === 'view');
     var toolbar = key && (overview || estimateOpen) ? estimateToolbar(estimate, inTrash) : '';
@@ -1780,6 +1966,17 @@
       var bm = fs.writeBatch(Remote.db); ['state', 'decisions', 'log'].forEach(function (n) { bm.delete(fs.doc(col('meta'), n)); }); jobs.push(bm.commit());
       // ссылка скрипта выписок остаётся, список прочитанных файлов очищается
       jobs.push(fs.setDoc(fs.doc(col('meta'), 'settings'), { stmUrl: keep.stmUrl || '', stmUrlAt: keep.stmUrlAt || '', stmFiles: {} }));
+      jobs.push(fs.getDocs(fs.query(col('meta'), fs.where('type', '==', 'project-estimate'))).then(function (estimates) {
+        var ids = [];
+        estimates.forEach(function (doc) { if (doc.id && doc.data().type === 'project-estimate') ids.push(doc.id); });
+        var batches = [];
+        for (var i = 0; i < ids.length; i += 400) {
+          var batch = fs.writeBatch(Remote.db);
+          ids.slice(i, i + 400).forEach(function (id) { batch.delete(fs.doc(col('meta'), id)); });
+          batches.push(batch.commit());
+        }
+        return Promise.all(batches);
+      }));
       return Promise.all(jobs);
     });
   }
@@ -1790,6 +1987,11 @@
     var keep = { stmUrl: S.meta.stmUrl, stmUrlAt: S.meta.stmUrlAt };
     cloudResetTest(keep).then(function () {
       ['records', 'log', 'decisions', 'meta'].forEach(function (k) { lsDel('kc.test.' + k); });
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var key = localStorage.key(i);
+        if (key && key.indexOf('kc.test.estimate.') === 0) lsDel(key);
+      }
+      projectEstimates.forEach(function (_, key) { if (JSON.parse(key)[0] === 'test') projectEstimates.delete(key); });
       load(); S.meta.stmUrl = keep.stmUrl || ''; S.meta.stmUrlAt = keep.stmUrlAt || ''; persist(true); S.view = 'ops'; render(); toast('Тестовая база сброшена (устройство и облако)');
     }).catch(function (e) {
       toast('Сброс не выполнен: облако не очищено (' + (e && e.message ? e.message : 'ошибка') + '). Данные не тронуты.');
@@ -2106,7 +2308,12 @@
     if (t.id === 'pc-from' && S.pcard) S.pcard.from = t.value;
     if (t.id === 'pc-to' && S.pcard) S.pcard.to = t.value;
   }
-  function onFocusOut(e) { var id = e.target && e.target.id; if (id && (id === 'f-cp' || id === 'f-art' || id === 'f-proj')) setTimeout(function () { hideSug(id); if (id === 'f-art' && S.form) { var el = $('#f-art'); if (el && document.activeElement !== el) el.value = S.form.article; } }, 150); }
+  function onFocusOut(e) {
+    if (S.pcard && S.pcard.estimateRefresh && e.target.closest('#pcard')) {
+      var card = S.pcard;
+      setTimeout(function () { if (S.pcard === card && card.estimateRefresh) refreshEstimateCard(projectEstimateKey()); }, 180);
+    }
+    var id = e.target && e.target.id; if (id && (id === 'f-cp' || id === 'f-art' || id === 'f-proj')) setTimeout(function () { hideSug(id); if (id === 'f-art' && S.form) { var el = $('#f-art'); if (el && document.activeElement !== el) el.value = S.form.article; } }, 150); }
   function onFocusIn(e) { var id = e.target && e.target.id; if (id && (id === 'f-cp' || id === 'f-art' || id === 'f-proj')) showSug(id); }
 
   function init() {
