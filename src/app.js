@@ -1229,18 +1229,45 @@
       '<input type="file" accept="image/*" aria-label="Загрузить фото: ' + esc(row.name) + '" data-estimate-photo-file="' + index + '"></label>';
     return '<span class="estimate-photo" data-estimate-photo="' + index + '">' + control + '</span>';
   }
+  function openHardwarePhoto(photo, opener) {
+    var viewer = document.createElement('dialog'), image = new Image();
+    var url = URL.createObjectURL(photo.image);
+    viewer.className = 'hardware-photo-viewer';
+    viewer.setAttribute('aria-label', photo.name);
+    viewer.innerHTML = '<button type="button" class="iconbtn glass" aria-label="Закрыть фото">' + svg('close', 24) + '</button>';
+    var close = $('button', viewer);
+    close.addEventListener('click', function () { viewer.close(); });
+    viewer.addEventListener('click', function (event) { if (event.target === viewer) viewer.close(); });
+    viewer.addEventListener('close', function () {
+      URL.revokeObjectURL(url);
+      viewer.remove();
+      if (opener.isConnected) opener.focus({ preventScroll: true });
+    }, { once: true });
+    image.alt = photo.name;
+    image.src = url;
+    viewer.appendChild(image);
+    document.body.appendChild(viewer);
+    viewer.showModal();
+  }
   function displayHardwarePhoto(slot, photo, keepUpload) {
     var img = new Image(), url = URL.createObjectURL(photo.image);
-    img.alt = photo.name;
+    img.alt = '';
     img.onload = function () {
       URL.revokeObjectURL(url);
       if (!slot.isConnected) return;
       var label = keepUpload && $('.estimate-photo-upload', slot);
+      var preview = document.createElement('button');
+      preview.type = 'button';
+      preview.className = 'estimate-photo-preview';
+      preview.setAttribute('aria-label', 'Открыть фото: ' + photo.name);
+      preview.appendChild(img);
+      preview.addEventListener('click', function () { openHardwarePhoto(photo, preview); });
+      slot.replaceChildren(preview);
       if (label) {
-        var old = $('img', label) || $('svg', label);
-        if (old) old.replaceWith(img);
-        label.title = 'Местное фото · нажмите, чтобы загрузить фото в общий справочник';
-      } else slot.replaceChildren(img);
+        label.classList.add('estimate-photo-replace');
+        label.title = 'Загрузить фото в общий справочник';
+        slot.appendChild(label);
+      }
     };
     img.onerror = function () { URL.revokeObjectURL(url); };
     img.src = url;
@@ -1289,7 +1316,7 @@
     var mode = S.mode, user = Remote.user;
     host.querySelectorAll('[data-estimate-photo]').forEach(function (slot) {
       var row = estimate.items[+slot.getAttribute('data-estimate-photo')];
-      if (!row || slot.querySelector(':scope > img')) return;
+      if (!row || slot.querySelector(':scope > .estimate-photo-preview:only-child')) return;
       readHardwareCloud(row, mode).catch(function () {
         if (slot.isConnected) slot.title = 'Не удалось прочитать фото из общего справочника';
         return null;

@@ -213,8 +213,8 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
 .estimate-upload input::file-selector-button{border:1px solid var(--chipb);border-radius:8px;padding:5px 9px;background:var(--chiponbg);color:var(--tx);cursor:pointer}
 .project-estimate{display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}
 .estimate-items{list-style:none;padding:0;margin:0;display:grid;gap:8px}
-.estimate-item{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:start;gap:10px;padding:12px}
-.estimate-photo{display:grid;place-items:center;height:44px;border-radius:10px;background:var(--chiponbg);color:var(--mu)}
+.estimate-item{display:grid;grid-template-columns:60px minmax(0,1fr) auto;align-items:start;gap:10px;padding:12px}
+.estimate-photo{position:relative;display:grid;place-items:center;height:60px;border-radius:10px;background:var(--chiponbg);color:var(--mu)}
 .estimate-notes,.estimate-supplier,.estimate-progress{grid-column:2/-1;min-width:0}
 .estimate-notes{display:grid;gap:4px}
 .estimate-stages{display:flex;flex-wrap:wrap;gap:6px}
@@ -229,7 +229,8 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
 @media (min-width:900px){
  .sheet.estimate-sheet{padding:12px 24px}
  .estimate-sheet .inner{max-width:none}
- .estimate-item{grid-template-columns:44px minmax(0,1.15fr) minmax(65px,.3fr) minmax(105px,.55fr) minmax(0,.8fr) minmax(180px,1.1fr)}
+ .estimate-item{grid-template-columns:68px minmax(0,1.15fr) minmax(65px,.3fr) minmax(105px,.55fr) minmax(0,.8fr) minmax(180px,1.1fr)}
+ .estimate-photo{height:68px}
  .estimate-supplier{grid-column:4}
  .estimate-notes{grid-column:5}
  .estimate-progress{grid-column:6}
@@ -257,6 +258,15 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
 .shipment-check .tiny{display:block}
 .shipment-form{padding:10px 12px}
 .shipment-form .cflabel:first-child{flex:1 1 240px}
+
+.estimate-photo-preview{display:block;width:100%;height:100%;min-height:0;padding:0;border:0;border-radius:inherit;background:transparent;cursor:zoom-in}
+.estimate-photo-preview img{display:block}
+.estimate-photo-upload.estimate-photo-replace{position:absolute;bottom:2px;right:2px;width:27px;height:27px;background:var(--overlay)}
+.estimate-photo-replace svg{width:16px;height:16px}
+.hardware-photo-viewer{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:calc(58px + var(--sat)) 12px calc(12px + var(--sab));border:0;background:#111;color:#fff;overflow:hidden}
+.hardware-photo-viewer[open]{display:grid;place-items:center}
+.hardware-photo-viewer img{width:100%;height:100%;min-width:0;min-height:0;object-fit:contain}
+.hardware-photo-viewer .iconbtn{position:absolute;top:calc(8px + var(--sat));right:12px;background:#282828;color:#fff}
 
 </style>
 </head>
@@ -2644,18 +2654,45 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       '<input type="file" accept="image/*" aria-label="Загрузить фото: ' + esc(row.name) + '" data-estimate-photo-file="' + index + '"></label>';
     return '<span class="estimate-photo" data-estimate-photo="' + index + '">' + control + '</span>';
   }
+  function openHardwarePhoto(photo, opener) {
+    var viewer = document.createElement('dialog'), image = new Image();
+    var url = URL.createObjectURL(photo.image);
+    viewer.className = 'hardware-photo-viewer';
+    viewer.setAttribute('aria-label', photo.name);
+    viewer.innerHTML = '<button type="button" class="iconbtn glass" aria-label="Закрыть фото">' + svg('close', 24) + '</button>';
+    var close = $('button', viewer);
+    close.addEventListener('click', function () { viewer.close(); });
+    viewer.addEventListener('click', function (event) { if (event.target === viewer) viewer.close(); });
+    viewer.addEventListener('close', function () {
+      URL.revokeObjectURL(url);
+      viewer.remove();
+      if (opener.isConnected) opener.focus({ preventScroll: true });
+    }, { once: true });
+    image.alt = photo.name;
+    image.src = url;
+    viewer.appendChild(image);
+    document.body.appendChild(viewer);
+    viewer.showModal();
+  }
   function displayHardwarePhoto(slot, photo, keepUpload) {
     var img = new Image(), url = URL.createObjectURL(photo.image);
-    img.alt = photo.name;
+    img.alt = '';
     img.onload = function () {
       URL.revokeObjectURL(url);
       if (!slot.isConnected) return;
       var label = keepUpload && $('.estimate-photo-upload', slot);
+      var preview = document.createElement('button');
+      preview.type = 'button';
+      preview.className = 'estimate-photo-preview';
+      preview.setAttribute('aria-label', 'Открыть фото: ' + photo.name);
+      preview.appendChild(img);
+      preview.addEventListener('click', function () { openHardwarePhoto(photo, preview); });
+      slot.replaceChildren(preview);
       if (label) {
-        var old = $('img', label) || $('svg', label);
-        if (old) old.replaceWith(img);
-        label.title = 'Местное фото · нажмите, чтобы загрузить фото в общий справочник';
-      } else slot.replaceChildren(img);
+        label.classList.add('estimate-photo-replace');
+        label.title = 'Загрузить фото в общий справочник';
+        slot.appendChild(label);
+      }
     };
     img.onerror = function () { URL.revokeObjectURL(url); };
     img.src = url;
@@ -2704,7 +2741,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var mode = S.mode, user = Remote.user;
     host.querySelectorAll('[data-estimate-photo]').forEach(function (slot) {
       var row = estimate.items[+slot.getAttribute('data-estimate-photo')];
-      if (!row || slot.querySelector(':scope > img')) return;
+      if (!row || slot.querySelector(':scope > .estimate-photo-preview:only-child')) return;
       readHardwareCloud(row, mode).catch(function () {
         if (slot.isConnected) slot.title = 'Не удалось прочитать фото из общего справочника';
         return null;
