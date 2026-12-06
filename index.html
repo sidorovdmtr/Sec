@@ -245,6 +245,18 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
 .invoice-pick{position:relative;display:inline-flex;align-items:center;min-height:32px;padding:0 10px;cursor:pointer}
 .invoice-pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .invoice-pick:focus-within{outline:2px solid var(--chiponb);outline-offset:2px}
+.estimate-stage-menu{max-width:100%;border:1px solid var(--chipb);border-radius:8px;background:var(--chiponbg)}
+.estimate-stage-menu summary{cursor:pointer;padding:6px 9px;font-size:13px;font-weight:600;color:var(--chipontx)}
+.estimate-stage-menu .estimate-stages{padding:0 6px 6px;flex-direction:column;align-items:flex-start}
+.estimate-item[hidden],.estimate-supplier-group[hidden]{display:none}
+.estimate-item-assembled{opacity:.64}
+.shipment-items{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.shipment-item{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:10px 12px;min-width:0}
+.shipment-check{display:flex;align-items:center;gap:8px;flex:1 1 190px;overflow-wrap:anywhere}
+.shipment-check input{accent-color:var(--acc1)}
+.shipment-check .tiny{display:block}
+.shipment-form{padding:10px 12px}
+.shipment-form .cflabel:first-child{flex:1 1 240px}
 
 </style>
 </head>
@@ -2525,10 +2537,10 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   }
   function estimateData(estimate) {
     return { type: 'project-estimate', revision: estimate.revision, name: estimate.name,
-      items: estimate.items, invoices: Array.from(estimate.invoices.values()) };
+      items: estimate.items, shipment: estimate.shipment, invoices: Array.from(estimate.invoices.values()) };
   }
   function estimateFromData(data) {
-    return { revision: data.revision, name: data.name, items: data.items,
+    return { revision: data.revision, name: data.name, items: data.items, shipment: data.shipment || [],
       invoices: new Map((data.invoices || []).map(function (invoice) { return [invoice.id, invoice]; })) };
   }
   function receivedEstimate(key, data) {
@@ -2578,7 +2590,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var user = Remote.user;
     var previous = estimateWrites.get(key) || Promise.resolve();
     function nextData(data) {
-      if ((data ? data.revision : '') !== revision) throw new Error('Смета заменена на другом устройстве. Повторите действие в новой версии.');
+      if (revision !== null && (data ? data.revision : '') !== revision) throw new Error('Смета заменена на другом устройстве. Повторите действие в новой версии.');
       return estimateData(change(data ? estimateFromData(data) : null));
     }
     var write = previous.catch(function () {}).then(function () {
@@ -2764,15 +2776,18 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     }).finally(function () { URL.revokeObjectURL(url); });
   }
   function estimateToolbar(estimate, readOnly) {
-    var selected = S.pcard.step === 'estimate';
     var syncMessage = CFG.firebase && (!Remote.ready ? 'Войдите в Google в настройках, чтобы открыть общую смету.' :
       estimateWatch && estimateWatch.error ? 'Не удалось открыть общую смету. Проверьте доступ к базе.' :
       !estimateWatch || !estimateWatch.loaded ? 'Загрузка сметы из облака…' :
       !S.online ? 'Нет связи. Изменения сметы можно сохранить после подключения.' : '');
-    var tabs = estimate ? '<div class="row gap8" role="group" aria-label="Разделы карточки">' +
-      '<button type="button" class="chip' + (selected ? '' : ' on') + '" aria-pressed="' + !selected + '" data-act="pc-estimate-tab" data-v="view">Карточка</button>' +
-      '<button type="button" class="chip' + (selected ? ' on' : '') + '" aria-pressed="' + selected + '" data-act="pc-estimate-tab" data-v="estimate">Смета · ' + estimate.items.length + '</button></div>' : '';
-    var upload = readOnly || syncMessage || (estimate && estimate.invoiceDraft && estimate.invoiceDraft.busy) ? '' : '<label class="estimate-upload"><span>' + (estimate ? 'Заменить смету Excel' : 'Загрузить смету Excel') + '</span><input id="project-estimate-file" type="file" accept=".xlsx,.xls"></label>';
+    function tab(step, label) {
+      var active = S.pcard.step === step;
+      return '<button type="button" class="chip' + (active ? ' on' : '') + '" aria-pressed="' + active + '" data-act="pc-estimate-tab" data-v="' + step + '">' + label + '</button>';
+    }
+    var tabs = '<div class="row gap8 wrap" role="group" aria-label="Разделы карточки">' + tab('view', 'Карточка') +
+      (estimate && estimate.name ? tab('estimate', 'Смета · ' + estimate.items.length) : '') +
+      tab('shipment', 'Отгрузка') + '</div>';
+    var upload = readOnly || syncMessage || S.pcard.step === 'shipment' || (estimate && estimate.invoiceDraft && estimate.invoiceDraft.busy) ? '' : '<label class="estimate-upload"><span>' + (estimate && estimate.name ? 'Заменить смету Excel' : 'Загрузить смету Excel') + '</span><input id="project-estimate-file" type="file" accept=".xlsx,.xls"></label>';
     return tabs || upload || syncMessage ? '<div class="project-estimate-toolbar row between wrap gap8">' + tabs + upload +
       (syncMessage ? '<span class="small mu" role="status">' + esc(syncMessage) + '</span>' : '') + '</div>' : '';
   }
@@ -2799,6 +2814,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
         if (item.status[i]) item.cancellations.push({ stage: i, at: at, inStock: inStock });
         item.status[i] = false;
       }
+      if (item.status[estimateAssembly]) throw new Error('Позиция уже в отгрузке. Верните её в смету для изменений.');
       if (stock) {
         item.inStock = checked;
         if (checked) estimateStages.forEach(function (_, i) { if (i !== estimateAssembly) uncheck(i, true); });
@@ -2835,14 +2851,40 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       }).requestAccessToken();
     });
   }
+  function invoiceDriveError(status, payload) {
+    var details = payload && payload.error || {};
+    var reasons = (Array.isArray(details.errors) ? details.errors : []).concat(Array.isArray(details.details) ? details.details : [])
+      .map(function (item) { return item && item.reason; }).filter(Boolean);
+    var message = 'Google Диск вернул ошибку ' + status + '.';
+    if (reasons.includes('accessNotConfigured') || reasons.includes('SERVICE_DISABLED')) {
+      message += ' Включите Google Drive API в проекте Google Cloud, которому принадлежит OAuth Client ID.';
+    } else if (reasons.includes('insufficientPermissions') || reasons.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT')) {
+      message += ' При повторном входе разрешите Kubcrafter создавать файлы на Google Диске.';
+    } else if (reasons.includes('insufficientFilePermissions') || reasons.includes('appNotAuthorizedToFile')) {
+      message += ' Выбранному аккаунту не хватает прав на папку счетов.';
+    } else if (reasons.includes('domainPolicy')) {
+      message += ' Политика организации запрещает доступ приложения к Диску. Обратитесь к администратору Google Workspace.';
+    } else if (reasons.includes('storageQuotaExceeded')) {
+      message += ' В выбранном аккаунте закончилось место на Диске.';
+    } else if (reasons.some(function (reason) { return /^(rateLimitExceeded|userRateLimitExceeded|dailyLimitExceeded|quotaExceeded)$/.test(reason); })) {
+      message += ' Превышен лимит запросов Google Drive API.';
+    } else if (status === 403 && reasons.length) {
+      // Показываем только машинный код, без текста ответа, адресов и идентификаторов Google.
+      var code = reasons.find(function (reason) { return typeof reason === 'string' && /^[a-z0-9_]{1,60}$/i.test(reason); });
+      if (code) message += ' Причина: ' + code + '.';
+    }
+    var error = new Error(message);
+    error.status = status;
+    return error;
+  }
   function invoiceDriveRequest(token, url, method, body, type) {
     var headers = { Authorization: 'Bearer ' + token };
     if (type) headers['Content-Type'] = type;
     return fetch(url, { method: method, body: body, headers: headers, cache: 'no-store' }).then(function (response) {
       if (!response.ok) {
-        var error = new Error('Google Диск вернул ошибку ' + response.status + '.');
-        error.status = response.status;
-        throw error;
+        return response.json().catch(function () { return null; }).then(function (payload) {
+          throw invoiceDriveError(response.status, payload);
+        });
       }
       return response.json();
     });
@@ -2896,10 +2938,11 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   function saveEstimateInvoice(supplier) {
     var estimate = projectEstimates.get(projectEstimateKey()), draft = estimate && estimate.invoiceDraft;
     if (!draft || draft.supplier !== supplier || !draft.ready || draft.busy) return;
-    if (!estimate.items.some(function (row) { return !row.inStock && estimateSupplierKey(row.supplier) === supplier; })) return toast('У поставщика нет позиций для закупки');
+    if (!estimate.items.some(function (row) { return !row.inStock && !row.status[estimateAssembly] && estimateSupplierKey(row.supplier) === supplier; })) return toast('У поставщика нет позиций для закупки');
     if (CFG.firebase && (!Remote.ready || !S.online)) return toast('Для сохранения счёта в смете нужен вход в облако и интернет.');
     var key = projectEstimateKey(), revision = estimate.revision, user = Remote.user;
     draft.busy = true;
+    draft.error = '';
     var token = draft.savedId ? Promise.resolve('') : invoiceDriveToken();
     refreshInvoiceView(estimate);
     return token.then(function (access) {
@@ -2910,7 +2953,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       return updateEstimate(key, revision, function (latest) {
         latest.invoices.set(id, { supplier: supplier, id: id, name: draft.file.name });
         latest.items.forEach(function (row) {
-          if (!row.inStock && estimateSupplierKey(row.supplier) === supplier) row.status[estimateInvoiceStage] = true;
+          if (!row.inStock && !row.status[estimateAssembly] && estimateSupplierKey(row.supplier) === supplier) row.status[estimateInvoiceStage] = true;
         });
         return latest;
       });
@@ -2918,8 +2961,9 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       estimate.invoiceDraft = null;
       toast('Счёт сохранён на Google Диске');
     }).catch(function (error) {
-      toast(draft.savedId ? 'Файл на Google Диске, но смета не обновилась. Повторите сохранение.' :
-        error instanceof Error ? error.message : 'Не удалось сохранить счёт на Google Диске.');
+      draft.error = draft.savedId ? 'Файл на Google Диске, но смета не обновилась. Повторите сохранение.' :
+        error instanceof Error ? error.message : 'Не удалось сохранить счёт на Google Диске.';
+      toast(draft.error);
     }).finally(function () { draft.busy = false; refreshInvoiceView(estimate); });
   }
   function estimateSupplierGroup(key, label, content, estimate, readOnly) {
@@ -2927,10 +2971,11 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var draft = estimate.invoiceDraft;
     if (key && !readOnly) action += '<label class="btn invoice-pick">Счёт<input type="file" aria-label="Загрузить счёт от ' + esc(label) + '" data-invoice-supplier="' + esc(key) + '"' + (draft && draft.busy ? ' disabled' : '') + '></label>';
     if (draft && draft.supplier === key && !readOnly) action += '<span class="small mu">' + esc(draft.file.name) + '</span><button type="button" class="btn" data-act="pc-invoice-save" data-supplier="' + esc(key) + '"' + (!draft.ready || draft.busy ? ' disabled' : '') + '>' + (draft.busy ? 'Сохраняется…' : 'Сохранить на Google Диск') + '</button>';
+    if (draft && draft.supplier === key && draft.error && !readOnly) action += '<span class="small neg" role="alert">' + esc(draft.error) + '</span>';
     estimate.invoices.forEach(function (saved) {
       if (saved.supplier === key) action += '<a class="small" href="https://drive.google.com/open?id=' + encodeURIComponent(saved.id) + '" target="_blank" rel="noopener noreferrer">' + esc(saved.name) + '</a>';
     });
-    return '<section class="estimate-supplier-group" data-supplier-group="' + esc(key) + '"><div class="row gap8 wrap"><h3>' + esc(label) + '</h3>' + action + '</div><ol class="estimate-items">' + content + '</ol></section>';
+    return '<section class="estimate-supplier-group"' + (key === null ? ' data-estimate-workshop' : ' data-supplier-group="' + esc(key) + '"') + '><div class="row gap8 wrap"><h3>' + esc(label) + '</h3>' + action + '</div><ol class="estimate-items">' + content + '</ol></section>';
   }
   function changeEstimateSupplier(input) {
     var key = projectEstimateKey(), estimate = projectEstimates.get(key), index = +input.getAttribute('data-estimate-supplier');
@@ -2938,13 +2983,15 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var supplier = input.value.trim().replace(/\s+/g, ' ');
     var revision = input.closest('.project-estimate').getAttribute('data-estimate-revision');
     return updateEstimate(key, revision, function (latest) {
-      latest.items[index].supplier = supplier;
+      var item = latest.items[index];
+      if (item.status[estimateAssembly] || item.inStock) throw new Error('Поставщик этой позиции сейчас недоступен для изменения.');
+      item.supplier = supplier;
       return latest;
     }).then(function () { if (!CFG.firebase) refreshEstimateCard(key); }, function (error) { estimateWriteError(error, key); });
   }
   function copyEstimateOrder(supplier) {
     var estimate = projectEstimates.get(projectEstimateKey());
-    var rows = estimate.items.filter(function (row) { return !row.inStock && estimateSupplierKey(row.supplier) === supplier; });
+    var rows = estimate.items.filter(function (row) { return !row.inStock && !row.status[estimateAssembly] && estimateSupplierKey(row.supplier) === supplier; });
     if (!rows.length) return toast('У поставщика нет позиций для закупки');
     var lines = rows.map(function (row, i) {
       var unit = /^шт$/i.test(row.unit) ? 'шт.' : row.unit;
@@ -2962,30 +3009,110 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (!navigator.clipboard || !navigator.clipboard.writeText) return manualCopy();
     return navigator.clipboard.writeText(message).then(function () { toast('Заявка скопирована'); }, manualCopy);
   }
+  function estimateSearchTerms(value) { return value.toLocaleLowerCase('ru').replace(/ё/g, 'е').trim(); }
+  function filterEstimate(query) {
+    var panel = $('.project-estimate');
+    if (!panel) return;
+    var terms = estimateSearchTerms(query).split(/\s+/).filter(Boolean), count = 0;
+    panel.querySelectorAll('.estimate-supplier-group').forEach(function (group) {
+      var visible = 0;
+      group.querySelectorAll('.estimate-item').forEach(function (item) {
+        var haystack = item.getAttribute('data-estimate-search');
+        item.hidden = !terms.every(function (term) { return haystack.includes(term); });
+        if (!item.hidden) visible++;
+      });
+      group.hidden = !visible;
+      count += visible;
+    });
+    $('.estimate-no-results', panel).hidden = count !== 0;
+  }
   function estimateView(estimate, readOnly) {
     var groups = new Map();
     estimate.items.forEach(function (row, index) {
-      var key = estimateSupplierKey(row.supplier);
+      var key = row.inStock ? null : estimateSupplierKey(row.supplier);
       if (!groups.has(key)) groups.set(key, { name: row.supplier, rows: [] });
       var group = groups.get(key);
       var notes = row.notes.map(function (note) { return '<div><b>' + esc(note.label) + '</b> ' + esc(note.text) + '</div>'; }).join('');
+      var assembled = !!row.status[estimateAssembly];
       var statuses = estimateStages.map(function (label, i) {
-        return '<label class="estimate-stage"><input type="checkbox" data-estimate-row="' + index + '" data-estimate-stage="' + i + '"' + (row.status[i] ? ' checked' : '') + (readOnly || (row.inStock && i !== estimateAssembly) ? ' disabled' : '') + '><span>' + esc(label) + '</span></label>';
+        return '<label class="estimate-stage"><input type="checkbox" data-estimate-row="' + index + '" data-estimate-stage="' + i + '"' + (row.status[i] ? ' checked' : '') + (readOnly || assembled || (row.inStock && i !== estimateAssembly) ? ' disabled' : '') + '><span>' + esc(label) + '</span></label>';
       }).join('');
-      group.rows.push('<li class="glass estimate-item" data-estimate-index="' + index + '">' + estimatePhotoHtml(row, index, readOnly) +
+      var currentStage = estimateStages[row.status.lastIndexOf(true)] || (row.inStock ? 'В цехе' : 'Не начато');
+      group.rows.push('<li class="glass estimate-item' + (assembled ? ' estimate-item-assembled' : '') + '" data-estimate-index="' + index + '" data-estimate-search="' + esc(estimateSearchTerms(row.name + ' ' + row.article)) + '">' + estimatePhotoHtml(row, index, readOnly || assembled) +
         '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') + '</div>' +
         '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
-        '<label class="estimate-supplier cflabel"><span>Поставщик</span><input class="input" type="text" data-estimate-supplier="' + index + '" value="' + esc(row.supplier) + '"' + (readOnly ? ' readonly' : '') + '></label>' +
+        '<label class="estimate-supplier cflabel"><span>Поставщик</span><input class="input" type="text" data-estimate-supplier="' + index + '" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' +
         (notes ? '<div class="estimate-notes small mu">' + notes + '</div>' : '') +
-        '<div class="estimate-progress"><label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
-        '<div class="estimate-stages">' + statuses + '</div><details class="estimate-history small"' + (row.cancellations.length ? '' : ' hidden') + '>' + estimateHistory(row) + '</details></div></li>');
+        '<div class="estimate-progress"><label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly || assembled ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
+        '<details class="estimate-stage-menu"><summary title="Показать стадии">' + esc(currentStage) + (assembled ? ' · в отгрузке' : '') + '</summary><div class="estimate-stages">' + statuses + '</div></details><details class="estimate-history small"' + (row.cancellations.length ? '' : ' hidden') + '>' + estimateHistory(row) + '</details></div></li>');
     });
     var sections = '';
-    if (groups.has('')) sections = estimateSupplierGroup('', 'Без поставщика', groups.get('').rows.join(''), estimate, readOnly);
+    if (groups.has(null)) sections += estimateSupplierGroup(null, 'Цех', groups.get(null).rows.join(''), estimate, true);
+    if (groups.has('')) sections += estimateSupplierGroup('', 'Без поставщика', groups.get('').rows.join(''), estimate, readOnly);
     groups.forEach(function (group, key) { if (key) sections += estimateSupplierGroup(key, group.name, group.rows.join(''), estimate, readOnly); });
     return '<section class="project-estimate" data-estimate-revision="' + esc(estimate.revision) + '"><div class="row between wrap gap12"><div><div class="h2">Смета проекта</div><div class="small mu">' + esc(estimate.name) + ' · позиций: ' + estimate.items.length + '</div></div>' +
       '<div class="row wrap gap8" id="estimate-counts">' + estimateCounts(estimate) + '</div></div>' +
-      '<div class="estimate-suppliers">' + sections + '</div></section>';
+      '<div class="searchbox">' + svg('search', 18) + '<input class="input" type="search" id="estimate-search" aria-label="Поиск по названию или артикулу" placeholder="Поиск по названию или артикулу" autocomplete="off" value="' + esc(S.pcard.estimateQuery || '') + '"></div>' +
+      '<div class="estimate-no-results small mu" role="status" hidden>Позиции не найдены</div><div class="estimate-suppliers">' + sections + '</div></section>';
+  }
+  function shipmentView(estimate, readOnly) {
+    var p = S.pcard, draft = p.shipmentDraft;
+    var rows = [], loaded = 0;
+    function row(name, quantity, article, checked, kind, id) {
+      if (checked) loaded++;
+      var label = '<label class="shipment-check"><input type="checkbox" data-shipment-kind="' + kind + '" data-shipment-id="' + esc(id) + '"' +
+        (checked ? ' checked' : '') + (readOnly ? ' disabled' : '') + '><span><b>' + esc(name) + '</b>' +
+        (article ? '<span class="tiny mu">Арт. ' + esc(article) + '</span>' : '') + '</span></label>';
+      var undo = kind === 'estimate' && !readOnly ? '<button type="button" class="linkbtn" data-act="pc-shipment-return" data-v="' + esc(id) + '">Вернуть в смету</button>' : '';
+      rows.push('<li class="glass shipment-item">' + label + '<span class="num">' + esc(quantity) + '</span>' + undo + '</li>');
+    }
+    if (estimate) {
+      estimate.items.forEach(function (item, index) {
+        if (item.status[estimateAssembly]) row(item.name, [item.quantity, item.unit].filter(Boolean).join(' '), item.article, item.loaded, 'estimate', index);
+      });
+      estimate.shipment.forEach(function (item) { row(item.name, item.quantity, '', item.loaded, 'manual', item.id); });
+    }
+    var form = draft && !readOnly ? '<div class="glass shipment-form row gap8 wrap">' +
+      '<label class="cflabel"><span>Наименование</span><input class="input" type="text" id="shipment-name" autocomplete="off" value="' + esc(draft.name) + '" placeholder="Модуль, фасад, инструмент или расходник" maxlength="160"></label>' +
+      '<label class="cflabel"><span>Количество</span><input class="input" type="text" id="shipment-quantity" value="' + esc(draft.quantity) + '" placeholder="Например, 2 шт." maxlength="50"></label>' +
+      '<button class="btn main" type="button" data-act="pc-shipment-save"' + (draft.busy ? ' disabled' : '') + '>Добавить</button>' +
+      '<button class="btn" type="button" data-act="pc-shipment-cancel"' + (draft.busy ? ' disabled' : '') + '>Отмена</button></div>' : '';
+    return '<section class="project-estimate" data-shipment-revision="' + esc(estimate ? estimate.revision : '') + '"><div class="row between wrap gap8"><div><div class="h2">Список погрузки</div><div class="small mu">Погружено ' + loaded + ' из ' + rows.length + '</div></div>' +
+      (readOnly || draft ? '' : '<button type="button" class="btn" data-act="pc-shipment-add">+ Добавить позицию</button>') + '</div>' + form +
+      (rows.length ? '<ul class="shipment-items">' + rows.join('') + '</ul>' : '<div class="glass shipment-form small mu">Список пуст. Укомплектуйте позиции в смете или добавьте их вручную.</div>') + '</section>';
+  }
+  function saveShipmentItem() {
+    var card = S.pcard, draft = card.shipmentDraft, key = projectEstimateKey();
+    if (!draft || draft.busy) return;
+    var name = draft.name.trim();
+    if (!name) return toast('Введите название позиции.');
+    var item = { id: KC.uid(), name: name, quantity: draft.quantity.trim(), loaded: false }, revision = KC.uid();
+    draft.busy = true;
+    return updateEstimate(key, null, function (latest) {
+      var next = latest || { revision: revision, name: '', items: [], invoices: new Map(), shipment: [] };
+      next.shipment.push(item);
+      return next;
+    }).then(function () {
+      card.shipmentDraft = null;
+      refreshEstimateCard(key);
+    }, function (error) {
+      draft.busy = false;
+      estimateWriteError(error, key);
+    });
+  }
+  function changeShipmentItem(control, returning) {
+    var key = projectEstimateKey(), kind = control.getAttribute('data-shipment-kind'), id = control.getAttribute(returning ? 'data-v' : 'data-shipment-id');
+    var revision = control.closest('[data-shipment-revision]').getAttribute('data-shipment-revision'), checked = control.checked, at = KC.nowISO();
+    return updateEstimate(key, revision, function (latest) {
+      var item = returning || kind === 'estimate' ? latest.items[+id] : latest.shipment.find(function (entry) { return entry.id === id; });
+      if (!item || ((returning || kind === 'estimate') && !item.status[estimateAssembly])) return latest;
+      if (returning) {
+        item.status[estimateAssembly] = false;
+        item.loaded = false;
+        item.cancellations.push({ stage: estimateAssembly, at: at, inStock: false });
+      } else item.loaded = checked;
+      return latest;
+    }).then(function () { if (!CFG.firebase) refreshEstimateCard(key); }, function (error) { estimateWriteError(error, key); });
   }
   function loadProjectEstimate(file) {
     var card = S.pcard;
@@ -3019,10 +3146,13 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       });
       if (!items.length) return toast('В файле не найдены позиции сметы. Проверьте столбцы «Наименование» и «Кол-во».');
       var current = projectEstimates.get(key);
-      if (current && !confirm('Заменить загруженную смету? Отметки в текущей смете будут заменены.')) return;
+      if (current && current.name && !confirm('Заменить смету? Отметки и позиции из старой сметы в отгрузке будут заменены. Ручные позиции останутся.')) return;
       cfFlush();
-      var estimate = { revision: KC.uid(), name: file.name, items: items, invoices: new Map() };
-      return updateEstimate(key, current ? current.revision : '', function () { return estimate; }).then(function () {
+      var estimate = { revision: KC.uid(), name: file.name, items: items, invoices: new Map(), shipment: [] };
+      return updateEstimate(key, current ? current.revision : '', function (latest) {
+        estimate.shipment = latest ? latest.shipment : [];
+        return estimate;
+      }).then(function () {
         if (S.pcard === card) { card.step = 'estimate'; refreshEstimateCard(key); }
       }, function (error) { estimateWriteError(error, key); });
     }).catch(function () { toast('Не удалось прочитать смету Excel.'); });
@@ -3034,15 +3164,34 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (!host) { host = document.createElement('div'); host.id = 'pcard'; document.body.appendChild(host); }
     var key = pkey(), title = key || 'Без проекта', pm = S.meta.projects[key], done = pm && pm.status === 'done';
     syncEstimateWatch(key ? projectEstimateKey() : null);
-    var estimate = key && projectEstimates.get(projectEstimateKey()), estimateOpen = estimate && p.step === 'estimate';
-    var body = estimateOpen ? estimateView(estimate, inTrash || !!(CFG.firebase && (!Remote.ready || !S.online || !estimateWatch || estimateWatch.error))) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
+    var estimate = key && projectEstimates.get(projectEstimateKey()), estimateOpen = estimate && estimate.name && p.step === 'estimate';
+    var shipmentOpen = key && p.step === 'shipment';
+    var estimateReadOnly = inTrash || !!(CFG.firebase && (!Remote.ready || !S.online || !estimateWatch || estimateWatch.error || !estimateWatch.loaded));
+    var body = shipmentOpen ? shipmentView(estimate, estimateReadOnly) : estimateOpen ? estimateView(estimate, estimateReadOnly) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
-    var overview = !estimateOpen && (inTrash || p.step === 'view');
-    var toolbar = key && (overview || estimateOpen) ? estimateToolbar(estimate, inTrash) : '';
+    var overview = !estimateOpen && !shipmentOpen && (inTrash || p.step === 'view');
+    var toolbar = key && (overview || estimateOpen || shipmentOpen) ? estimateToolbar(estimate, inTrash) : '';
+    var search = $('#estimate-search', host), searchFocused = search && search === document.activeElement;
+    var openMenus = Array.from(host.querySelectorAll('.estimate-stage-menu[open], .estimate-history[open]'), function (menu) {
+      return [menu.closest('.estimate-item').getAttribute('data-estimate-index'), menu.classList.contains('estimate-stage-menu') ? '.estimate-stage-menu' : '.estimate-history'];
+    });
+    var sameEstimate = estimateOpen && $('.project-estimate', host) && $('.project-estimate', host).getAttribute('data-estimate-revision') === estimate.revision;
     var offsets = Array.from(host.querySelectorAll('[data-project-scroll]'), function (el) { return el.scrollTop; });
-    host.innerHTML = '<div class="sheet' + (estimateOpen ? ' estimate-sheet' : overview ? ' project-overview' : '') + '" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done && !inTrash ? '' : 'warn') + '">' + (inTrash ? 'в корзине' : done ? 'завершён' : 'в работе') + '</span></div>' + toolbar + body + '</div></div>';
+    host.innerHTML = '<div class="sheet' + (estimateOpen || shipmentOpen ? ' estimate-sheet' : overview ? ' project-overview' : '') + '" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done && !inTrash ? '' : 'warn') + '">' + (inTrash ? 'в корзине' : done ? 'завершён' : 'в работе') + '</span></div>' + toolbar + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
-    if (estimateOpen) fillEstimatePhotos(host, estimate);
+    if (estimateOpen) {
+      filterEstimate(p.estimateQuery || '');
+      if (sameEstimate) openMenus.forEach(function (entry) {
+        var menu = $('[data-estimate-index="' + entry[0] + '"] ' + entry[1], host);
+        if (menu) menu.open = true;
+      });
+      if (searchFocused) {
+        var nextSearch = $('#estimate-search', host);
+        nextSearch.focus({ preventScroll: true });
+        nextSearch.setSelectionRange(search.selectionStart, search.selectionEnd, search.selectionDirection);
+      }
+      fillEstimatePhotos(host, estimate);
+    }
     host.querySelectorAll('[data-project-scroll]').forEach(function (el, i) { el.scrollTop = offsets[i] || 0; });
   }
   function pcAction(a, t) {
@@ -3051,6 +3200,10 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (a === 'pc-estimate-tab') { cfFlush(); p.step = t.getAttribute('data-v'); return renderPCard(); }
     if (a === 'pc-restore') return setProjectTrash(key, false);
     if (a !== 'pc-close' && KC.projectInTrash(S.meta.projects[key])) return;
+    if (a === 'pc-shipment-add') { p.shipmentDraft = { name: '', quantity: '' }; renderPCard(); $('#shipment-name').focus(); return; }
+    if (a === 'pc-shipment-cancel') { p.shipmentDraft = null; return renderPCard(); }
+    if (a === 'pc-shipment-save') return saveShipmentItem();
+    if (a === 'pc-shipment-return') return changeShipmentItem(t, true);
     if (a === 'pc-invoice-save') return saveEstimateInvoice(t.getAttribute('data-supplier'));
     if (a === 'pc-crm-next' || a === 'pc-crm-prev' || a === 'pc-crm-force') {
       var cur = KC.crmStage(S.meta.projects[key]), to = a === 'pc-crm-prev' ? cur - 1 : cur + 1, rr = crmMoveTo(key, to, a === 'pc-crm-force');
@@ -3667,6 +3820,14 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   }
   function onInput(e) {
     var id = e.target.id;
+    if (S.pcard && S.pcard.shipmentDraft && (id === 'shipment-name' || id === 'shipment-quantity')) {
+      S.pcard.shipmentDraft[id.slice(9)] = e.target.value;
+      return;
+    }
+    if (id === 'estimate-search' && S.pcard) {
+      S.pcard.estimateQuery = e.target.value;
+      return filterEstimate(e.target.value);
+    }
     if (id && id.indexOf('cf-') === 0 && S.pcard) { cfInput(id.slice(3), e.target); return; }
     if (id && id.indexOf('lf-') === 0 && S.lcard) { ldInput(id.slice(3), e.target); return; }
     if (id && id.indexOf('tf-') === 0 && id !== 'tf-owner' && S.tcard) { tkInput({ 'title': 'title', 'desc': 'desc', 'zone': 'zone', 'due': 'due', 'remind': 'remind', 'comment': 'comment' }[id.slice(3)] || id.slice(3), e.target); return; }
@@ -3679,6 +3840,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   }
   function onChange(e) {
     var t = e.target;
+    if (S.pcard && t.hasAttribute('data-shipment-kind') && !KC.projectInTrash(S.meta.projects[pkey()])) return changeShipmentItem(t, false);
     if (t.hasAttribute('data-invoice-supplier')) {
       var invoice = t.files[0];
       t.value = '';

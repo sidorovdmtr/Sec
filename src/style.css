@@ -230,3 +230,15 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
 .invoice-pick{position:relative;display:inline-flex;align-items:center;min-height:32px;padding:0 10px;cursor:pointer}
 .invoice-pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .invoice-pick:focus-within{outline:2px solid var(--chiponb);outline-offset:2px}
+.estimate-stage-menu{max-width:100%;border:1px solid var(--chipb);border-radius:8px;background:var(--chiponbg)}
+.estimate-stage-menu summary{cursor:pointer;padding:6px 9px;font-size:13px;font-weight:600;color:var(--chipontx)}
+.estimate-stage-menu .estimate-stages{padding:0 6px 6px;flex-direction:column;align-items:flex-start}
+.estimate-item[hidden],.estimate-supplier-group[hidden]{display:none}
+.estimate-item-assembled{opacity:.64}
+.shipment-items{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.shipment-item{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:10px 12px;min-width:0}
+.shipment-check{display:flex;align-items:center;gap:8px;flex:1 1 190px;overflow-wrap:anywhere}
+.shipment-check input{accent-color:var(--acc1)}
+.shipment-check .tiny{display:block}
+.shipment-form{padding:10px 12px}
+.shipment-form .cflabel:first-child{flex:1 1 240px}
