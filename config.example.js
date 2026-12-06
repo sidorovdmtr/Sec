@@ -2,6 +2,8 @@
 window.KC_CONFIG = {
   allowProd: false,
   sw: true,
+  // Публичный Client ID веб-клиента Google OAuth для загрузки счетов на Google Диск.
+  invoiceDriveClientId: "",
   firebase: {
     apiKey: "ВСТАВЬТЕ",
     authDomain: "ВАШ-ПРОЕКТ.firebaseapp.com",

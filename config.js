@@ -1,5 +1,6 @@
 // Настройки инструмента. Пока облако не подключено, данные хранятся только в этом браузере или телефоне.
 window.KC_CONFIG = {
+  invoiceDriveClientId: "568410311355-3ickejsald0mlipn2kbc4s5e7lqv8prl.apps.googleusercontent.com",
   allowProd: true,    // true откроет переключатель на рабочую базу (включать после проверки на тестовой)
   sw: true,           // офлайн-режим: сервис-воркер (нужен для работы без связи на iPhone)
   firebase: {

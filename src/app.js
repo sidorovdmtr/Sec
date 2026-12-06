@@ -219,6 +219,9 @@
 
   /* ---------- вспомогательное ---------- */
   var ICON = {
+    estimateMail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    estimateUpload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
+    estimatePhoto: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 5"/>',
     left: '<path d="M15 18l-6-6 6-6"/>', right: '<path d="M9 18l6-6-6-6"/>', up: '<path d="M6 15l6-6 6 6"/>', down: '<path d="M6 9l6 6 6-6"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', plus: '<path d="M12 5v14M5 12h14"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
     moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
@@ -638,6 +641,11 @@
     else saveForm();
   }
   function onFormKey(e) {
+    if (e.key === 'Enter' && !e.isComposing && e.target.hasAttribute('data-estimate-supplier')) {
+      e.preventDefault();
+      e.target.blur();
+      return;
+    }
     if (e.key !== 'Enter') return;
     var id = e.target.id; if (!id || id.indexOf('f-') !== 0) return;
     e.preventDefault();
@@ -1096,24 +1104,365 @@
     h += '<button type="button" class="btn main wide" data-act="pc-save"' + (a.share == null ? ' disabled' : '') + '>' + (done ? 'Сохранить пересчёт' : 'Завершить проект и сохранить итог') + '</button>';
     return h;
   }
+  // Прототип: сметы хранятся в памяти открытой страницы, отдельно от облачных данных.
+  var projectEstimates = new Map();
+  var estimateStages = ['Запрошен счёт', 'Счёт получен', 'На оплате', 'Оплачено', 'Готово к отгрузке', 'Доставлено', 'Укомплектовано'];
+  var estimateInvoiceStage = estimateStages.indexOf('Счёт получен');
+  var estimateAssembly = estimateStages.length - 1;
+  var estimateTime = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'medium' });
+  function projectEstimateKey() { return JSON.stringify([S.mode, pkey()]); }
+  var hardwarePhotosDb;
+  function hardwarePhotoKey(row) {
+    return [row.article, row.name].map(function (value) {
+      return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru');
+    });
+  }
+  function openHardwarePhotos() {
+    if (!hardwarePhotosDb) {
+      hardwarePhotosDb = new Promise(function (resolve, reject) {
+        var request = indexedDB.open('kubcrafter-hardware', 1);
+        request.onupgradeneeded = function () { request.result.createObjectStore('photos', { keyPath: 'key' }); };
+        request.onsuccess = function () {
+          var db = request.result;
+          db.onversionchange = function () { db.close(); hardwarePhotosDb = null; };
+          resolve(db);
+        };
+        request.onerror = function () { reject(request.error); };
+      }).catch(function (error) { hardwarePhotosDb = null; throw error; });
+    }
+    return hardwarePhotosDb;
+  }
+  function estimatePhotoHtml(row, index, readOnly) {
+    var control = readOnly ? svg('estimatePhoto', 24) : '<label class="estimate-photo-upload" title="Загрузить фото">' + svg('estimateUpload', 24) +
+      '<input type="file" accept="image/*" aria-label="Загрузить фото: ' + esc(row.name) + '" data-estimate-photo-file="' + index + '"></label>';
+    return '<span class="estimate-photo" data-estimate-photo="' + index + '">' + control + '</span>';
+  }
+  function displayHardwarePhoto(slot, photo) {
+    var img = new Image(), url = URL.createObjectURL(photo.image);
+    img.alt = photo.name;
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      if (slot.isConnected) slot.replaceChildren(img);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); };
+    img.src = url;
+  }
+  function fillEstimatePhotos(host, estimate) {
+    openHardwarePhotos().then(function (db) {
+      var store = db.transaction('photos').objectStore('photos');
+      host.querySelectorAll('[data-estimate-photo]').forEach(function (slot) {
+        var row = estimate.items[+slot.getAttribute('data-estimate-photo')];
+        if (!row) return;
+        var request = store.get(hardwarePhotoKey(row));
+        request.onsuccess = function () { if (request.result && slot.isConnected) displayHardwarePhoto(slot, request.result); };
+      });
+    }).catch(function () {}); // ручная кнопка остаётся доступной
+  }
+  function saveEstimatePhoto(file, index) {
+    if (!S.pcard || S.pcard.step !== 'estimate' || KC.projectInTrash(S.meta.projects[pkey()])) return;
+    var estimate = projectEstimates.get(projectEstimateKey()), row = estimate && estimate.items[index];
+    if (!row || !/^image\/(jpeg|png|webp|gif|avif|bmp|heic|heif)$/i.test(file.type)) return toast('Выберите файл изображения');
+    var url = URL.createObjectURL(file), img = new Image();
+    img.src = url;
+    img.decode().then(function () {
+      return openHardwarePhotos();
+    }, function () {
+      throw new Error('Браузер не смог открыть изображение. Попробуйте JPG, PNG или WebP.');
+    }).then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var transaction = db.transaction('photos', 'readwrite');
+        transaction.oncomplete = resolve;
+        transaction.onabort = function () { reject(new Error('Не удалось сохранить фото в справочнике.')); };
+        transaction.objectStore('photos').put({ key: hardwarePhotoKey(row), article: row.article, name: row.name, image: file });
+      });
+    }).then(function () {
+      if (S.pcard && S.pcard.step === 'estimate' && projectEstimates.get(projectEstimateKey()) === estimate) fillEstimatePhotos($('#pcard'), estimate);
+      toast('Фото сохранено в справочнике «Фурнитура»');
+    }).catch(function (error) {
+      toast(error instanceof Error ? error.message : 'Не удалось сохранить фото в справочнике.');
+    }).finally(function () { URL.revokeObjectURL(url); });
+  }
+  function estimateToolbar(estimate, readOnly) {
+    var selected = S.pcard.step === 'estimate';
+    var tabs = estimate ? '<div class="row gap8" role="group" aria-label="Разделы карточки">' +
+      '<button type="button" class="chip' + (selected ? '' : ' on') + '" aria-pressed="' + !selected + '" data-act="pc-estimate-tab" data-v="view">Карточка</button>' +
+      '<button type="button" class="chip' + (selected ? ' on' : '') + '" aria-pressed="' + selected + '" data-act="pc-estimate-tab" data-v="estimate">Смета · ' + estimate.items.length + '</button></div>' : '';
+    var upload = readOnly || (estimate && estimate.invoiceDraft && estimate.invoiceDraft.busy) ? '' : '<label class="estimate-upload"><span>' + (estimate ? 'Заменить смету Excel' : 'Загрузить смету Excel') + '</span><input id="project-estimate-file" type="file" accept=".xlsx,.xls"></label>';
+    return tabs || upload ? '<div class="project-estimate-toolbar row between wrap gap8">' + tabs + upload + '</div>' : '';
+  }
+  function estimateCounts(estimate) {
+    var counts = estimateStages.map(function (_, i) { return estimate.items.filter(function (row) { return row.status[i]; }).length; });
+    return estimateStages.map(function (label, i) { var applicable = i === estimateAssembly ? estimate.items.length : estimate.items.filter(function (row) { return !row.inStock; }).length;
+      return '<span class="pill">' + label + ' ' + counts[i] + '/' + applicable + '</span>'; }).join('');
+  }
+  function estimateHistory(row) {
+    return '<summary>История отмен (' + row.cancellations.length + ')</summary><ul>' + row.cancellations.slice().reverse().map(function (entry) {
+      return '<li><time datetime="' + esc(entry.at) + '">' + esc(estimateTime.format(new Date(entry.at))) + ' МСК</time> · ' + esc(estimateStages[entry.stage]) + (entry.inStock ? ' · есть в цехе' : '') + '</li>';
+    }).join('') + '</ul>';
+  }
+  function changeEstimateStatus(input) {
+    var estimate = projectEstimates.get(projectEstimateKey()), row = estimate && estimate.items[+input.getAttribute('data-estimate-row')];
+    if (!row) return;
+    var at = KC.nowISO(), stock = input.hasAttribute('data-estimate-stock');
+    function uncheck(i, inStock) {
+      if (row.status[i]) row.cancellations.push({ stage: i, at: at, inStock: inStock });
+      row.status[i] = false;
+    }
+    if (stock) {
+      row.inStock = input.checked;
+      input.closest('.estimate-item').querySelectorAll('[data-estimate-stage]').forEach(function (control) {
+        var i = +control.getAttribute('data-estimate-stage');
+        if (i === estimateAssembly) return;
+        if (row.inStock) { uncheck(i, true); control.checked = false; }
+        control.disabled = row.inStock;
+      });
+    } else {
+      var i = +input.getAttribute('data-estimate-stage');
+      if (input.checked) row.status[i] = true;
+      else uncheck(i, false);
+    }
+    var history = input.closest('.estimate-item').querySelector('.estimate-history');
+    history.hidden = !row.cancellations.length;
+    history.innerHTML = estimateHistory(row);
+    $('#estimate-counts').innerHTML = estimateCounts(estimate);
+  }
+  function estimateSupplierKey(name) { return name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru'); }
+  var invoiceIdentity;
+  var invoiceDriveScope = 'https://www.googleapis.com/auth/drive.file';
+  var invoiceDriveFiles = 'https://www.googleapis.com/drive/v3/files';
+  function loadInvoiceIdentity() {
+    if (window.google && window.google.accounts && window.google.accounts.oauth2) return Promise.resolve();
+    if (!invoiceIdentity) invoiceIdentity = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.onload = resolve;
+      script.onerror = function () { script.remove(); reject(new Error('Не удалось загрузить вход Google.')); };
+      document.head.appendChild(script);
+    }).catch(function (error) { invoiceIdentity = null; throw error; });
+    return invoiceIdentity;
+  }
+  function invoiceDriveToken() {
+    return new Promise(function (resolve, reject) {
+      var error = function () { reject(new Error('Доступ к Google Диску не предоставлен.')); };
+      google.accounts.oauth2.initTokenClient({
+        client_id: CFG.invoiceDriveClientId, scope: invoiceDriveScope,
+        callback: function (response) { if (response.access_token) resolve(response.access_token); else error(); },
+        error_callback: error
+      }).requestAccessToken();
+    });
+  }
+  function invoiceDriveRequest(token, url, method, body, type) {
+    var headers = { Authorization: 'Bearer ' + token };
+    if (type) headers['Content-Type'] = type;
+    return fetch(url, { method: method, body: body, headers: headers, cache: 'no-store' }).then(function (response) {
+      if (!response.ok) {
+        var error = new Error('Google Диск вернул ошибку ' + response.status + '.');
+        error.status = response.status;
+        throw error;
+      }
+      return response.json();
+    });
+  }
+  async function storeInvoiceOnDrive(token, draft) {
+    var marker = "mimeType = 'application/vnd.google-apps.folder' and trashed = false and appProperties has { key='kubcrafter' and value='invoices' }";
+    var result = await invoiceDriveRequest(token, invoiceDriveFiles + '?' + new URLSearchParams({ q: marker, fields: 'files(id)', orderBy: 'createdTime', pageSize: '1' }), 'GET');
+    var folder = result.files[0] || await invoiceDriveRequest(token, invoiceDriveFiles + '?fields=id', 'POST',
+      JSON.stringify({ name: 'Kubcrafter — счета поставщиков', mimeType: 'application/vnd.google-apps.folder', appProperties: { kubcrafter: 'invoices' } }), 'application/json');
+    if (!draft.driveId) {
+      var ids = await invoiceDriveRequest(token, invoiceDriveFiles + '/generateIds?count=1&space=drive', 'GET');
+      draft.driveId = ids.ids[0];
+    }
+    var boundary = 'kc_' + KC.uid();
+    var type = draft.file.type || 'application/octet-stream';
+    var body = new Blob([
+      '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',
+      JSON.stringify({ id: draft.driveId, name: draft.project + ' — ' + draft.supplierLabel + ' — ' + draft.file.name, parents: [folder.id] }),
+      '\r\n--' + boundary + '\r\nContent-Type: ' + type + '\r\n\r\n', draft.file, '\r\n--' + boundary + '--\r\n'
+    ]);
+    var saved;
+    try {
+      saved = await invoiceDriveRequest(token, 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', 'POST', body, 'multipart/related; boundary=' + boundary);
+    } catch (error) {
+      if (error.status !== 409) throw error;
+      saved = await invoiceDriveRequest(token, invoiceDriveFiles + '/' + encodeURIComponent(draft.driveId) + '?fields=id,trashed', 'GET');
+      if (saved.trashed) { draft.driveId = ''; throw new Error('Файл в корзине Диска. Повторите сохранение.'); }
+    }
+    if (saved.id !== draft.driveId) throw new Error('Google Диск не подтвердил сохранение счёта.');
+    return saved.id;
+  }
+  function refreshInvoiceView(estimate) {
+    if (S.pcard && S.pcard.step === 'estimate' && projectEstimates.get(projectEstimateKey()) === estimate) renderPCard();
+  }
+  function pickEstimateInvoice(input, file) {
+    if (!S.pcard || KC.projectInTrash(S.meta.projects[pkey()])) return;
+    if (!CFG.invoiceDriveClientId) return toast('Для сохранения счёта подключите Google Диск в конфигурации.');
+    if (!file.size) return toast('Выбран пустой файл.');
+    var estimate = projectEstimates.get(projectEstimateKey()), supplier = input.getAttribute('data-invoice-supplier');
+    if (!estimate || estimate.invoiceDraft && estimate.invoiceDraft.busy) return;
+    var draft = { file: file, project: pkey(), supplier: supplier, supplierLabel: input.closest('.estimate-supplier-group').querySelector('h3').textContent, ready: false, busy: false };
+    estimate.invoiceDraft = draft;
+    refreshInvoiceView(estimate);
+    loadInvoiceIdentity().then(function () {
+      draft.ready = true;
+      if (estimate.invoiceDraft === draft) refreshInvoiceView(estimate);
+    }).catch(function (error) {
+      if (estimate.invoiceDraft === draft) { estimate.invoiceDraft = null; refreshInvoiceView(estimate); toast(error.message); }
+    });
+  }
+  function saveEstimateInvoice(supplier) {
+    var estimate = projectEstimates.get(projectEstimateKey()), draft = estimate && estimate.invoiceDraft;
+    if (!draft || draft.supplier !== supplier || !draft.ready || draft.busy) return;
+    if (!estimate.items.some(function (row) { return !row.inStock && estimateSupplierKey(row.supplier) === supplier; })) return toast('У поставщика нет позиций для закупки');
+    draft.busy = true;
+    var token = invoiceDriveToken();
+    refreshInvoiceView(estimate);
+    return token.then(function (access) {
+      return storeInvoiceOnDrive(access, draft);
+    }).then(function (id) {
+      estimate.invoices.set(supplier, { id: id, name: draft.file.name });
+      estimate.items.forEach(function (row) {
+        if (!row.inStock && estimateSupplierKey(row.supplier) === supplier) row.status[estimateInvoiceStage] = true;
+      });
+      estimate.invoiceDraft = null;
+      toast('Счёт сохранён на Google Диске');
+    }).catch(function (error) {
+      toast(error instanceof Error ? error.message : 'Не удалось сохранить счёт на Google Диске.');
+    }).finally(function () { draft.busy = false; refreshInvoiceView(estimate); });
+  }
+  function estimateSupplierGroup(key, label, content, estimate, readOnly) {
+    var action = key ? '<button type="button" class="iconbtn task-add task-add-compact" data-act="pc-estimate-copy" data-supplier="' + esc(key) + '" aria-label="Скопировать заявку для ' + esc(label) + '" title="Скопировать заявку">' + svg('estimateMail', 18) + '</button>' : '';
+    var draft = estimate.invoiceDraft, saved = estimate.invoices.get(key);
+    if (key && !readOnly) action += '<label class="btn invoice-pick">Счёт<input type="file" aria-label="Загрузить счёт от ' + esc(label) + '" data-invoice-supplier="' + esc(key) + '"' + (draft && draft.busy ? ' disabled' : '') + '></label>';
+    if (draft && draft.supplier === key && !readOnly) action += '<span class="small mu">' + esc(draft.file.name) + '</span><button type="button" class="btn" data-act="pc-invoice-save" data-supplier="' + esc(key) + '"' + (!draft.ready || draft.busy ? ' disabled' : '') + '>' + (draft.busy ? 'Сохраняется…' : 'Сохранить на Google Диск') + '</button>';
+    if (saved) action += '<a class="small" href="https://drive.google.com/open?id=' + encodeURIComponent(saved.id) + '" target="_blank" rel="noopener noreferrer">' + esc(saved.name) + '</a>';
+    return '<section class="estimate-supplier-group" data-supplier-group="' + esc(key) + '"><div class="row gap8 wrap"><h3>' + esc(label) + '</h3>' + action + '</div><ol class="estimate-items">' + content + '</ol></section>';
+  }
+  function changeEstimateSupplier(input) {
+    var estimate = projectEstimates.get(projectEstimateKey());
+    var index = +input.getAttribute('data-estimate-supplier'), item = input.closest('.estimate-item');
+    var source = item.closest('.estimate-supplier-group'), container = source.parentElement;
+    var supplier = input.value.trim().replace(/\s+/g, ' '), key = estimateSupplierKey(supplier);
+    estimate.items[index].supplier = supplier;
+    input.value = supplier;
+    if (source.getAttribute('data-supplier-group') === key) return;
+    var group = Array.from(container.children).find(function (section) { return section.getAttribute('data-supplier-group') === key; });
+    if (!group) {
+      var position = key ? 'beforeend' : 'afterbegin';
+      container.insertAdjacentHTML(position, estimateSupplierGroup(key, supplier || 'Без поставщика', '', estimate, false));
+      group = key ? container.lastElementChild : container.firstElementChild;
+    }
+    var list = group.querySelector('.estimate-items');
+    var next = Array.from(list.children).find(function (row) { return +row.getAttribute('data-estimate-index') > index; });
+    list.insertBefore(item, next || null);
+    if (!source.querySelector('.estimate-item')) source.remove();
+  }
+  function copyEstimateOrder(supplier) {
+    var estimate = projectEstimates.get(projectEstimateKey());
+    var rows = estimate.items.filter(function (row) { return !row.inStock && estimateSupplierKey(row.supplier) === supplier; });
+    if (!rows.length) return toast('У поставщика нет позиций для закупки');
+    var lines = rows.map(function (row, i) {
+      var unit = /^шт$/i.test(row.unit) ? 'шт.' : row.unit;
+      var quantity = [row.quantity, unit].filter(Boolean).join(' ');
+      var position = [row.article, row.name].filter(Boolean).join(' ').replace(/\s+/g, ' ');
+      return (i + 1) + '. ' + position + ' = ' + quantity;
+    });
+    var message = [
+      'Есть новый заказ на ООО "ПРОМОС"',
+      pkey(),
+      lines.join('\n\n'),
+      'Просьба подтвердить наличие и выставить счет на ООО Промос\nС доставкой в цех на Сормовской 10/6'
+    ].join('\n\n');
+    function manualCopy() { window.prompt('Скопируйте текст заявки', message); }
+    if (!navigator.clipboard || !navigator.clipboard.writeText) return manualCopy();
+    return navigator.clipboard.writeText(message).then(function () { toast('Заявка скопирована'); }, manualCopy);
+  }
+  function estimateView(estimate, readOnly) {
+    var groups = new Map();
+    estimate.items.forEach(function (row, index) {
+      var key = estimateSupplierKey(row.supplier);
+      if (!groups.has(key)) groups.set(key, { name: row.supplier, rows: [] });
+      var group = groups.get(key);
+      var notes = row.notes.map(function (note) { return '<div><b>' + esc(note.label) + '</b> ' + esc(note.text) + '</div>'; }).join('');
+      var statuses = estimateStages.map(function (label, i) {
+        return '<label class="estimate-stage"><input type="checkbox" data-estimate-row="' + index + '" data-estimate-stage="' + i + '"' + (row.status[i] ? ' checked' : '') + (readOnly || (row.inStock && i !== estimateAssembly) ? ' disabled' : '') + '><span>' + esc(label) + '</span></label>';
+      }).join('');
+      group.rows.push('<li class="glass estimate-item" data-estimate-index="' + index + '">' + estimatePhotoHtml(row, index, readOnly) +
+        '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') + '</div>' +
+        '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
+        '<label class="estimate-supplier cflabel"><span>Поставщик</span><input class="input" type="text" data-estimate-supplier="' + index + '" value="' + esc(row.supplier) + '"' + (readOnly ? ' readonly' : '') + '></label>' +
+        (notes ? '<div class="estimate-notes small mu">' + notes + '</div>' : '') +
+        '<div class="estimate-progress"><label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
+        '<div class="estimate-stages">' + statuses + '</div><details class="estimate-history small"' + (row.cancellations.length ? '' : ' hidden') + '>' + estimateHistory(row) + '</details></div></li>');
+    });
+    var sections = '';
+    if (groups.has('')) sections = estimateSupplierGroup('', 'Без поставщика', groups.get('').rows.join(''), estimate, readOnly);
+    groups.forEach(function (group, key) { if (key) sections += estimateSupplierGroup(key, group.name, group.rows.join(''), estimate, readOnly); });
+    return '<section class="project-estimate"><div class="row between wrap gap12"><div><div class="h2">Смета проекта</div><div class="small mu">' + esc(estimate.name) + ' · позиций: ' + estimate.items.length + '</div></div>' +
+      '<div class="row wrap gap8" id="estimate-counts">' + estimateCounts(estimate) + '</div></div>' +
+      '<div class="tiny mu">Данные прототипа сохраняются до перезагрузки страницы.</div><div class="estimate-suppliers">' + sections + '</div></section>';
+  }
+  function loadProjectEstimate(file) {
+    var card = S.pcard;
+    if (!card || !pkey() || KC.projectInTrash(S.meta.projects[pkey()])) return;
+    if (!window.XLSX) return toast('Библиотека Excel не загрузилась. Повторите позже.');
+    var key = projectEstimateKey();
+    file.arrayBuffer().then(function (bytes) {
+      if (S.pcard !== card || projectEstimateKey() !== key || KC.projectInTrash(S.meta.projects[pkey()])) return;
+      var wb = XLSX.read(bytes, { type: 'array' }), items = [];
+      wb.SheetNames.forEach(function (name) {
+        var table = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' });
+        var header = table.findIndex(function (row) { return row.some(function (cell) { return /^(наименование материала|наименование)$/i.test(String(cell).trim()); }); });
+        if (header < 0) return;
+        var cols = table[header].map(function (cell) { return String(cell).trim().toLowerCase().replace(/ё/g, 'е'); });
+        var nameCol = cols.findIndex(function (cell) { return /^наименование/.test(cell); });
+        var qtyCol = cols.findIndex(function (cell) { return /^(кол-во|количество)$/.test(cell); });
+        if (qtyCol < 0) return;
+        var noteCols = cols.reduce(function (out, col, i) { if (/^примечани/.test(col)) out.push(i); return out; }, []);
+        var statusCols = estimateStages.map(function (label) { return cols.indexOf(label.toLowerCase().replace(/ё/g, 'е')); });
+        var supplierCol = cols.indexOf('поставщик');
+        var stockCol = cols.findIndex(function (col) { return /^не закупать(?:\s|$)/.test(col); });
+        function marked(cell) { return /^(да|true|истина|1|✓|✔|x|х)$/i.test(String(cell || '').trim()); }
+        table.slice(header + 1).forEach(function (row) {
+          var title = String(row[nameCol] || '').trim(), quantity = String(row[qtyCol] || '').trim();
+          if (!title || !quantity || /^(итого|всего)(?:\s|:|$)/i.test(title)) return;
+          items.push({ name: title, quantity: quantity, article: String(row[cols.indexOf('артикул')] || '').trim(), unit: String(row[cols.indexOf('ед. изм.')] || '').trim(),
+            notes: noteCols.map(function (i) { return { label: String(table[header][i]).trim(), text: String(row[i] || '').trim() }; }).filter(function (n) { return n.text; }),
+            supplier: String(row[supplierCol] || '').trim(), inStock: marked(row[stockCol]), cancellations: [],
+            status: statusCols.map(function (i, stage) { return (stage === estimateAssembly || !marked(row[stockCol])) && marked(row[i]); }) });
+        });
+      });
+      if (!items.length) return toast('В файле не найдены позиции сметы. Проверьте столбцы «Наименование» и «Кол-во».');
+      if (projectEstimates.has(key) && !confirm('Заменить загруженную смету? Отметки в текущей смете будут заменены.')) return;
+      cfFlush();
+      projectEstimates.set(key, { name: file.name, items: items, invoices: new Map() });
+      card.step = 'estimate';
+      renderPCard();
+    }).catch(function () { toast('Не удалось прочитать смету Excel.'); });
+  }
   function renderPCard() {
     var p = S.pcard, host = $('#pcard');
     var inTrash = p && KC.projectInTrash(S.meta.projects[pkey()]);
     if (!p || (inTrash && !p.fromTrash)) { S.pcard = null; if (host) host.remove(); return; }
     if (!host) { host = document.createElement('div'); host.id = 'pcard'; document.body.appendChild(host); }
     var key = pkey(), title = key || 'Без проекта', pm = S.meta.projects[key], done = pm && pm.status === 'done';
-    var body = inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
+    var estimate = key && projectEstimates.get(projectEstimateKey()), estimateOpen = estimate && p.step === 'estimate';
+    var body = estimateOpen ? estimateView(estimate, inTrash) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
-    var overview = inTrash || p.step === 'view';
+    var overview = !estimateOpen && (inTrash || p.step === 'view');
+    var toolbar = key && (overview || estimateOpen) ? estimateToolbar(estimate, inTrash) : '';
     var offsets = Array.from(host.querySelectorAll('[data-project-scroll]'), function (el) { return el.scrollTop; });
-    host.innerHTML = '<div class="sheet' + (overview ? ' project-overview' : '') + '" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done && !inTrash ? '' : 'warn') + '">' + (inTrash ? 'в корзине' : done ? 'завершён' : 'в работе') + '</span></div>' + body + '</div></div>';
+    host.innerHTML = '<div class="sheet' + (estimateOpen ? ' estimate-sheet' : overview ? ' project-overview' : '') + '" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done && !inTrash ? '' : 'warn') + '">' + (inTrash ? 'в корзине' : done ? 'завершён' : 'в работе') + '</span></div>' + toolbar + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
+    if (estimateOpen) fillEstimatePhotos(host, estimate);
     host.querySelectorAll('[data-project-scroll]').forEach(function (el, i) { el.scrollTop = offsets[i] || 0; });
   }
   function pcAction(a, t) {
     var p = S.pcard, key = pkey();
+    if (a === 'pc-estimate-copy') return copyEstimateOrder(t.getAttribute('data-supplier'));
+    if (a === 'pc-estimate-tab') { cfFlush(); p.step = t.getAttribute('data-v'); return renderPCard(); }
     if (a === 'pc-restore') return setProjectTrash(key, false);
     if (a !== 'pc-close' && KC.projectInTrash(S.meta.projects[key])) return;
+    if (a === 'pc-invoice-save') return saveEstimateInvoice(t.getAttribute('data-supplier'));
     if (a === 'pc-crm-next' || a === 'pc-crm-prev' || a === 'pc-crm-force') {
       var cur = KC.crmStage(S.meta.projects[key]), to = a === 'pc-crm-prev' ? cur - 1 : cur + 1, rr = crmMoveTo(key, to, a === 'pc-crm-force');
       if (rr.missing) { p.missing = rr.missing; return renderPCard(); }
@@ -1725,6 +2074,24 @@
   }
   function onChange(e) {
     var t = e.target;
+    if (t.hasAttribute('data-invoice-supplier')) {
+      var invoice = t.files[0];
+      t.value = '';
+      if (invoice) pickEstimateInvoice(t, invoice);
+      return;
+    }
+    if (t.hasAttribute('data-estimate-photo-file')) {
+      var photo = t.files[0];
+      t.value = '';
+      if (photo) saveEstimatePhoto(photo, +t.getAttribute('data-estimate-photo-file'));
+      return;
+    }
+    if (t.id === 'project-estimate-file') { var file = t.files[0]; t.value = ''; if (file) loadProjectEstimate(file); return; }
+    if (S.pcard && t.hasAttribute('data-estimate-supplier') && !KC.projectInTrash(S.meta.projects[pkey()])) return changeEstimateSupplier(t);
+    if (S.pcard && t.hasAttribute('data-estimate-row') && !KC.projectInTrash(S.meta.projects[pkey()])) {
+      changeEstimateStatus(t);
+      return;
+    }
     if (t.id === 'dashfile') { var f4 = t.files[0]; t.value = ''; if (f4) openDImp(f4); return; }
     if (t.id && t.id.indexOf('dimp-sel-') === 0 && S.dimp) { S.dimp.over[+t.id.slice(9)] = t.value; return renderDImp(); }
     if (t.id === 'tf-owner') return tkOwnerChange(t);
