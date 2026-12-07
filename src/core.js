@@ -1129,7 +1129,53 @@
     ];
   }
 
+  function catalogText(value) {
+    return String(value == null ? '' : value).trim().replace(/\s+/g, ' ');
+  }
+  function catalogKey(value) {
+    return catalogText(value).toLowerCase().replace(/ё/g, 'е');
+  }
+  function catalogRows(table, options) {
+    var rows = new Map(), duplicates = new Set(), issues = [];
+    function cell(row, column) { return catalogText(row[column]); }
+    table.slice(options.header + options.headerDepth).forEach(function (row, index) {
+      var name = cell(row, options.name), article = cell(row, options.article);
+      var structure = cell(row, options.structure), rowSize = cell(row, options.size);
+      var number = options.header + options.headerDepth + index + 1;
+      if (article && !options.prices.some(function (column) {
+        var value = cell(row, column.index);
+        return value && !/^[-–—]$/.test(value);
+      })) {
+        issues.push('Строка ' + number + ': для ' + article + ' нет цены в выбранных колонках');
+        return;
+      }
+      options.prices.forEach(function (column) {
+        var raw = cell(row, column.index);
+        if (!raw || /^[-–—]$/.test(raw)) return;
+        var normalized = raw.replace(/\s/g, '').replace(',', '.');
+        var price = /^\d+(?:\.\d+)?$/.test(normalized) ? Math.round(Number(normalized) * 100) : NaN;
+        if (!name || !Number.isSafeInteger(price) || price <= 0) {
+          issues.push('Строка ' + number + ': ' + (!name ? 'нет названия' : 'проверьте цену ') + (name ? raw : ''));
+          return;
+        }
+        var size = [rowSize, catalogText(column.variant)].filter(Boolean).join(' · ');
+        var key = JSON.stringify([options.supplier, options.kind, article ? 'артикул:' + article : 'название:' + name, size, structure].map(catalogKey));
+        var item = { supplier: options.supplier, kind: options.kind, name: name, article: article,
+          size: size, structure: structure, price: price, currency: options.currency, unit: options.unit, date: options.date };
+        if (rows.has(key) || duplicates.has(key)) {
+          duplicates.add(key);
+          rows.delete(key);
+          issues.push('Строка ' + number + ': повтор позиции ' + (article || name) + (size ? ' · ' + size : ''));
+          return;
+        }
+        rows.set(key, item);
+      });
+    });
+    return { rows: rows, issues: issues };
+  }
+
   return {
+    catalogRows: catalogRows, catalogKey: catalogKey,
     WALLETS: WALLETS, wallet: wallet, parseMoney: parseMoney, formatMoney: formatMoney,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,

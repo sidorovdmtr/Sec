@@ -36,6 +36,9 @@ service cloud.firestore {
         || (own() && resource.data.email != request.auth.token.email && pendingRequest());
     }
 
+    match /money_test_catalog/{id} { allow read: if allowed(); allow create, update: if owner(); }
+    match /money_prod_catalog/{id} { allow read: if allowed(); allow create, update: if owner(); }
+
     match /money_test_records/{id} { allow read, write: if allowed(); }
     match /money_test_meta/{id}    { allow read, write: if allowed(); }
     match /money_prod_records/{id} { allow read, write: if allowed(); }

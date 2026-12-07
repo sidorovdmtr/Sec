@@ -142,6 +142,7 @@
       estimateWatch = null;
       projectEstimates.clear();
       hardwareCloudReads.clear();
+      Catalog = null;
     }
     if (allowed && !wasReady) { setSync('online', 'Облако: подключено'); syncNow(); }
     render();
@@ -302,6 +303,7 @@
           estimateWatch = null;
           projectEstimates.clear();
           hardwareCloudReads.clear();
+          Catalog = null;
         }
         Remote.user = u;
         if (teamEnabled) {
@@ -400,6 +402,7 @@
     ops: '<path d="M4 6h16M4 12h16M4 18h10"/>', proj: '<path d="M3 7h6l2 2h10v10H3z"/>', lead: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>', task: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>', bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"/>', stm: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', cfg: '<path d="M12 3a9 9 0 1 0 9 9M12 7v5l3 2M21 3v6h-6"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', swap: '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>', wifi: '<path d="M2 8.8a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/>'
   };
+  ICON.catalog = '<path d="M4 5h16v14H4zM4 10h16M9 10v9M4 15h16"/>';
   function svg(name, size) { size = size || 20; return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[name] + '</svg>'; }
   function wname(id) { var w = KC.wallet(id); return w ? w.name : id; }
   function toast(msg, undoLabel, undoFn) {
@@ -2536,9 +2539,327 @@
     }
   }
 
+  /* ---------- каталог поставщиков ---------- */
+  var Catalog = null;
+  var catalogKinds = { hardware: 'Фурнитура', panel: 'Плитные материалы' };
+  function catalogState() {
+    var uid = Remote.user && Remote.user.uid;
+    if (!Catalog || Catalog.mode !== S.mode || Catalog.uid !== uid) {
+      Catalog = { mode: S.mode, uid: uid, items: null, query: '', kind: '', supplier: '', page: 0 };
+    }
+    return Catalog;
+  }
+  function catalogRefresh(state) {
+    if (Catalog === state && S.view === 'catalog' && Remote.ready) render(true);
+  }
+  async function catalogLoad(state) {
+    state.loading = true;
+    state.error = '';
+    try {
+      var snap = await Remote.fs.getDocsFromServer(col('catalog'));
+      state.items = new Map(snap.docs.map(function (doc) { return [doc.id, doc.data()]; }));
+    } catch (error) {
+      state.error = 'Не удалось прочитать каталог из Firestore. Проверьте подключение и доступ.';
+    } finally {
+      state.loading = false;
+      catalogRefresh(state);
+    }
+  }
+  function catalogOptions(entries, selected) {
+    return entries.map(function (entry) {
+      return '<option value="' + esc(entry[0]) + '"' + (String(entry[0]) === String(selected) ? ' selected' : '') + '>' + esc(entry[1]) + '</option>';
+    }).join('');
+  }
+  function catalogField(id, label, content) {
+    return '<label>' + label + content.replace(/^<(input|select)/, '<$1 id="' + id + '"') + '</label>';
+  }
+  function catalogItemHtml(item) {
+    return '<div class="catalog-item"><div><strong>' + esc(item.name) + '</strong><div class="small mu">' +
+      [item.article, item.size, item.structure, item.supplier, item.date].filter(Boolean).map(esc).join(' · ') +
+      '</div></div><div class="catalog-price">' + esc(new Intl.NumberFormat('ru-RU', { style: 'currency', currency: item.currency }).format(item.price / 100)) + ' / ' + esc(item.unit) + '</div></div>';
+  }
+  function catalogResults(state) {
+    var query = KC.catalogKey(state.query);
+    var items = Array.from(state.items.values()).filter(function (item) {
+      return (!state.kind || state.kind === item.kind) && (!state.supplier || state.supplier === item.supplier) &&
+        KC.catalogKey([item.name, item.article, item.size, item.structure].join(' ')).includes(query);
+    }).sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
+    var limit = 50;
+    state.page = Math.min(state.page, Math.max(0, Math.ceil(items.length / limit) - 1));
+    var offset = state.page * limit;
+    if (!items.length) return '<p class="mu">' + (state.items.size ? 'Позиции не найдены.' : 'Добавьте первый прайс поставщика.') + '</p>';
+    return '<p class="small mu">' + (offset + 1) + '–' + Math.min(offset + limit, items.length) + ' из ' + items.length + '</p>' +
+      items.slice(offset, offset + limit).map(catalogItemHtml).join('') +
+      '<div class="catalog-pagination"><button type="button" class="btn" data-act="catalog-prev"' + (!offset ? ' disabled' : '') +
+      '>Назад</button><button type="button" class="btn" data-act="catalog-next"' + (offset + limit >= items.length ? ' disabled' : '') + '>Далее</button></div>';
+  }
+  function catalogHeaders(draft) {
+    var rows = draft.table.slice(draft.header - 1, draft.header - 1 + draft.depth);
+    var width = Math.max(0, ...rows.map(function (row) { return row.length; }));
+    return Array.from({ length: width }, function (_, index) {
+      var label = rows.map(function (row) { return row[index]; }).filter(Boolean).join(' / ');
+      return { index: index, label: XLSX.utils.encode_col(index) + (label ? ' · ' + label : '') };
+    });
+  }
+  function catalogGuess(draft) {
+    var headers = catalogHeaders(draft);
+    function find(pattern) {
+      var match = headers.find(function (column) { return pattern.test(column.label); });
+      return match ? String(match.index) : '';
+    }
+    draft.name = find(/наименование|номенклатура/i);
+    draft.article = find(/артикул|· код$/i);
+    draft.structure = find(/структура/i);
+    draft.size = find(/размер|габарит/i);
+    draft.price = find(/· опт$|цена|стоимость/i);
+    draft.variant = '';
+    draft.extra = [];
+  }
+  function catalogReadSheet(draft) {
+    var sheet = draft.book.Sheets[draft.sheet];
+    // Листы с форматированием до конца Excel могут объявлять миллион строк.
+    var cells = Object.keys(sheet).filter(function (key) { return key[0] !== '!' && sheet[key].v != null && sheet[key].v !== ''; });
+    var bounds = cells.reduce(function (range, key) {
+      var cell = XLSX.utils.decode_cell(key);
+      range.e.r = Math.max(range.e.r, cell.r);
+      range.e.c = Math.max(range.e.c, cell.c);
+      return range;
+    }, { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } });
+    if ((bounds.e.r + 1) * (bounds.e.c + 1) > 2000000) throw new Error('Слишком большой лист. Сохраните область прайса отдельным листом.');
+    var raw = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, blankrows: true, range: bounds });
+    draft.table = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, blankrows: true, range: bounds });
+    draft.raw = raw;
+    var found = draft.table.slice(0, 40).findIndex(function (row) {
+      var names = KC.catalogKey(row.join(' '));
+      return /наименование|номенклатура/.test(names) && /артикул|код|структура|опт|стоимость/.test(names);
+    });
+    draft.header = found < 0 ? 1 : found + 1;
+    draft.depth = 1;
+    catalogGuess(draft);
+  }
+  function catalogTemplateKey(state, supplier) {
+    return 'kc.catalog.columns.' + state.uid + '.' + state.mode + '.' + KC.catalogKey(supplier);
+  }
+  function catalogRestoreTemplate(state, draft) {
+    var template = jparse(lsGet(catalogTemplateKey(state, draft.supplier)), null);
+    if (!template || template.sheet !== draft.sheet || template.header > draft.table.length) return;
+    var probe = Object.assign({}, draft, { header: template.header, depth: template.depth });
+    if (JSON.stringify(catalogHeaders(probe)) !== template.signature) return false;
+    Object.assign(draft, template.mapping, { header: template.header, depth: template.depth });
+    return true;
+  }
+  async function catalogOpenFile(file) {
+    var state = catalogState();
+    if (!file || state.busy || !teamOwner() || !state.items) return;
+    if (!window.XLSX) return toast('Библиотека Excel не загрузилась.');
+    state.busy = 'Читаем Excel…';
+    catalogRefresh(state);
+    try {
+      if (!/\.xlsx?$/i.test(file.name)) throw new Error('Выберите файл .xls или .xlsx.');
+      var book = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      var draft = { book: book, sheet: book.SheetNames[0], supplier: '', kind: 'hardware', currency: 'RUB', unit: 'шт.', date: '', error: '' };
+      catalogReadSheet(draft);
+      state.draft = draft;
+    } catch (error) {
+      toast(error.message || 'Не удалось прочитать Excel.');
+    } finally {
+      state.busy = '';
+      catalogRefresh(state);
+    }
+  }
+  function catalogEditor(state) {
+    var draft = state.draft;
+    var cols = [['', 'Выберите колонку']].concat(catalogHeaders(draft).map(function (column) { return [column.index, column.label]; }));
+    function select(key, label, options) {
+      return catalogField('catalog-' + key, label, '<select>' + catalogOptions(options, draft[key]) + '</select>');
+    }
+    function input(key, label, type, attrs) {
+      return catalogField('catalog-' + key, label, '<input type="' + type + '" value="' + esc(draft[key]) + '"' + (attrs || '') + '>');
+    }
+    var extra = draft.extra.map(function (price, index) {
+      return '<label>Колонка цены<select data-catalog-extra="' + index + '" data-field="index">' + catalogOptions(cols, price.index) +
+        '</select></label><label>Размер / вариант<input data-catalog-extra="' + index + '" data-field="variant" value="' + esc(price.variant) + '"></label>';
+    }).join('');
+    return '<section class="glass catalog-box"><h2>Импорт прайса</h2><fieldset' + (state.busy ? ' disabled' : '') + '><div class="catalog-fields">' +
+      input('supplier', 'Поставщик', 'text', ' maxlength="120"') + select('kind', 'Раздел', Object.entries(catalogKinds)) +
+      input('date', 'Дата актуальности', 'date') + select('currency', 'Валюта цены', [['RUB', 'RUB'], ['EUR', 'EUR'], ['USD', 'USD'], ['CNY', 'CNY']]) +
+      input('unit', 'Единица цены (например, шт., лист, м²)', 'text', ' maxlength="40"') + select('sheet', 'Лист', draft.book.SheetNames.map(function (s) { return [s, s]; })) +
+      input('header', 'Первая строка заголовка', 'number', ' min="1"') + input('depth', 'Количество строк заголовка', 'number', ' min="1" max="4"') +
+      select('name', 'Название', cols) + select('article', 'Артикул', cols) + select('structure', 'Структура', cols) + select('size', 'Размер из строки', cols) +
+      select('price', 'Колонка цены', cols) + input('variant', 'Размер / вариант для этой цены', 'text') + extra +
+      '</div><div class="catalog-pagination"><button type="button" class="btn" data-act="catalog-extra">Ещё колонка цены</button>' +
+      (draft.extra.length ? '<button type="button" class="btn" data-act="catalog-remove-extra">Убрать последнюю</button>' : '') +
+      '<button type="button" class="btn" data-act="catalog-template">Применить сохранённую схему</button>' +
+      '<button type="button" class="btn main" data-act="catalog-plan">Проверить позиции</button>' +
+      '<button type="button" class="btn" data-act="catalog-cancel">Закрыть импорт</button></div></fieldset>' +
+      (draft.error ? '<p role="alert">' + esc(draft.error) + '</p>' : '') + '</section>';
+  }
+  function catalogDraftChange(input) {
+    var state = catalogState(), draft = state.draft;
+    if (!draft || state.busy) return;
+    state.plan = null;
+    draft.error = '';
+    if (input.hasAttribute('data-catalog-extra')) {
+      draft.extra[+input.dataset.catalogExtra][input.dataset.field] = input.value;
+    } else {
+      var key = input.id.slice(8);
+      if (key === 'header' || key === 'depth') {
+        draft[key] = Math.max(1, Math.min(Number(input.value) || 1, key === 'depth' ? 4 : draft.table.length));
+        catalogGuess(draft);
+      } else if (key === 'sheet') {
+        var next = Object.assign({}, draft, { sheet: input.value });
+        try { catalogReadSheet(next); state.draft = next; catalogRestoreTemplate(state, next); }
+        catch (error) { draft.error = error.message; }
+      } else {
+        draft[key] = input.value;
+      }
+    }
+    if (['catalog-header', 'catalog-depth', 'catalog-sheet'].includes(input.id)) catalogRefresh(state);
+    else { var preview = $('#catalog-preview'); if (preview) preview.remove(); }
+  }
+  async function catalogPlan(state) {
+    var draft = state.draft;
+    draft.error = '';
+    state.plan = null;
+    var prices = [{ index: draft.price, variant: draft.variant }].concat(draft.extra);
+    var variants = new Set(prices.map(function (price) { return KC.catalogKey(price.variant); }));
+    if (!draft.supplier.trim() || !draft.date || !KC.validDate(draft.date) || !draft.unit.trim() || draft.name === '' ||
+        prices.some(function (price) { return price.index === '' || price.index === draft.name; }) ||
+        (prices.length > 1 && (variants.has('') || variants.size !== prices.length || new Set(prices.map(function (price) { return price.index; })).size !== prices.length))) {
+      draft.error = 'Укажите поставщика, дату, единицу, название и цену. Для нескольких цен выберите разные колонки и укажите разные размеры или варианты.';
+      return catalogRefresh(state);
+    }
+    state.busy = 'Проверяем позиции…';
+    catalogRefresh(state);
+    try {
+      var options = Object.assign({}, draft, { header: draft.header - 1, headerDepth: draft.depth,
+        supplier: draft.supplier.trim(), unit: draft.unit.trim(), prices: prices });
+      var table = draft.table.map(function (row, index) {
+        var copy = row.slice();
+        prices.forEach(function (price) {
+          var value = (draft.raw[index] || [])[price.index];
+          if (typeof value === 'number') copy[price.index] = value;
+        });
+        return copy;
+      });
+      var parsed = KC.catalogRows(table, options), added = 0, updated = 0, same = 0;
+      var changes = await Promise.all(Array.from(parsed.rows, async function (entry) {
+        var digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(entry[0]));
+        var id = Array.from(new Uint8Array(digest), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+        var item = entry[1], before = state.items.get(id);
+        if (before && before.date > item.date) {
+          parsed.issues.push('Более свежая цена уже сохранена: ' + item.name);
+          return null;
+        }
+        if (before && Object.keys(item).every(function (key) { return item[key] === before[key]; })) { same++; return null; }
+        if (before) updated++; else added++;
+        return { id: id, before: before, item: item };
+      }));
+      state.plan = { changes: changes.filter(Boolean), issues: parsed.issues, added: added, updated: updated, same: same };
+    } catch (error) {
+      draft.error = 'Не удалось подготовить импорт.';
+    } finally {
+      state.busy = '';
+      catalogRefresh(state);
+    }
+  }
+  function catalogPreview(plan) {
+    return '<section id="catalog-preview" class="glass catalog-box"><h2>Проверка импорта</h2><p>Новых: ' + plan.added +
+      ' · Обновляемых: ' + plan.updated + ' · Без изменений: ' + plan.same + ' · Замечаний: ' + plan.issues.length + '</p>' +
+      plan.changes.slice(0, 8).map(function (change) { return catalogItemHtml(change.item); }).join('') +
+      (plan.issues.length ? '<details><summary>Пропущенные строки</summary><ul>' + plan.issues.map(function (issue) { return '<li>' + esc(issue) + '</li>'; }).join('') + '</ul></details>' : '') +
+      (plan.changes.length ? '<button type="button" class="btn main" data-act="catalog-save">Сохранить ' + plan.changes.length + ' позиций</button>' : '') + '</section>';
+  }
+  async function catalogSave(state) {
+    var plan = state.plan, draft = state.draft;
+    if (!teamOwner() || !plan || !plan.changes.length) return;
+    state.plan = null;
+    state.busy = 'Сохраняем позиции…';
+    catalogRefresh(state);
+    var fs = Remote.fs, collection = col('catalog'), saved = 0;
+    try {
+      for (var offset = 0; offset < plan.changes.length; offset += 100) {
+        if (Catalog !== state || !teamOwner() || S.mode !== state.mode) throw new Error('Доступ или база изменились.');
+        var chunk = plan.changes.slice(offset, offset + 100);
+        await fs.runTransaction(Remote.db, async function (transaction) {
+          var refs = chunk.map(function (change) { return fs.doc(collection, change.id); });
+          var snapshots = await Promise.all(refs.map(function (ref) { return transaction.get(ref); }));
+          chunk.forEach(function (change, index) {
+            var current = snapshots[index].data();
+            var before = change.before;
+            if (!!current !== !!before || (current && Object.keys(change.item).some(function (key) { return current[key] !== before[key]; }))) {
+              throw new Error('Каталог обновился. Обновите список и повторите проверку.');
+            }
+            transaction.set(refs[index], change.item);
+          });
+        });
+        chunk.forEach(function (change) { state.items.set(change.id, change.item); });
+        saved += chunk.length;
+        state.busy = 'Сохранено ' + saved + ' из ' + plan.changes.length + '…';
+        catalogRefresh(state);
+      }
+      var mapping = {};
+      ['name', 'article', 'structure', 'size', 'price', 'variant', 'extra', 'kind', 'currency', 'unit'].forEach(function (key) { mapping[key] = draft[key]; });
+      lsSet(catalogTemplateKey(state, draft.supplier), JSON.stringify({ sheet: draft.sheet, header: draft.header,
+        depth: draft.depth, signature: JSON.stringify(catalogHeaders(draft)), mapping: mapping }));
+      state.draft = null;
+      toast('Сохранено позиций: ' + saved);
+    } catch (error) {
+      draft.error = 'Сохранено ' + saved + ' из ' + plan.changes.length + '. ' + error.message;
+    } finally {
+      state.busy = '';
+      catalogRefresh(state);
+    }
+  }
+  function viewCatalog() {
+    var state = catalogState();
+    var html = '<h1 data-catalog-page>Каталог</h1>';
+    if (!Remote.ready) return html + '<p class="mu">Для каталога требуется подключение к Firestore.</p>';
+    if (!state.items && !state.loading && !state.error) catalogLoad(state);
+    if (state.loading) return html + '<p role="status">Загружаем каталог…</p>';
+    html += '<button type="button" class="btn" data-act="catalog-refresh"' + (state.busy ? ' disabled' : '') + '>Обновить список</button>';
+    if (state.error) html += '<p role="alert">' + esc(state.error) + '</p>';
+    if (!state.items) return html;
+    if (teamOwner() && !state.draft) {
+      html += '<label class="catalog-upload">Загрузить прайс <input id="catalog-file" type="file" accept=".xls,.xlsx"' + (state.busy ? ' disabled' : '') + '></label>';
+    }
+    if (state.busy) html += '<p role="status">' + esc(state.busy) + '</p>';
+    if (state.draft) html += catalogEditor(state);
+    if (state.plan) html += catalogPreview(state.plan);
+    var suppliers = Array.from(new Set(Array.from(state.items.values(), function (item) { return item.supplier; }))).sort();
+    return html + '<section class="glass catalog-box"><div class="catalog-fields">' +
+      catalogField('catalog-query', 'Поиск по названию или артикулу', '<input type="search" value="' + esc(state.query) + '">') +
+      catalogField('catalog-filter-kind', 'Раздел', '<select>' + catalogOptions([['', 'Все разделы']].concat(Object.entries(catalogKinds)), state.kind) + '</select>') +
+      catalogField('catalog-filter-supplier', 'Поставщик', '<select>' + catalogOptions([['', 'Все поставщики']].concat(suppliers.map(function (s) { return [s, s]; })), state.supplier) + '</select>') +
+      '</div><div id="catalog-results">' + catalogResults(state) + '</div></section>';
+  }
+  function catalogAction(action) {
+    var state = catalogState();
+    if (state.busy || state.loading) return;
+    if (action === 'catalog-refresh') { state.plan = null; catalogLoad(state); return catalogRefresh(state); }
+    if (action === 'catalog-prev' || action === 'catalog-next') {
+      state.page += action === 'catalog-next' ? 1 : -1;
+      $('#catalog-results').innerHTML = catalogResults(state);
+      return;
+    }
+    if (!state.draft || !teamOwner()) return;
+    if (action === 'catalog-save') return catalogSave(state);
+    if (action === 'catalog-plan') return catalogPlan(state);
+    if (action === 'catalog-template') {
+      if (!catalogRestoreTemplate(state, state.draft)) return toast('Для этого поставщика и листа нет подходящей схемы.');
+      state.plan = null;
+      return catalogRefresh(state);
+    }
+    state.plan = null;
+    if (action === 'catalog-extra') state.draft.extra.push({ index: '', variant: '' });
+    if (action === 'catalog-remove-extra') state.draft.extra.pop();
+    if (action === 'catalog-cancel') state.draft = null;
+    catalogRefresh(state);
+  }
+
   /* ---------- общий рендер и события ---------- */
-  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['tasks', 'Задачи', 'task'], ['settings', 'Настройки', 'gear']];
-  function render() {
+  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['tasks', 'Задачи', 'task'], ['catalog', 'Каталог', 'catalog'], ['settings', 'Настройки', 'gear']];
+  function render(refreshCatalog) {
     document.documentElement.setAttribute('data-theme', S.theme);
     if (teamEnabled && !Remote.ready) {
       ['#sheet', '#pcard', '#lcard', '#tcard', '#dimp', '#asheet', '#modal', '.hardware-photo-viewer'].forEach(function (selector) {
@@ -2549,7 +2870,8 @@
       $('#root').innerHTML = teamLanding();
       return;
     }
-    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'settings' ? viewSettings() : viewOps();
+    if (refreshCatalog !== true && S.view === 'catalog' && $('#main [data-catalog-page]')) return;
+    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
     var nav = '<nav class="nav" aria-label="Разделы">' + NAV.map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '">' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;
@@ -2572,6 +2894,7 @@
     var a = t.getAttribute('data-act');
     if (teamEnabled && a.indexOf('team-') === 0) return teamClick(a, t);
     if (teamEnabled && !Remote.ready && a !== 'signin') return;
+    if (a.indexOf('catalog-') === 0) return catalogAction(a);
     if (a === 'pick') { e.preventDefault(); var id = t.getAttribute('data-f'); setField(id, t.getAttribute('data-v')); hideSug(id); nextFocus(id); return; }
     if (a === 'confirmart') { e.preventDefault(); S.form.artSuggested = false; refreshArt(); return; }
     if (a.indexOf('pc-') === 0) { e.preventDefault(); return pcAction(a, t); }
@@ -2594,7 +2917,7 @@
       S.modal = null; renderModal(); return applyStatement(m.wallet, rows, m.name);
     }
     e.preventDefault && t.tagName === 'A' && e.preventDefault();
-    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; return render(); }
+    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; return render(true); }
     if (a === 'adminToggle') return setAdmin(!S.admin);
     if (a === 'artListToggle') { S.artListOpen = !S.artListOpen; return render(); }
     if (a === 'logToggle') { S.logOpen = !S.logOpen; return render(); }
@@ -2638,6 +2961,15 @@
   }
   function onInput(e) {
     var id = e.target.id;
+    if (['catalog-supplier', 'catalog-unit', 'catalog-variant', 'catalog-date'].includes(id) ||
+        (e.target.dataset.catalogExtra != null && e.target.dataset.field === 'variant')) return catalogDraftChange(e.target);
+    if (id === 'catalog-query') {
+      var state = catalogState();
+      state.query = e.target.value;
+      state.page = 0;
+      $('#catalog-results').innerHTML = catalogResults(state);
+      return;
+    }
     if (S.pcard && S.pcard.shipmentDraft && (id === 'shipment-name' || id === 'shipment-quantity')) {
       S.pcard.shipmentDraft[id.slice(9)] = e.target.value;
       return;
@@ -2658,6 +2990,16 @@
   }
   function onChange(e) {
     var t = e.target;
+    if (t.id === 'catalog-file') return catalogOpenFile(t.files[0]);
+    if (t.id === 'catalog-filter-kind' || t.id === 'catalog-filter-supplier') {
+      var state = catalogState();
+      state[t.id.slice(15)] = t.value;
+      state.page = 0;
+      $('#catalog-results').innerHTML = catalogResults(state);
+      return;
+    }
+    if (t.id === 'catalog-query') return;
+    if (t.id.indexOf('catalog-') === 0 || t.hasAttribute('data-catalog-extra')) return catalogDraftChange(t);
     if (S.pcard && t.hasAttribute('data-shipment-kind') && !KC.projectInTrash(S.meta.projects[pkey()])) return changeShipmentItem(t, false);
     if (t.hasAttribute('data-invoice-supplier')) {
       var invoice = t.files[0];

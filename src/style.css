@@ -260,3 +260,17 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
 .team-panel h1,.team-panel h2,.team-panel p{margin:0}
 .team-form label{display:grid;gap:4px}
 .team-session,.team-member{padding:8px 12px;overflow-wrap:anywhere}
+
+.catalog-box{margin:12px 0;padding:14px}
+.catalog-box h2{margin:0 0 12px}
+.catalog-box fieldset{margin:0;padding:0;border:0;min-width:0}
+.catalog-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px}
+.catalog-fields label,.catalog-upload{display:grid;gap:4px;min-width:0}
+.catalog-fields input,.catalog-fields select{width:100%;min-width:0}
+.catalog-upload{margin-top:12px}
+.catalog-item{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--navtx)}
+.catalog-item>div:first-child{min-width:0;overflow-wrap:anywhere}
+.catalog-price{text-align:right;flex-shrink:0}
+.catalog-pagination{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#catalog-preview details{margin:12px 0;max-height:240px;overflow:auto}
+.nav button{min-width:0}
