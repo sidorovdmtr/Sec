@@ -182,6 +182,18 @@
       if (Remote.ready) toast(Team.notice);
     }).finally(function () { Team.busy = false; render(); });
   }
+  async function sendTeamVerification(user) {
+    try {
+      await Remote.authMod.sendEmailVerification(user);
+      Team.notice = 'Firebase принял запрос на отправку. Проверьте «Входящие» и «Спам» для указанного email.';
+    } catch (error) {
+      var code = error && error.code || '';
+      var limit = code === 'auth/quota-exceeded' || code === 'auth/too-many-requests';
+      Team.notice = limit ? 'Firebase ограничил отправку писем. Подождите и повторите попытку.' :
+        'Firebase не смог отправить письмо. ' + teamAuthMessage(error || {});
+      if (/^auth\/[a-z0-9-]+$/.test(code)) Team.notice += ' Код: ' + code + '.';
+    }
+  }
   function onTeamSubmit(event) {
     if (event.target.id !== 'team-auth-form') return;
     event.preventDefault();
@@ -195,8 +207,7 @@
         Team.notice = 'Если этот адрес зарегистрирован, письмо для восстановления отправлено.';
       } else if (mode === 'register') {
         var result = await sdk.createUserWithEmailAndPassword(Remote.auth, email, password);
-        await sdk.sendEmailVerification(result.user);
-        Team.notice = 'Письмо подтверждения отправлено.';
+        await sendTeamVerification(result.user);
       } else await sdk.signInWithEmailAndPassword(Remote.auth, email, password);
     });
   }
@@ -227,7 +238,7 @@
         '<button class="btn main" type="submit"' + disabled + '>' + (mode === 'register' ? 'Зарегистрироваться' : mode === 'reset' ? 'Отправить ссылку' : 'Войти') + '</button></form>' +
         action('signin', 'Войти через Google');
     }
-    return '<main class="team-entry"><section class="glass team-panel"><h1>Kubcrafter</h1>' + body + notice + '</section></main>';
+    return '<main class="team-entry"><section class="glass team-panel"><h1>Kubcrafter OS</h1>' + body + notice + '</section></main>';
   }
   function teamManage() {
     var rows = (Team.members || []).map(function (entry) {
@@ -267,9 +278,7 @@
       });
     }
     if (!user) return;
-    if (action === 'team-resend' && !user.emailVerified) return runTeamAction(async function () {
-      await sdk.sendEmailVerification(user); Team.notice = 'Письмо подтверждения отправлено.';
-    });
+    if (action === 'team-resend' && !user.emailVerified) return runTeamAction(function () { return sendTeamVerification(user); });
     if (action === 'team-verify' || action === 'team-check') return runTeamAction(async function () {
       await sdk.reload(user);
       await user.getIdToken(true);

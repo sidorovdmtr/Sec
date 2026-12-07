@@ -1,6 +1,6 @@
 {
-  "name": "Kubcrafter: деньги",
-  "short_name": "Деньги",
+  "name": "Kubcrafter OS",
+  "short_name": "Kubcrafter OS",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
