@@ -128,6 +128,157 @@
   /* ---------- синхронизация с Firebase (по настройке; без неё работает только локально) ---------- */
   // ВНИМАНИЕ: этот блок не проверялся на живом проекте Firebase.
   var Remote = { db: null, auth: null, fs: null, user: null, ready: false, timer: null };
+  var teamEnabled = !!(CFG.firebase && CFG.teamOwnerEmail);
+  var Team = { initialized: false, mode: 'login', email: '', busy: false, notice: '', state: '', stop: null, members: null };
+  function teamOwner() { return teamEnabled && Remote.user && Remote.user.emailVerified && Remote.user.email === CFG.teamOwnerEmail; }
+  function teamRef(uid) { return Remote.fs.doc(Remote.fs.collection(Remote.db, 'kubcrafter_members'), uid); }
+  function setTeamAccess(allowed, state) {
+    var wasReady = Remote.ready;
+    Remote.ready = allowed;
+    Team.state = state;
+    if (wasReady && !allowed) {
+      clearTimeout(Remote.timer);
+      if (estimateWatch) estimateWatch.stop();
+      estimateWatch = null;
+      projectEstimates.clear();
+      hardwareCloudReads.clear();
+    }
+    if (allowed && !wasReady) { setSync('online', 'Облако: подключено'); syncNow(); }
+    render();
+  }
+  function checkTeamMember(user) {
+    if (Team.stop) Team.stop();
+    Team.stop = null;
+    if (!user || !user.emailVerified) return setTeamAccess(false, user ? 'verify' : '');
+    if (teamOwner()) return setTeamAccess(true, 'approved');
+    setTeamAccess(false, 'checking');
+    Team.stop = Remote.fs.onSnapshot(teamRef(user.uid), { includeMetadataChanges: true }, function (snap) {
+      if (Remote.user !== user || snap.metadata.fromCache) return;
+      var member = snap.exists() && snap.data();
+      if (!member || member.email !== user.email) return setTeamAccess(false, 'request');
+      setTeamAccess(member.approved === true, member.approved ? 'approved' : 'pending');
+    }, function () { if (Remote.user === user) setTeamAccess(false, 'error'); });
+  }
+  function teamAuthMessage(error) {
+    var messages = {
+      'auth/invalid-email': 'Проверьте адрес электронной почты.',
+      'auth/invalid-credential': 'Проверьте email и пароль.',
+      'auth/wrong-password': 'Проверьте email и пароль.',
+      'auth/user-not-found': 'Проверьте email и пароль.',
+      'auth/email-already-in-use': 'Этот email уже зарегистрирован. Войдите или восстановите пароль.',
+      'auth/weak-password': 'Используйте более надёжный пароль.',
+      'auth/operation-not-allowed': 'Вход с паролем ещё не включён в Firebase Authentication.',
+      'auth/too-many-requests': 'Слишком много попыток. Попробуйте позже.',
+      'auth/network-request-failed': 'Проверьте интернет и повторите попытку.'
+    };
+    return messages[error.code] || 'Не удалось выполнить действие. Повторите попытку.';
+  }
+  function runTeamAction(action) {
+    if (Team.busy) return;
+    Team.busy = true; Team.notice = '';
+    if (!Remote.ready) render();
+    return Promise.resolve().then(action).catch(function (error) {
+      Team.notice = error.code === 'permission-denied' ? 'Проверьте, что правила доступа Kubcrafter опубликованы в Firestore.' : teamAuthMessage(error);
+      if (Remote.ready) toast(Team.notice);
+    }).finally(function () { Team.busy = false; render(); });
+  }
+  function onTeamSubmit(event) {
+    if (event.target.id !== 'team-auth-form') return;
+    event.preventDefault();
+    var form = event.target, mode = Team.mode, email = form.elements.email.value.trim();
+    var password = form.elements.password ? form.elements.password.value : '';
+    Team.email = email;
+    return runTeamAction(async function () {
+      var sdk = Remote.authMod;
+      if (mode === 'reset') {
+        await sdk.sendPasswordResetEmail(Remote.auth, email);
+        Team.notice = 'Если этот адрес зарегистрирован, письмо для восстановления отправлено.';
+      } else if (mode === 'register') {
+        var result = await sdk.createUserWithEmailAndPassword(Remote.auth, email, password);
+        await sdk.sendEmailVerification(result.user);
+        Team.notice = 'Письмо подтверждения отправлено.';
+      } else await sdk.signInWithEmailAndPassword(Remote.auth, email, password);
+    });
+  }
+  function teamLanding() {
+    var notice = Team.notice ? '<div class="banner info" role="status">' + esc(Team.notice) + '</div>' : '';
+    var disabled = Team.busy ? ' disabled' : '';
+    function action(act, label) { return '<button type="button" class="btn" data-act="' + act + '"' + disabled + '>' + label + '</button>'; }
+    var body;
+    if (!Team.initialized) body = '<p class="mu">' + (Team.state === 'error' ? 'Не удалось подключиться к Firebase. Обновите страницу для повторной попытки.' : 'Подключение…') + '</p>';
+    else if (Remote.user) {
+      var messages = {
+        checking: 'Проверяем доступ к рабочей базе…', verify: 'Подтвердите email по ссылке из письма.',
+        request: 'Запросите у владельца доступ к рабочей базе.', pending: 'Заявка на доступ ожидает подтверждения владельцем.',
+        error: 'Не удалось проверить доступ. Проверьте подключение и повторите попытку.'
+      };
+      body = '<p class="mu">' + esc(Remote.user.email || '') + '</p><p>' + esc(messages[Team.state] || '') + '</p>' +
+        (Team.state === 'verify' ? action('team-verify', 'Я подтвердил email') + action('team-resend', 'Отправить письмо ещё раз') :
+          Team.state === 'request' ? action('team-request', 'Запросить доступ') :
+          Team.state === 'error' ? action('team-check', 'Повторить проверку') : '') + action('team-signout', 'Выйти');
+    } else {
+      var mode = Team.mode;
+      body = '<div class="row gap8 wrap" role="group" aria-label="Способ входа">' +
+        [['login', 'Вход'], ['register', 'Регистрация'], ['reset', 'Восстановление пароля']].map(function (tab) {
+          return '<button type="button" class="chip' + (mode === tab[0] ? ' on' : '') + '" data-act="team-mode" data-v="' + tab[0] + '" aria-pressed="' + (mode === tab[0]) + '"' + disabled + '>' + tab[1] + '</button>';
+        }).join('') + '</div><form id="team-auth-form" class="team-form">' +
+        '<label>Email<input class="input" type="email" name="email" required autocomplete="username" value="' + esc(Team.email) + '"></label>' +
+        (mode === 'reset' ? '' : '<label>Пароль<input class="input" type="password" name="password" required' + (mode === 'register' ? ' minlength="6"' : '') + ' autocomplete="' + (mode === 'register' ? 'new-password' : 'current-password') + '"></label>') +
+        '<button class="btn main" type="submit"' + disabled + '>' + (mode === 'register' ? 'Зарегистрироваться' : mode === 'reset' ? 'Отправить ссылку' : 'Войти') + '</button></form>' +
+        action('signin', 'Войти через Google');
+    }
+    return '<main class="team-entry"><section class="glass team-panel"><h1>Kubcrafter</h1>' + body + notice + '</section></main>';
+  }
+  function teamManage() {
+    var rows = (Team.members || []).map(function (entry) {
+      return '<div class="row gap8 wrap team-member"><span>' + esc(entry.email) + '</span><span class="pill">' + (entry.approved ? 'Доступ открыт' : 'Без доступа') + '</span>' +
+        '<button type="button" class="btn" data-act="team-approve" data-id="' + esc(entry.id) + '" data-v="' + (entry.approved ? '0' : '1') + '"' + (Team.busy ? ' disabled' : '') + '>' +
+        (entry.approved ? 'Отозвать доступ' : 'Подтвердить') + '</button></div>';
+    }).join('');
+    return '<section class="glass team-panel"><h2>Сотрудники</h2><p class="small mu">Подтверждённым сотрудникам доступны все разделы рабочей и тестовой базы.</p>' +
+      '<button type="button" class="btn" data-act="team-list"' + (Team.busy ? ' disabled' : '') + '>' + (Team.members ? 'Обновить список' : 'Показать заявки') + '</button>' +
+      (Team.members ? rows || '<p class="mu">Заявок пока нет.</p>' : '') + '</section>';
+  }
+  function loadTeamMembers() {
+    return Remote.fs.getDocsFromServer(Remote.fs.collection(Remote.db, 'kubcrafter_members')).then(function (snap) {
+      if (!teamOwner()) return;
+      var rows = [];
+      snap.forEach(function (doc) { var data = doc.data(); rows.push({ id: doc.id, email: data.email, approved: data.approved }); });
+      Team.members = rows.sort(function (a, b) { return Number(a.approved) - Number(b.approved) || a.email.localeCompare(b.email); });
+    });
+  }
+  function teamClick(action, button) {
+    var fs = Remote.fs, sdk = Remote.authMod, user = Remote.user;
+    if (action === 'team-mode') {
+      var email = $('#team-auth-form input[name="email"]');
+      if (email) Team.email = email.value;
+      Team.mode = button.getAttribute('data-v'); Team.notice = ''; return render();
+    }
+    if (!sdk) return;
+    if (action === 'team-signout') return runTeamAction(function () { return sdk.signOut(Remote.auth); });
+    if (action === 'team-list' && teamOwner()) return runTeamAction(loadTeamMembers);
+    if (action === 'team-approve' && teamOwner()) {
+      var id = button.getAttribute('data-id'), approved = button.getAttribute('data-v') === '1';
+      var member = (Team.members || []).find(function (entry) { return entry.id === id; });
+      if (!member || !confirm((approved ? 'Дать полный доступ: ' : 'Отозвать доступ: ') + member.email + '?')) return;
+      return runTeamAction(function () {
+        // Правила разрешают владельцу менять только approved. Если email изменился после загрузки списка, запись отклонится.
+        return fs.updateDoc(teamRef(id), { email: member.email, approved: approved }).then(loadTeamMembers);
+      });
+    }
+    if (!user) return;
+    if (action === 'team-resend' && !user.emailVerified) return runTeamAction(async function () {
+      await sdk.sendEmailVerification(user); Team.notice = 'Письмо подтверждения отправлено.';
+    });
+    if (action === 'team-verify' || action === 'team-check') return runTeamAction(async function () {
+      await sdk.reload(user);
+      await user.getIdToken(true);
+      if (Remote.user === user) checkTeamMember(user);
+    });
+    if (action === 'team-request' && Team.state === 'request' && user.emailVerified) return runTeamAction(function () {
+      return fs.setDoc(teamRef(user.uid), { email: user.email, approved: false, requestedAt: fs.serverTimestamp() });
+    });
+  }
   function setSync(state, text) { S.sync = { state: state, text: text }; var el = $('#syncpill'); if (el) el.textContent = text; }
   function remoteInit() {
     if (!CFG.firebase || Remote.ready || Remote.starting) return;
@@ -143,11 +294,16 @@
           projectEstimates.clear();
           hardwareCloudReads.clear();
         }
-        Remote.user = u; Remote.ready = !!u;
+        Remote.user = u;
+        if (teamEnabled) {
+          Team.initialized = true; Team.members = null; Team.notice = '';
+          return checkTeamMember(u);
+        }
+        Remote.ready = !!u;
         if (u) { setSync('online', 'Облако: подключено'); syncNow(); } else setSync('signedout', 'Облако: нужен вход');
         render();
       });
-    }).catch(function (e) { Remote.starting = false; setSync('error', 'Облако недоступно, данные хранятся на этом устройстве'); });
+    }).catch(function (e) { Remote.starting = false; if (teamEnabled) { Team.state = 'error'; render(); } setSync('error', 'Облако недоступно, данные хранятся на этом устройстве'); });
   }
   function remoteSignIn() {
     if (!Remote.authMod) return;
@@ -500,7 +656,9 @@
     var out = '<div class="row between"><div class="h2" style="margin:0">Настройки</div><div class="row gap8">' + sw + '<button type="button" class="iconbtn glass" data-act="theme" aria-label="Сменить тему">' + svg(S.theme === 'dark' ? 'sun' : 'moon') + '</button></div></div>';
     if (S.admin) out += '<div class="banner info">Режим администратора включён: видны служебные функции (импорт сводной, исправление дат, восстановление из копии, сброс тестовой базы, переключатель базы, ссылка скрипта выписок). Выключите, когда закончите; при перезапуске он выключается сам.</div>';
     var nd = openDecisionsCount(), tab = function (v, label) { return '<button type="button" class="' + (S.settingsTab === v ? 'on' : '') + '" data-act="stab" data-v="' + v + '">' + label + '</button>'; };
-    out += '<div class="seg glass">' + tab('articles', 'Статьи') + tab('data', 'Данные и копии') + tab('statements', 'Выписки' + (nd ? ' · ' + nd : '')) + '</div>';
+    if (teamEnabled) out += '<div class="glass team-session row between wrap gap8"><span>' + esc(Remote.user.email || '') + '</span><button type="button" class="btn" data-act="team-signout">Выйти</button></div>';
+    out += '<div class="seg glass">' + tab('articles', 'Статьи') + tab('data', 'Данные и копии') + tab('statements', 'Выписки' + (nd ? ' · ' + nd : '')) + (teamOwner() ? tab('team', 'Сотрудники') : '') + '</div>';
+    if (S.settingsTab === 'team' && teamOwner()) return out + teamManage();
     return out + (S.settingsTab === 'data' ? settingsData() : S.settingsTab === 'statements' ? settingsStatements() : settingsArticles());
   }
   function openArtSheet(id) {
@@ -2373,6 +2531,15 @@
   var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['tasks', 'Задачи', 'task'], ['settings', 'Настройки', 'gear']];
   function render() {
     document.documentElement.setAttribute('data-theme', S.theme);
+    if (teamEnabled && !Remote.ready) {
+      ['#sheet', '#pcard', '#lcard', '#tcard', '#dimp', '#asheet', '#modal', '.hardware-photo-viewer'].forEach(function (selector) {
+        var el = $(selector);
+        if (el) { if (el.open && el.close) el.close(); else el.remove(); }
+      });
+      S.form = S.pcard = S.lcard = S.tcard = S.dimp = S.artSheet = S.modal = null;
+      $('#root').innerHTML = teamLanding();
+      return;
+    }
     var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'settings' ? viewSettings() : viewOps();
     var nav = '<nav class="nav" aria-label="Разделы">' + NAV.map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '">' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
@@ -2394,6 +2561,8 @@
   function onClick(e) {
     var t = e.target.closest('[data-act]'); if (!t) return;
     var a = t.getAttribute('data-act');
+    if (teamEnabled && a.indexOf('team-') === 0) return teamClick(a, t);
+    if (teamEnabled && !Remote.ready && a !== 'signin') return;
     if (a === 'pick') { e.preventDefault(); var id = t.getAttribute('data-f'); setField(id, t.getAttribute('data-v')); hideSug(id); nextFocus(id); return; }
     if (a === 'confirmart') { e.preventDefault(); S.form.artSuggested = false; refreshArt(); return; }
     if (a.indexOf('pc-') === 0) { e.preventDefault(); return pcAction(a, t); }
@@ -2527,6 +2696,7 @@
   function start() {
     load();
     document.addEventListener('click', onClick);
+    if (teamEnabled) document.addEventListener('submit', onTeamSubmit);
     document.addEventListener('dragstart', onDragStart); document.addEventListener('dragend', onDragEnd); document.addEventListener('dragover', onDragOver); document.addEventListener('dragleave', onDragLeave); document.addEventListener('drop', onDrop);
     document.addEventListener('input', onInput);
     document.addEventListener('change', onChange);

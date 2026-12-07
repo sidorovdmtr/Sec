@@ -1,15 +1,39 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // по умолчанию всё закрыто
-    match /{document=**} { allow read, write: if false; }
+    function verified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
 
-    // полный доступ у адресов из списка. Доступ к настройкам даёт полные права, отдельных ролей нет.
-    // Чтобы добавить человека, допишите его адрес Google в список (адреса через запятую).
+    function owner() {
+      return verified() && request.auth.token.email == 'sidorovdmtr@gmail.com';
+    }
+
     function allowed() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email in ['sidorovdmtr@gmail.com'];
+      return owner() || (verified()
+        && exists(/databases/$(database)/documents/kubcrafter_members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/kubcrafter_members/$(request.auth.uid)).data.approved == true
+        && get(/databases/$(database)/documents/kubcrafter_members/$(request.auth.uid)).data.email == request.auth.token.email);
+    }
+
+    match /kubcrafter_members/{uid} {
+      function own() {
+        return verified() && request.auth.uid == uid;
+      }
+
+      function pendingRequest() {
+        return request.resource.data.keys().hasOnly(['email', 'approved', 'requestedAt'])
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.approved == false
+          && request.resource.data.requestedAt == request.time;
+      }
+
+      allow get: if owner() || own();
+      allow list: if owner();
+      allow create: if own() && pendingRequest();
+      allow update: if (owner() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approved'])
+          && request.resource.data.approved is bool)
+        || (own() && resource.data.email != request.auth.token.email && pendingRequest());
     }
 
     match /money_test_records/{id} { allow read, write: if allowed(); }
