@@ -36,7 +36,7 @@ def page(config_tag, extra_head=''):
 '''
 os.makedirs(H+'dist/deploy',exist_ok=True)
 open(H+'dist/artifact.html','w',encoding='utf-8').write(page('<script>window.KC_CONFIG={allowProd:false,sw:false};</script>'))
-open(H+'dist/deploy/index.html','w',encoding='utf-8').write(page('<script src="config.js"></script>','<link rel="manifest" href="manifest.webmanifest">\n<link rel="apple-touch-icon" href="icon-180.png">\n'))
+open(H+'dist/deploy/index.html','w',encoding='utf-8').write(page('<script src="config.js"></script>','<link rel="manifest" href="manifest.webmanifest">\n<link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">\n<link rel="apple-touch-icon" href="icon-180.png">\n'))
 print(len(page('')))
 
 # в репозитории (рядом лежит firebase.json) готовый index.html копируется в корень, откуда его отдаёт GitHub Pages
