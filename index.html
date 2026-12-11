@@ -309,6 +309,16 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
 @media(min-width:900px){.calendar-layout{grid-template-columns:minmax(320px,480px) minmax(0,1fr)}}
 @media(max-width:480px){.nav button{font-size:clamp(8px,2.4vw,11px);padding-inline:0}}
 
+.estimate-catalog-suggestions{flex:1 0 100%;display:grid;gap:4px;max-height:240px;overflow:auto}
+.estimate-catalog-suggestions[hidden]{display:none}
+.estimate-catalog-option{display:grid;gap:3px;padding:8px 10px;text-align:left;overflow-wrap:anywhere}
+.estimate-catalog-suggestions p{margin:0}
+
+.catalog-favorite{flex-shrink:0;font-size:21px}
+.catalog-favorite[aria-pressed="true"],span.catalog-favorite{color:#ae6500}
+[data-theme="dark"] .catalog-favorite[aria-pressed="true"],[data-theme="dark"] span.catalog-favorite{color:#ffc266}
+.catalog-item>div:first-child{flex:1}
+
 </style>
 </head>
 <body>
@@ -1934,6 +1944,23 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000); return Promise.resolve();
   }
+  function exportExcel(name, sheets) {
+    if (!window.XLSX) return toast('Библиотека Excel не загрузилась. Повторите позже.');
+    try {
+      var workbook = XLSX.utils.book_new();
+      sheets.forEach(function (sheet) {
+        var table = XLSX.utils.aoa_to_sheet(sheet.rows);
+        table['!autofilter'] = { ref: table['!ref'] };
+        table['!cols'] = sheet.rows[0].map(function (label) { return { wch: Math.max(12, label.length + 3) }; });
+        XLSX.utils.book_append_sheet(workbook, table, sheet.name);
+      });
+      var bytes = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+      var fileName = name.replace(/[<>:"/\\|?*]/g, '_').slice(0, 120) + ' — ' + KC.today() + '.xlsx';
+      return download(fileName, new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    } catch (error) {
+      toast('Не удалось подготовить файл Excel.');
+    }
+  }
   function ruDate(iso) { return iso ? KC.shortDate(iso.slice(0, 10)) : ''; }
 
   /* ---------- экран: операции ---------- */
@@ -3080,7 +3107,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       return '<button type="button" class="chip' + (active ? ' on' : '') + '" aria-pressed="' + active + '" data-act="pc-estimate-tab" data-v="' + step + '">' + label + '</button>';
     }
     var tabs = '<div class="row gap8 wrap" role="group" aria-label="Разделы карточки">' + tab('view', 'Карточка') +
-      (estimate && estimate.name ? tab('estimate', 'Смета · ' + estimate.items.length) : '') +
+      (!readOnly || (estimate && estimate.items.length) ? tab('estimate', estimate && estimate.items.length ? 'Смета · ' + estimate.items.length : 'Смета') : '') +
       tab('shipment', 'Отгрузка') + '</div>';
     var upload = readOnly || syncMessage || S.pcard.step === 'shipment' || (estimate && estimate.invoiceDraft && estimate.invoiceDraft.busy) ? '' : '<label class="estimate-upload"><span>' + (estimate && estimate.name ? 'Заменить смету Excel' : 'Загрузить смету Excel') + '</span><input id="project-estimate-file" type="file" accept=".xlsx,.xls"></label>';
     return tabs || upload || syncMessage ? '<div class="project-estimate-toolbar row between wrap gap8">' + tabs + upload +
@@ -3349,7 +3376,119 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     });
     $('.estimate-no-results', panel).hidden = count !== 0;
   }
+  function emptyEstimate() {
+    return { revision: '', name: '', items: [], invoices: new Map(), shipment: [] };
+  }
+  function renderEstimateCatalogSuggestions() {
+    var draft = S.pcard && S.pcard.estimateDraft, host = $('#estimate-catalog-suggestions');
+    if (!draft || !host) return;
+    var state = catalogState(), query = KC.catalogKey(draft.catalogQuery || '');
+    var content = '';
+    if (query && state.loading) content = '<p class="small mu" role="status">Загружаем каталог…</p>';
+    else if (query && state.error) content = '<p class="small mu" role="status">' + esc(state.error) + '</p>';
+    else if (query && state.items) {
+      var terms = query.split(/\s+/);
+      var matches = [];
+      state.items.forEach(function (item, id) {
+        var article = KC.catalogKey(item.article), name = KC.catalogKey(item.name);
+        if (!terms.every(function (term) { return name.includes(term) || article.includes(term); })) return;
+        var rank = article === query ? 0 : article.startsWith(query) || name.startsWith(query) ? 1 : 2;
+        matches.push({ id: id, item: item, rank: rank });
+      });
+      matches.sort(function (a, b) { return a.rank - b.rank || a.item.name.localeCompare(b.item.name, 'ru'); });
+      content = matches.slice(0, 8).map(function (match) {
+        var item = match.item;
+        return '<button type="button" class="btn estimate-catalog-option" data-act="pc-estimate-catalog" data-id="' + esc(match.id) + '">' +
+          '<b>' + esc(item.name) + '</b><span class="small mu">' + [item.article, item.supplier, item.size, item.structure].filter(Boolean).map(esc).join(' · ') + '</span></button>';
+      }).join('') || '<p class="small mu" role="status">В каталоге совпадений нет.</p>';
+    }
+    host.innerHTML = content;
+    host.hidden = !content;
+  }
+  function selectEstimateCatalogItem(id) {
+    var draft = S.pcard.estimateDraft, state = catalogState(), item = state.items && state.items.get(id);
+    if (!draft || draft.busy || !item) return;
+    ['name', 'article', 'unit', 'supplier'].forEach(function (field) {
+      draft[field] = item[field] || '';
+      $('[data-estimate-field="' + field + '"]').value = draft[field];
+    });
+    draft.catalogItem = item;
+    draft.catalogQuery = '';
+    renderEstimateCatalogSuggestions();
+    $('[data-estimate-field="quantity"]').focus();
+  }
+  function estimateCatalogNotes(item) {
+    if (!item) return [];
+    var price = Number.isFinite(item.price) && item.currency ?
+      new Intl.NumberFormat('ru-RU', { style: 'currency', currency: item.currency }).format(item.price / 100) : '';
+    return [
+      { label: 'Раздел каталога', text: catalogKinds[item.kind] },
+      { label: 'Размер / вариант', text: item.size },
+      { label: 'Структура', text: item.structure },
+      { label: 'Цена по каталогу', text: price },
+      { label: 'Дата прайса', text: item.date }
+    ].filter(function (note) { return note.text; });
+  }
+  function estimateItemForm(draft, readOnly) {
+    if (!draft || readOnly) return '';
+    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Поставщик', 100]];
+    return '<div class="glass shipment-form row gap8 wrap">' + fields.map(function (field) {
+      var searchField = field[0] === 'name' || field[0] === 'article';
+      return '<label class="cflabel"><span>' + field[1] + '</span><input class="input" type="text" data-estimate-field="' + field[0] + '"' +
+        (searchField ? ' placeholder="Введите для поиска в каталоге" autocomplete="off"' : '') +
+        ' maxlength="' + field[2] + '" value="' + esc(draft[field[0]]) + '"' + (field[0] === 'supplier' ? ' list="estimate-supplier-suggestions"' : '') + '></label>';
+    }).join('') + '<button type="button" class="btn main" data-act="pc-estimate-save"' + (draft.busy ? ' disabled' : '') + '>Добавить</button>' +
+      '<button type="button" class="btn" data-act="pc-estimate-cancel"' + (draft.busy ? ' disabled' : '') + '>Отмена</button><div id="estimate-catalog-suggestions" class="estimate-catalog-suggestions" aria-label="Подсказки из каталога" hidden></div></div>';
+  }
+  function saveEstimateItem() {
+    var card = S.pcard, draft = card.estimateDraft, key = projectEstimateKey();
+    if (!draft || draft.busy) return;
+    var name = draft.name.trim(), quantity = draft.quantity.trim();
+    if (!name || !quantity) return toast('Введите наименование и количество.');
+    var item = { name: name, quantity: quantity, article: draft.article.trim(), unit: draft.unit.trim(), supplier: draft.supplier.trim(),
+      manual: true, inStock: false, loaded: false, notes: estimateCatalogNotes(draft.catalogItem), cancellations: [], status: estimateStages.map(function () { return false; }) };
+    var revision = KC.uid();
+    draft.busy = true;
+    renderPCard();
+    return updateEstimate(key, draft.revision || null, function (latest) {
+      var next = latest || emptyEstimate();
+      if (!next.revision) next.revision = revision;
+      next.items.push(item);
+      return next;
+    }).then(function () {
+      card.estimateDraft = null;
+      card.estimateQuery = '';
+      refreshEstimateCard(key);
+    }, function (error) {
+      draft.busy = false;
+      estimateWriteError(error, key);
+    });
+  }
+  function estimateCurrentStage(row) {
+    return estimateStages[row.status.lastIndexOf(true)] || (row.inStock ? 'В цехе' : 'Не начато');
+  }
+  function exportProjectEstimate() {
+    var estimate = projectEstimates.get(projectEstimateKey());
+    if (!estimate || !estimate.items.length) return;
+    var rows = [['№', 'Наименование', 'Артикул', 'Кол-во', 'Ед. изм.', 'Поставщик', 'Место закупки',
+      'Текущая стадия', 'Не закупать (есть в цехе)'].concat(estimateStages, ['Погружено', 'Примечания'])];
+    var history = [['№ позиции', 'Наименование', 'Артикул', 'Отменённая стадия', 'Дата и время (МСК)', 'Есть в цехе']];
+    estimate.items.forEach(function (row, index) {
+      rows.push([index + 1, row.name, row.article, row.quantity, row.unit, row.supplier, row.inStock ? 'Цех' : row.supplier,
+        estimateCurrentStage(row), row.inStock ? 'Да' : ''].concat(estimateStages.map(function (_, i) {
+          return row.status[i] ? 'Да' : '';
+        }), [row.loaded ? 'Да' : '', row.notes.map(function (note) { return note.label + ': ' + note.text; }).join('\n')]));
+      row.cancellations.forEach(function (entry) {
+        history.push([index + 1, row.name, row.article, estimateStages[entry.stage],
+          estimateTime.format(new Date(entry.at)), entry.inStock ? 'Да' : '']);
+      });
+    });
+    var sheets = [{ name: 'Смета', rows: rows }];
+    if (history.length > 1) sheets.push({ name: 'История отмен', rows: history });
+    return exportExcel('Смета — ' + pkey(), sheets);
+  }
   function estimateView(estimate, readOnly) {
+    var draft = S.pcard.estimateDraft;
     var groups = new Map();
     estimate.items.forEach(function (row, index) {
       var key = row.inStock ? null : estimateSupplierKey(row.supplier);
@@ -3360,7 +3499,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       var statuses = estimateStages.map(function (label, i) {
         return '<label class="estimate-stage"><input type="checkbox" data-estimate-row="' + index + '" data-estimate-stage="' + i + '"' + (row.status[i] ? ' checked' : '') + (readOnly || assembled || (row.inStock && i !== estimateAssembly) ? ' disabled' : '') + '><span>' + esc(label) + '</span></label>';
       }).join('');
-      var currentStage = estimateStages[row.status.lastIndexOf(true)] || (row.inStock ? 'В цехе' : 'Не начато');
+      var currentStage = estimateCurrentStage(row);
       group.rows.push('<li class="glass estimate-item' + (assembled ? ' estimate-item-assembled' : '') + '" data-estimate-index="' + index + '" data-estimate-search="' + esc(estimateSearchTerms(row.name + ' ' + row.article)) + '">' + estimatePhotoHtml(row, index, readOnly || assembled) +
         '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') + '</div>' +
         '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
@@ -3373,8 +3512,10 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (groups.has(null)) sections += estimateSupplierGroup(null, 'Цех', groups.get(null).rows.join(''), estimate, true);
     if (groups.has('')) sections += estimateSupplierGroup('', 'Без поставщика', groups.get('').rows.join(''), estimate, readOnly);
     groups.forEach(function (group, key) { if (key) sections += estimateSupplierGroup(key, group.name, group.rows.join(''), estimate, readOnly); });
-    return '<section class="project-estimate" data-estimate-revision="' + esc(estimate.revision) + '"><div class="row between wrap gap12"><div><div class="h2">Смета проекта</div><div class="small mu">' + esc(estimate.name) + ' · позиций: ' + estimate.items.length + '</div></div>' +
-      '<div class="row wrap gap8" id="estimate-counts">' + estimateCounts(estimate) + '</div></div>' +
+    var add = readOnly || draft ? '' : '<button type="button" class="iconbtn task-add" data-act="pc-estimate-add" aria-label="Добавить позицию" title="Добавить позицию">' + svg('plus', 22) + '</button>';
+    var exportButton = estimate.items.length ? '<button type="button" class="btn" data-act="pc-estimate-export">Скачать в Excel</button>' : '';
+    return '<section class="project-estimate" data-estimate-revision="' + esc(estimate.revision) + '"><div class="row between wrap gap12"><div><div class="row gap8"><div class="h2" style="margin:0">Смета проекта</div>' + add + '</div><div class="small mu">' + (estimate.name ? esc(estimate.name) + ' · ' : '') + 'Позиций: ' + estimate.items.length + '</div></div>' +
+      '<div class="row wrap gap8" id="estimate-counts">' + estimateCounts(estimate) + '</div>' + exportButton + '</div>' + estimateItemForm(draft, readOnly) +
       '<div class="searchbox">' + svg('search', 18) + '<input class="input" type="search" id="estimate-search" aria-label="Поиск по названию или артикулу" placeholder="Поиск по названию или артикулу" autocomplete="off" value="' + esc(S.pcard.estimateQuery || '') + '"></div>' +
       '<datalist id="estimate-supplier-suggestions">' + estimateSupplierOptions(estimate) + '</datalist><div class="estimate-no-results small mu" role="status" hidden>Позиции не найдены</div><div class="estimate-suppliers">' + sections + '</div></section>';
   }
@@ -3469,11 +3610,12 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       });
       if (!items.length) return toast('В файле не найдены позиции сметы. Проверьте столбцы «Наименование» и «Кол-во».');
       var current = projectEstimates.get(key);
-      if (current && current.name && !confirm('Заменить смету? Отметки и позиции из старой сметы в отгрузке будут заменены. Ручные позиции останутся.')) return;
+      if (current && current.name && !confirm('Заменить смету? Позиции из предыдущего Excel и их отметки будут заменены. Добавленные вручную позиции останутся.')) return;
       cfFlush();
       var estimate = { revision: KC.uid(), name: file.name, items: items, invoices: new Map(), shipment: [] };
       return updateEstimate(key, current ? current.revision : '', function (latest) {
         estimate.shipment = latest ? latest.shipment : [];
+        estimate.items = items.concat(latest ? latest.items.filter(function (row) { return row.manual; }) : []);
         return estimate;
       }).then(function () {
         if (S.pcard === card) { card.step = 'estimate'; refreshEstimateCard(key); }
@@ -3487,10 +3629,10 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     if (!host) { host = document.createElement('div'); host.id = 'pcard'; document.body.appendChild(host); }
     var key = pkey(), title = key || 'Без проекта', pm = S.meta.projects[key], done = pm && pm.status === 'done';
     syncEstimateWatch(key ? projectEstimateKey() : null);
-    var estimate = key && projectEstimates.get(projectEstimateKey()), estimateOpen = estimate && estimate.name && p.step === 'estimate';
+    var estimate = key && projectEstimates.get(projectEstimateKey()), estimateOpen = key && p.step === 'estimate';
     var shipmentOpen = key && p.step === 'shipment';
     var estimateReadOnly = inTrash || !!(CFG.firebase && (!Remote.ready || !S.online || !estimateWatch || estimateWatch.error || !estimateWatch.loaded));
-    var body = shipmentOpen ? shipmentView(estimate, estimateReadOnly) : estimateOpen ? estimateView(estimate, estimateReadOnly) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
+    var body = shipmentOpen ? shipmentView(estimate, estimateReadOnly) : estimateOpen ? estimateView(estimate || emptyEstimate(), estimateReadOnly) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
     var overview = !estimateOpen && !shipmentOpen && (inTrash || p.step === 'view');
     var toolbar = key && (overview || estimateOpen || shipmentOpen) ? estimateToolbar(estimate, inTrash) : '';
@@ -3498,12 +3640,13 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var openMenus = Array.from(host.querySelectorAll('.estimate-stage-menu[open], .estimate-history[open]'), function (menu) {
       return [menu.closest('.estimate-item').getAttribute('data-estimate-index'), menu.classList.contains('estimate-stage-menu') ? '.estimate-stage-menu' : '.estimate-history'];
     });
-    var sameEstimate = estimateOpen && $('.project-estimate', host) && $('.project-estimate', host).getAttribute('data-estimate-revision') === estimate.revision;
+    var sameEstimate = estimateOpen && $('.project-estimate', host) && $('.project-estimate', host).getAttribute('data-estimate-revision') === (estimate ? estimate.revision : '');
     var offsets = Array.from(host.querySelectorAll('[data-project-scroll]'), function (el) { return el.scrollTop; });
     host.innerHTML = '<div class="sheet' + (estimateOpen || shipmentOpen ? ' estimate-sheet' : overview ? ' project-overview' : '') + '" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done && !inTrash ? '' : 'warn') + '">' + (inTrash ? 'в корзине' : done ? 'завершён' : 'в работе') + '</span></div>' + toolbar + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
     if (estimateOpen) {
       filterEstimate(p.estimateQuery || '');
+      renderEstimateCatalogSuggestions();
       if (sameEstimate) openMenus.forEach(function (entry) {
         var menu = $('[data-estimate-index="' + entry[0] + '"] ' + entry[1], host);
         if (menu) menu.open = true;
@@ -3513,16 +3656,28 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
         nextSearch.focus({ preventScroll: true });
         nextSearch.setSelectionRange(search.selectionStart, search.selectionEnd, search.selectionDirection);
       }
-      fillEstimatePhotos(host, estimate);
+      if (estimate) fillEstimatePhotos(host, estimate);
     }
     host.querySelectorAll('[data-project-scroll]').forEach(function (el, i) { el.scrollTop = offsets[i] || 0; });
   }
   function pcAction(a, t) {
     var p = S.pcard, key = pkey();
+    if (a === 'pc-estimate-export') return exportProjectEstimate();
     if (a === 'pc-estimate-copy') return copyEstimateOrder(t.getAttribute('data-supplier'));
     if (a === 'pc-estimate-tab') { cfFlush(); p.step = t.getAttribute('data-v'); return renderPCard(); }
     if (a === 'pc-restore') return setProjectTrash(key, false);
     if (a !== 'pc-close' && KC.projectInTrash(S.meta.projects[key])) return;
+    if (a === 'pc-estimate-add') {
+      p.estimateDraft = { name: '', article: '', quantity: '', unit: '', supplier: '', revision: t.closest('.project-estimate').getAttribute('data-estimate-revision') };
+      renderPCard();
+      $('[data-estimate-field="name"]').focus();
+      var state = catalogState();
+      if (Remote.ready && !state.items && !state.loading) catalogLoad(state);
+      return;
+    }
+    if (a === 'pc-estimate-catalog') return selectEstimateCatalogItem(t.getAttribute('data-id'));
+    if (a === 'pc-estimate-cancel') { p.estimateDraft = null; return renderPCard(); }
+    if (a === 'pc-estimate-save') return saveEstimateItem();
     if (a === 'pc-shipment-add') { p.shipmentDraft = { name: '', quantity: '' }; renderPCard(); $('#shipment-name').focus(); return; }
     if (a === 'pc-shipment-cancel') { p.shipmentDraft = null; return renderPCard(); }
     if (a === 'pc-shipment-save') return saveShipmentItem();
@@ -3963,7 +4118,10 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
         '<span class="pill">' + esc(event.time || 'Весь день') + '</span><span class="calendar-task-title"><b>' + esc(task.title || 'Без названия') + '</b>' +
         (owner ? '<small class="mu">' + esc(owner) + '</small>' : '') + '</span>' + (done ? '<span class="small mu">Выполнена</span>' : '') + '</button>';
     });
-    return '<div class="h2">Календарь</div><div class="calendar-layout"><section class="glass calendar-month" aria-label="Выбор даты">' +
+    var addLabel = 'Добавить задачу на ' + ruDateFull(selected);
+    return '<div class="row gap8"><div class="h2" style="margin:0">Календарь</div>' +
+      '<button type="button" class="iconbtn task-add" data-act="tk-new" data-due="' + selected + '" aria-label="' + addLabel + '" title="' + addLabel + '">' + svg('plus', 22) + '</button></div>' +
+      '<div class="calendar-layout"><section class="glass calendar-month" aria-label="Выбор даты">' +
       '<div class="row between gap8 wrap"><div class="row gap8">' +
       '<button type="button" class="iconbtn" data-act="calendar-month" data-n="-1" aria-label="Предыдущий месяц">' + svg('left') + '</button>' +
       '<b>' + esc(KC.monthLabel(month)) + '</b>' +
@@ -4031,7 +4189,16 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var c = S.tcard, now = KC.nowISO();
     if (a === 'tk-zone') { S.taskZone = t.getAttribute('data-v'); return render(); }
     if (a === 'tk-mode') { S.taskMode = t.getAttribute('data-v'); return render(); }
-    if (a === 'tk-new') { S.tcard = { id: null, isNew: true, draft: KC.newTask('', { zone: t.getAttribute('data-zone'), ownerType: t.getAttribute('data-ot'), ownerKey: t.getAttribute('data-ok') }, now) }; return renderTCard(); }
+    if (a === 'tk-new') {
+      var draft = KC.newTask('', {
+        zone: t.getAttribute('data-zone'),
+        ownerType: t.getAttribute('data-ot'),
+        ownerKey: t.getAttribute('data-ok'),
+        due: t.getAttribute('data-due')
+      }, now);
+      S.tcard = { id: null, isNew: true, draft: draft };
+      return renderTCard();
+    }
     if (a === 'tk-open') { S.tcard = { id: t.getAttribute('data-id') }; return renderTCard(); }
     if (a === 'tk-close') { tkFlush(); S.tcard = null; renderTCard(); if (S.pcard) renderPCard(); if (S.lcard) renderLCard(); if (S.view === 'tasks' || S.view === 'calendar') render(); return; }
     if (!c) return;
@@ -4119,6 +4286,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       state.error = 'Не удалось прочитать каталог из Firestore. Проверьте подключение и доступ.';
     } finally {
       state.loading = false;
+      if (Catalog === state && catalogState() === state) renderEstimateCatalogSuggestions();
       catalogRefresh(state);
     }
   }
@@ -4130,23 +4298,28 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
   function catalogField(id, label, content) {
     return '<label>' + label + content.replace(/^<(input|select)/, '<$1 id="' + id + '"') + '</label>';
   }
-  function catalogItemHtml(item) {
+  function catalogItemHtml(item, id) {
+    var favorite = item.favorite === true;
+    var star = id == null ? '' : teamOwner() ? '<button type="button" class="iconbtn task-add catalog-favorite" data-act="catalog-favorite" data-id="' + esc(id) +
+      '" aria-pressed="' + favorite + '" aria-label="Избранное: ' + esc(item.name) + '" title="' + (favorite ? 'Убрать из избранного' : 'Отметить как проверенный товар') + '">' +
+      (favorite ? '★' : '☆') + '</button>' : favorite ? '<span class="catalog-favorite" role="img" aria-label="Проверенный товар" title="Проверенный товар">★</span>' : '';
     return '<div class="catalog-item"><div><strong>' + esc(item.name) + '</strong><div class="small mu">' +
       [item.article, item.size, item.structure, item.supplier, item.date].filter(Boolean).map(esc).join(' · ') +
-      '</div></div><div class="catalog-price">' + esc(new Intl.NumberFormat('ru-RU', { style: 'currency', currency: item.currency }).format(item.price / 100)) + ' / ' + esc(item.unit) + '</div></div>';
+      '</div></div><div class="catalog-price">' + esc(new Intl.NumberFormat('ru-RU', { style: 'currency', currency: item.currency }).format(item.price / 100)) + ' / ' + esc(item.unit) + '</div>' + star + '</div>';
   }
   function catalogResults(state) {
     var query = KC.catalogKey(state.query);
-    var items = Array.from(state.items.values()).filter(function (item) {
+    var items = Array.from(state.items.entries()).filter(function (entry) {
+      var item = entry[1];
       return (!state.kind || state.kind === item.kind) && (!state.supplier || state.supplier === item.supplier) &&
         KC.catalogKey([item.name, item.article, item.size, item.structure].join(' ')).includes(query);
-    }).sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
+    }).sort(function (a, b) { return a[1].name.localeCompare(b[1].name, 'ru'); });
     var limit = 50;
     state.page = Math.min(state.page, Math.max(0, Math.ceil(items.length / limit) - 1));
     var offset = state.page * limit;
     if (!items.length) return '<p class="mu">' + (state.items.size ? 'Позиции не найдены.' : 'Добавьте первый прайс поставщика.') + '</p>';
     return '<p class="small mu">' + (offset + 1) + '–' + Math.min(offset + limit, items.length) + ' из ' + items.length + '</p>' +
-      items.slice(offset, offset + limit).map(catalogItemHtml).join('') +
+      items.slice(offset, offset + limit).map(function (entry) { return catalogItemHtml(entry[1], entry[0]); }).join('') +
       '<div class="catalog-pagination"><button type="button" class="btn" data-act="catalog-prev"' + (!offset ? ' disabled' : '') +
       '>Назад</button><button type="button" class="btn" data-act="catalog-next"' + (offset + limit >= items.length ? ' disabled' : '') + '>Далее</button></div>';
   }
@@ -4338,19 +4511,21 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       for (var offset = 0; offset < plan.changes.length; offset += 100) {
         if (Catalog !== state || !teamOwner() || S.mode !== state.mode) throw new Error('Доступ или база изменились.');
         var chunk = plan.changes.slice(offset, offset + 100);
-        await fs.runTransaction(Remote.db, async function (transaction) {
+        var savedItems = await fs.runTransaction(Remote.db, async function (transaction) {
           var refs = chunk.map(function (change) { return fs.doc(collection, change.id); });
           var snapshots = await Promise.all(refs.map(function (ref) { return transaction.get(ref); }));
-          chunk.forEach(function (change, index) {
+          return chunk.map(function (change, index) {
             var current = snapshots[index].data();
             var before = change.before;
             if (!!current !== !!before || (current && Object.keys(change.item).some(function (key) { return current[key] !== before[key]; }))) {
               throw new Error('Каталог обновился. Обновите список и повторите проверку.');
             }
-            transaction.set(refs[index], change.item);
+            var item = Object.assign({}, current, change.item);
+            transaction.set(refs[index], item);
+            return item;
           });
         });
-        chunk.forEach(function (change) { state.items.set(change.id, change.item); });
+        chunk.forEach(function (change, index) { state.items.set(change.id, savedItems[index]); });
         saved += chunk.length;
         state.busy = 'Сохранено ' + saved + ' из ' + plan.changes.length + '…';
         catalogRefresh(state);
@@ -4368,13 +4543,24 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       catalogRefresh(state);
     }
   }
+  function exportCatalog(state) {
+    if (!state.items || !state.items.size) return;
+    var rows = [['Наименование', 'Артикул', 'Поставщик', 'Раздел', 'Размер / вариант', 'Структура', 'Ед. изм.', 'Цена', 'Валюта', 'Дата прайса', 'Избранное']];
+    Array.from(state.items.values()).sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); }).forEach(function (item) {
+      rows.push([item.name, item.article, item.supplier, catalogKinds[item.kind] || item.kind, item.size, item.structure,
+        item.unit, Number.isFinite(item.price) ? item.price / 100 : '', item.currency, item.date, item.favorite === true ? 'Да' : '']);
+    });
+    return exportExcel('Каталог поставщиков', [{ name: 'Каталог', rows: rows }]);
+  }
   function viewCatalog() {
     var state = catalogState();
     var html = '<h1 data-catalog-page>Каталог</h1>';
     if (!Remote.ready) return html + '<p class="mu">Для каталога требуется подключение к Firestore.</p>';
     if (!state.items && !state.loading && !state.error) catalogLoad(state);
     if (state.loading) return html + '<p role="status">Загружаем каталог…</p>';
-    html += '<button type="button" class="btn" data-act="catalog-refresh"' + (state.busy ? ' disabled' : '') + '>Обновить список</button>';
+    html += '<div class="row gap8 wrap"><button type="button" class="btn" data-act="catalog-refresh"' + (state.busy ? ' disabled' : '') + '>Обновить список</button>';
+    if (state.items && state.items.size) html += '<button type="button" class="btn" data-act="catalog-export">Скачать в Excel</button>';
+    html += '</div>';
     if (state.error) html += '<p role="alert">' + esc(state.error) + '</p>';
     if (!state.items) return html;
     if (teamOwner() && !state.draft) {
@@ -4390,9 +4576,40 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
       catalogField('catalog-filter-supplier', 'Поставщик', '<select>' + catalogOptions([['', 'Все поставщики']].concat(suppliers.map(function (s) { return [s, s]; })), state.supplier) + '</select>') +
       '</div><div id="catalog-results">' + catalogResults(state) + '</div></section>';
   }
-  function catalogAction(action) {
+  async function setCatalogFavorite(state, button) {
+    var id = button.getAttribute('data-id'), item = state.items && state.items.get(id);
+    if (!item || !teamOwner() || button.disabled) return;
+    var favorite = item.favorite !== true;
+    button.disabled = true;
+    try {
+      var fs = Remote.fs;
+      await fs.updateDoc(fs.doc(col('catalog'), id), { favorite: favorite });
+      var current = state.items.get(id);
+      if (current) state.items.set(id, Object.assign({}, current, { favorite: favorite }));
+      if (Catalog === state && S.view === 'catalog' && Remote.ready) {
+        var results = $('#catalog-results');
+        if (results) {
+          var focused = document.activeElement === button || document.activeElement === document.body;
+          results.innerHTML = catalogResults(state);
+          if (focused) {
+            var next = Array.from(results.querySelectorAll('[data-act="catalog-favorite"]')).find(function (control) {
+              return control.getAttribute('data-id') === id;
+            });
+            if (next) next.focus({ preventScroll: true });
+          }
+        }
+      }
+    } catch (error) {
+      toast('Не удалось сохранить отметку «Избранное».');
+    } finally {
+      button.disabled = false;
+    }
+  }
+  function catalogAction(action, button) {
     var state = catalogState();
+    if (action === 'catalog-export') return exportCatalog(state);
     if (state.busy || state.loading) return;
+    if (action === 'catalog-favorite') return setCatalogFavorite(state, button);
     if (action === 'catalog-refresh') { state.plan = null; catalogLoad(state); return catalogRefresh(state); }
     if (action === 'catalog-prev' || action === 'catalog-next') {
       state.page += action === 'catalog-next' ? 1 : -1;
@@ -4451,7 +4668,7 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     var a = t.getAttribute('data-act');
     if (teamEnabled && a.indexOf('team-') === 0) return teamClick(a, t);
     if (teamEnabled && !Remote.ready && a !== 'signin') return;
-    if (a.indexOf('catalog-') === 0) return catalogAction(a);
+    if (a.indexOf('catalog-') === 0) return catalogAction(a, t);
     if (a === 'pick') { e.preventDefault(); var id = t.getAttribute('data-f'); setField(id, t.getAttribute('data-v')); hideSug(id); nextFocus(id); return; }
     if (a === 'confirmart') { e.preventDefault(); S.form.artSuggested = false; refreshArt(); return; }
     if (a.indexOf('pc-') === 0) { e.preventDefault(); return pcAction(a, t); }
@@ -4542,6 +4759,16 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
     }
     if (S.pcard && S.pcard.shipmentDraft && (id === 'shipment-name' || id === 'shipment-quantity')) {
       S.pcard.shipmentDraft[id.slice(9)] = e.target.value;
+      return;
+    }
+    if (S.pcard && S.pcard.estimateDraft && e.target.hasAttribute('data-estimate-field')) {
+      var draft = S.pcard.estimateDraft, field = e.target.getAttribute('data-estimate-field');
+      draft[field] = e.target.value;
+      if (field !== 'quantity') draft.catalogItem = null;
+      if (field === 'name' || field === 'article') {
+        draft.catalogQuery = e.target.value;
+        renderEstimateCatalogSuggestions();
+      }
       return;
     }
     if (id === 'estimate-search' && S.pcard) {

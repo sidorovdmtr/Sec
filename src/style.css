@@ -292,3 +292,13 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
 .calendar-task-title small{display:block;margin-top:3px}
 @media(min-width:900px){.calendar-layout{grid-template-columns:minmax(320px,480px) minmax(0,1fr)}}
 @media(max-width:480px){.nav button{font-size:clamp(8px,2.4vw,11px);padding-inline:0}}
+
+.estimate-catalog-suggestions{flex:1 0 100%;display:grid;gap:4px;max-height:240px;overflow:auto}
+.estimate-catalog-suggestions[hidden]{display:none}
+.estimate-catalog-option{display:grid;gap:3px;padding:8px 10px;text-align:left;overflow-wrap:anywhere}
+.estimate-catalog-suggestions p{margin:0}
+
+.catalog-favorite{flex-shrink:0;font-size:21px}
+.catalog-favorite[aria-pressed="true"],span.catalog-favorite{color:#ae6500}
+[data-theme="dark"] .catalog-favorite[aria-pressed="true"],[data-theme="dark"] span.catalog-favorite{color:#ffc266}
+.catalog-item>div:first-child{flex:1}
