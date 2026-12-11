@@ -399,6 +399,7 @@
     search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', plus: '<path d="M12 5v14M5 12h14"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
     moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-14 5h2m3 0h2m3 0h1"/>',
     ops: '<path d="M4 6h16M4 12h16M4 18h10"/>', proj: '<path d="M3 7h6l2 2h10v10H3z"/>', lead: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>', task: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>', bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"/>', stm: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', cfg: '<path d="M12 3a9 9 0 1 0 9 9M12 7v5l3 2M21 3v6h-6"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', swap: '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>', wifi: '<path d="M2 8.8a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/>'
   };
@@ -2416,6 +2417,50 @@
     }
     return out + '<div id="tasklist">' + body + '</div>';
   }
+  var calendarDay = '';
+  function viewCalendar() {
+    var today = KC.today(), selected = calendarDay || today, month = KC.monthKey(selected);
+    var first = month + '-01', next = KC.shiftMonth(month, 1) + '-01';
+    var offset = (new Date(first + 'T12:00:00').getDay() + 6) % 7;
+    var events = new Map();
+    function add(date, time, task) {
+      if (!date || date < first || date >= next) return;
+      if (!events.has(date)) events.set(date, []);
+      events.get(date).push({ time: time, task: task });
+    }
+    KC.tasksToList(S.meta.tasks).forEach(function (task) {
+      var reminder = (task.remind || '').slice(0, 10);
+      if (reminder) add(reminder, task.remind.slice(11, 16), task);
+      if (task.due !== reminder) add(task.due, '', task);
+    });
+    var days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(function (day) {
+      return '<span class="mu">' + day + '</span>';
+    });
+    for (var i = 0; i < offset; i++) days.push('<span></span>');
+    for (var date = first; date < next; date = KC.addDays(date, 1)) {
+      var count = (events.get(date) || []).length, active = date === selected;
+      days.push('<button type="button" class="calendar-date' + (active ? ' on' : '') + '" data-act="calendar-day" data-date="' + date +
+        '" aria-pressed="' + active + '"' + (date === today ? ' aria-current="date"' : '') + ' aria-label="' + ruDateFull(date) +
+        (count ? ', задач: ' + count : '') + '">' + Number(date.slice(8)) + (count ? '<small>' + count + '</small>' : '') + '</button>');
+    }
+    var agenda = (events.get(selected) || []).sort(function (a, b) {
+      return a.time.localeCompare(b.time) || (a.task.title || '').localeCompare(b.task.title || '', 'ru');
+    }).map(function (event) {
+      var task = event.task, owner = KC.taskOwnerName(task, S.meta.leads), done = task.status === 'done';
+      return '<button type="button" class="glass calendar-task' + (done ? ' tkdone' : '') + '" data-act="tk-open" data-id="' + esc(task.id) + '">' +
+        '<span class="pill">' + esc(event.time || 'Весь день') + '</span><span class="calendar-task-title"><b>' + esc(task.title || 'Без названия') + '</b>' +
+        (owner ? '<small class="mu">' + esc(owner) + '</small>' : '') + '</span>' + (done ? '<span class="small mu">Выполнена</span>' : '') + '</button>';
+    });
+    return '<div class="h2">Календарь</div><div class="calendar-layout"><section class="glass calendar-month" aria-label="Выбор даты">' +
+      '<div class="row between gap8 wrap"><div class="row gap8">' +
+      '<button type="button" class="iconbtn" data-act="calendar-month" data-n="-1" aria-label="Предыдущий месяц">' + svg('left') + '</button>' +
+      '<b>' + esc(KC.monthLabel(month)) + '</b>' +
+      '<button type="button" class="iconbtn" data-act="calendar-month" data-n="1" aria-label="Следующий месяц">' + svg('right') + '</button></div>' +
+      '<button type="button" class="chip" data-act="calendar-day" data-date="' + today + '">Сегодня</button></div>' +
+      '<div class="calendar-grid">' + days.join('') + '</div></section><section class="calendar-agenda">' +
+      '<h2>' + ruDateFull(selected) + '</h2>' + (agenda.length ? agenda.join('') : '<p class="mu">На этот день задач нет</p>') + '</section></div>';
+  }
+
   function tkOwnerSelect(cur) {
     var ps = Object.keys(S.meta.projects).sort(function (a, b) { return a.localeCompare(b, 'ru'); }), ls = KC.leadsToList(S.meta.leads).filter(function (l) { return l.status !== 'won'; }).sort(function (a, b) { return (a.name || '').localeCompare(b.name || '', 'ru'); });
     var opt = function (v, name) { return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(name) + '</option>'; };
@@ -2455,7 +2500,7 @@
     host.innerHTML = '<div class="sheet" style="z-index:60"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="tk-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div>' + pill + '</div>' + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
   }
-  function tkRefresh() { renderTCard(); if (S.pcard) renderPCard(); if (S.lcard) renderLCard(); if (S.view === 'tasks') render(); }
+  function tkRefresh() { renderTCard(); if (S.pcard) renderPCard(); if (S.lcard) renderLCard(); if (S.view === 'tasks' || S.view === 'calendar') render(); }
   function tkInput(k, el) {
     var c = S.tcard; if (!c) return;
     if (c.isNew) { c.draft = KC.taskSet(c.draft, k, el.value, c.draft.updatedAt); return; }
@@ -2476,7 +2521,7 @@
     if (a === 'tk-mode') { S.taskMode = t.getAttribute('data-v'); return render(); }
     if (a === 'tk-new') { S.tcard = { id: null, isNew: true, draft: KC.newTask('', { zone: t.getAttribute('data-zone'), ownerType: t.getAttribute('data-ot'), ownerKey: t.getAttribute('data-ok') }, now) }; return renderTCard(); }
     if (a === 'tk-open') { S.tcard = { id: t.getAttribute('data-id') }; return renderTCard(); }
-    if (a === 'tk-close') { tkFlush(); S.tcard = null; renderTCard(); if (S.pcard) renderPCard(); if (S.lcard) renderLCard(); if (S.view === 'tasks') render(); return; }
+    if (a === 'tk-close') { tkFlush(); S.tcard = null; renderTCard(); if (S.pcard) renderPCard(); if (S.lcard) renderLCard(); if (S.view === 'tasks' || S.view === 'calendar') render(); return; }
     if (!c) return;
     if (a === 'tk-save') {
       var d = c.draft; if (!String(d.title || '').trim()) return toast('Введите название задачи');
@@ -2858,7 +2903,7 @@
   }
 
   /* ---------- общий рендер и события ---------- */
-  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['tasks', 'Задачи', 'task'], ['catalog', 'Каталог', 'catalog'], ['settings', 'Настройки', 'gear']];
+  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['tasks', 'Задачи', 'task'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['settings', 'Настройки', 'gear']];
   function render(refreshCatalog) {
     document.documentElement.setAttribute('data-theme', S.theme);
     if (teamEnabled && !Remote.ready) {
@@ -2871,7 +2916,7 @@
       return;
     }
     if (refreshCatalog !== true && S.view === 'catalog' && $('#main [data-catalog-page]')) return;
-    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
+    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
     var nav = '<nav class="nav" aria-label="Разделы">' + NAV.map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '">' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;
@@ -2918,6 +2963,19 @@
     }
     e.preventDefault && t.tagName === 'A' && e.preventDefault();
     if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; return render(true); }
+    if (a === 'calendar-day') {
+      calendarDay = t.getAttribute('data-date');
+      render();
+      var selectedDate = $('.calendar-date.on');
+      if (selectedDate) selectedDate.focus();
+      return;
+    }
+    if (a === 'calendar-month') {
+      calendarDay = KC.shiftMonth(KC.monthKey(calendarDay || KC.today()), +t.getAttribute('data-n')) + '-01';
+      render();
+      $('[data-act="calendar-month"][data-n="' + t.getAttribute('data-n') + '"]').focus();
+      return;
+    }
     if (a === 'adminToggle') return setAdmin(!S.admin);
     if (a === 'artListToggle') { S.artListOpen = !S.artListOpen; return render(); }
     if (a === 'logToggle') { S.logOpen = !S.logOpen; return render(); }
