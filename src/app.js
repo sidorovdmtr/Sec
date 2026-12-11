@@ -1874,10 +1874,10 @@
         matches.push({ id: id, item: item, rank: rank });
       });
       matches.sort(function (a, b) { return a.rank - b.rank || a.item.name.localeCompare(b.item.name, 'ru'); });
-      content = matches.slice(0, 8).map(function (match) {
+      content = matches.map(function (match) {
         var item = match.item;
-        return '<button type="button" class="btn estimate-catalog-option" data-act="pc-estimate-catalog" data-id="' + esc(match.id) + '">' +
-          '<b>' + esc(item.name) + '</b><span class="small mu">' + [item.article, item.supplier, item.size, item.structure].filter(Boolean).map(esc).join(' · ') + '</span></button>';
+        return '<div class="estimate-catalog-match"><button type="button" class="btn estimate-catalog-option" data-act="pc-estimate-catalog" data-id="' + esc(match.id) + '">' +
+          '<b>' + esc(item.name) + '</b><span class="small mu">' + [item.article, item.supplier, item.size, item.structure].filter(Boolean).map(esc).join(' · ') + '</span></button>' + catalogFavoriteHtml(item, match.id) + '</div>';
       }).join('') || '<p class="small mu" role="status">В каталоге совпадений нет.</p>';
     }
     host.innerHTML = content;
@@ -2776,11 +2776,18 @@
   function catalogField(id, label, content) {
     return '<label>' + label + content.replace(/^<(input|select)/, '<$1 id="' + id + '"') + '</label>';
   }
+  function catalogFavoriteTitle(favorite) {
+    return favorite ? 'Убрать из избранного' : 'Отметить как проверенный товар';
+  }
+  function catalogFavoriteHtml(item, id) {
+    var favorite = item.favorite === true, symbol = favorite ? '★' : '☆';
+    if (teamOwner()) return '<button type="button" class="iconbtn catalog-favorite" data-act="catalog-favorite" data-id="' + esc(id) +
+      '" aria-pressed="' + favorite + '" aria-label="Избранное: ' + esc(item.name) + '" title="' + catalogFavoriteTitle(favorite) + '">' + symbol + '</button>';
+    var label = favorite ? 'Проверенный товар' : 'Товар без отметки «Избранное»';
+    return '<span class="iconbtn catalog-favorite' + (favorite ? ' on' : '') + '" role="img" aria-label="' + label + '" title="' + label + '">' + symbol + '</span>';
+  }
   function catalogItemHtml(item, id) {
-    var favorite = item.favorite === true;
-    var star = id == null ? '' : teamOwner() ? '<button type="button" class="iconbtn task-add catalog-favorite" data-act="catalog-favorite" data-id="' + esc(id) +
-      '" aria-pressed="' + favorite + '" aria-label="Избранное: ' + esc(item.name) + '" title="' + (favorite ? 'Убрать из избранного' : 'Отметить как проверенный товар') + '">' +
-      (favorite ? '★' : '☆') + '</button>' : favorite ? '<span class="catalog-favorite" role="img" aria-label="Проверенный товар" title="Проверенный товар">★</span>' : '';
+    var star = id == null ? '' : catalogFavoriteHtml(item, id);
     return '<div class="catalog-item"><div><strong>' + esc(item.name) + '</strong><div class="small mu">' +
       [item.article, item.size, item.structure, item.supplier, item.date].filter(Boolean).map(esc).join(' · ') +
       '</div></div><div class="catalog-price">' + esc(new Intl.NumberFormat('ru-RU', { style: 'currency', currency: item.currency }).format(item.price / 100)) + ' / ' + esc(item.unit) + '</div>' + star + '</div>';
@@ -3064,18 +3071,13 @@
       await fs.updateDoc(fs.doc(col('catalog'), id), { favorite: favorite });
       var current = state.items.get(id);
       if (current) state.items.set(id, Object.assign({}, current, { favorite: favorite }));
-      if (Catalog === state && S.view === 'catalog' && Remote.ready) {
-        var results = $('#catalog-results');
-        if (results) {
-          var focused = document.activeElement === button || document.activeElement === document.body;
-          results.innerHTML = catalogResults(state);
-          if (focused) {
-            var next = Array.from(results.querySelectorAll('[data-act="catalog-favorite"]')).find(function (control) {
-              return control.getAttribute('data-id') === id;
-            });
-            if (next) next.focus({ preventScroll: true });
-          }
-        }
+      if (Catalog === state && Remote.ready) {
+        document.querySelectorAll('[data-act="catalog-favorite"]').forEach(function (control) {
+          if (control.getAttribute('data-id') !== id) return;
+          control.setAttribute('aria-pressed', String(favorite));
+          control.title = catalogFavoriteTitle(favorite);
+          control.textContent = favorite ? '★' : '☆';
+        });
       }
     } catch (error) {
       toast('Не удалось сохранить отметку «Избранное».');

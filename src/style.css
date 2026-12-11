@@ -298,7 +298,10 @@ input[type=datetime-local].input{-webkit-appearance:none;appearance:none;display
 .estimate-catalog-option{display:grid;gap:3px;padding:8px 10px;text-align:left;overflow-wrap:anywhere}
 .estimate-catalog-suggestions p{margin:0}
 
-.catalog-favorite{flex-shrink:0;font-size:21px}
-.catalog-favorite[aria-pressed="true"],span.catalog-favorite{color:#ae6500}
-[data-theme="dark"] .catalog-favorite[aria-pressed="true"],[data-theme="dark"] span.catalog-favorite{color:#ffc266}
+.estimate-catalog-match{display:flex;align-items:center;gap:4px;min-width:0}
+.estimate-catalog-option{flex:1;min-width:0}
+.catalog-favorite{width:44px;height:44px;border:0;border-radius:4px;background:transparent;color:var(--mu);font-size:17px;opacity:.65}
+button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
+.catalog-favorite[aria-pressed="true"],.catalog-favorite.on{color:#ac5b00;font-size:30px;opacity:1}
+[data-theme="dark"] .catalog-favorite[aria-pressed="true"],[data-theme="dark"] .catalog-favorite.on{color:#ffd05c}
 .catalog-item>div:first-child{flex:1}
