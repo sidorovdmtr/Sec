@@ -403,8 +403,13 @@
     ops: '<path d="M4 6h16M4 12h16M4 18h10"/>', proj: '<path d="M3 7h6l2 2h10v10H3z"/>', lead: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>', task: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>', bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"/>', stm: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', cfg: '<path d="M12 3a9 9 0 1 0 9 9M12 7v5l3 2M21 3v6h-6"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', swap: '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>', wifi: '<path d="M2 8.8a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/>'
   };
+  ICON.pencil = '<path d="m15 5 4 4M4 20l4.8-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z"/>';
   ICON.catalog = '<path d="M4 5h16v14H4zM4 10h16M9 10v9M4 15h16"/>';
   function svg(name, size) { size = size || 20; return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[name] + '</svg>'; }
+  function editButton(action, label, attrs) {
+    return '<button type="button" class="iconbtn task-add task-add-compact" data-act="' + action + '" aria-label="' +
+      esc(label) + '" title="' + esc(label) + '"' + (attrs || '') + '>' + svg('pencil', 17) + '</button>';
+  }
   function wname(id) { var w = KC.wallet(id); return w ? w.name : id; }
   function toast(msg, undoLabel, undoFn) {
     var old = $('#toast'); if (old) old.remove();
@@ -567,6 +572,63 @@
     return head + chips + custom + meta + sums + rows + '</div>';
   }
   function ruDateFull(iso) { if (!iso) return '…'; var p = iso.split('-'); return p[2] + '.' + p[1] + '.' + p[0]; }
+  var projectSelection = new Set(), projectSelecting = false, projectBlockedMove = null;
+
+  function projectBulkHtml() {
+    var count = projectSelection.size;
+    return '<div class="row gap8 wrap"><span role="status">Выбрано: ' + count + '</span>' +
+      '<select id="project-bulk-action" class="input" style="width:auto;max-width:100%" aria-label="Действие с выбранными проектами"' + (count ? '' : ' disabled') + '>' +
+      '<option value="">Действие…</option><optgroup label="Переместить в стадию">' +
+      KC.CRM.STAGES.map(function (stage) {
+        return '<option value="move:' + stage.n + '">' + esc(stage.name) + '</option>';
+      }).join('') + '</optgroup><option value="delete">Удалить в корзину</option><option value="copy">Копировать карточки</option></select></div>' +
+      (projectBlockedMove ? '<div class="banner warn">Не перенесено из-за обязательных полей: ' + projectBlockedMove.keys.length +
+        '. Стадия «' + esc(KC.crmStageInfo(projectBlockedMove.stage).name) + '». ' +
+        '<button type="button" class="btn" data-act="project-bulk-force">Перенести их без проверки полей</button></div>' : '');
+  }
+
+  function projectExists(key) {
+    return !!key && (Object.prototype.hasOwnProperty.call(S.meta.projects, key) ||
+      S.records.some(function (r) { return r.project === key; }));
+  }
+
+  function copyProjectCard(key) {
+    var name = key + ' (копия)', next = name, suffix = 2;
+    while (projectExists(next)) next = name + ' ' + suffix++;
+    var copy = KC.crmNewCard(KC.nowISO(), 'Скопировано из проекта «' + key + '»');
+    copy.f = Object.assign({}, S.meta.projects[key] && S.meta.projects[key].f);
+    S.meta.projects[next] = copy;
+    addLog('project', 'Создана копия проекта «' + key + '» → «' + next + '»');
+  }
+
+  function runProjectBulk(action, force) {
+    var stage = action.indexOf('move:') === 0 ? Number(action.slice(5)) : 0;
+    var keys = (force ? projectBlockedMove.keys : Array.from(projectSelection)).filter(function (key) {
+      return projectExists(key) && !KC.projectInTrash(S.meta.projects[key]);
+    });
+    if (!keys.length) return;
+    if (action === 'delete' && !confirm('Переместить в корзину выбранные карточки (' + keys.length + ')? Операции и задачи сохранятся.')) return;
+    var moved = 0, closeErrors = 0, blocked = [];
+    keys.forEach(function (key) {
+      if (stage) {
+        var result = crmMoveTo(key, stage, force, true);
+        if (result.missing) { blocked.push(key); return; }
+        if (result.ok) moved++;
+        if (result.closeError) closeErrors++;
+      } else if (action === 'delete') {
+        writeProjectTrash(key, true);
+      } else if (action === 'copy') {
+        copyProjectCard(key);
+      }
+    });
+    if (!stage || moved) persist();
+    projectSelection = new Set(blocked);
+    projectBlockedMove = blocked.length ? { keys: blocked, stage: stage } : null;
+    render();
+    if (stage) toast('Перемещено: ' + moved + (closeErrors ? '. Итог не рассчитан для карточек: ' + closeErrors : ''));
+    else toast((action === 'delete' ? 'Перемещено в корзину: ' : 'Создано копий: ') + keys.length);
+  }
+
   function viewProjects() {
     var q = S.projQuery.toLowerCase();
     var out = '<div class="row between"><div class="row gap8"><div class="h2" style="margin:0">Проекты</div>' +
@@ -579,6 +641,9 @@
       '<button type="button" class="btn" data-act="project-new-cancel">Отмена</button></div></form>';
     out += '<div class="searchbox">' + svg('search', 18) + '<input id="pq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию" value="' + esc(S.projQuery) + '" autocomplete="off"></div>';
     out += '<div class="wsel" role="group" aria-label="Вид проектов">' + [['board', 'Доска'], ['list', 'Список']].map(function (x) { return '<button type="button" class="chip ' + (S.projMode === x[0] ? 'on' : '') + '" data-act="projmode" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    out += '<div><button type="button" class="btn" data-act="project-bulk-toggle" aria-expanded="' + projectSelecting + '" aria-controls="project-bulk-tools">' +
+      (projectSelecting ? 'Завершить выбор' : 'Выбрать карточки') + '</button></div>' +
+      '<div id="project-bulk-tools"' + (projectSelecting ? '' : ' hidden') + '>' + (projectSelecting ? projectBulkHtml() : '') + '</div>';
     out += analysisHtml();
     if (S.projMode === 'board') return out + '<div id="projlist">' + crmBoardHtml() + '</div>' + projectTrashHtml();
     var rows = KC.projectStats(S.records).list;
@@ -606,11 +671,15 @@
     }).join('') : '<div class="small mu">Корзина пуста</div>';
     return '<section class="dec glass"><button type="button" class="btn wide" data-act="project-trash-toggle" aria-expanded="' + open + '" aria-controls="project-trash">Корзина (' + keys.length + ')</button><div id="project-trash"' + (open ? '' : ' hidden') + '>' + (open ? '<div class="list">' + body + '</div>' : '') + '</div></section>';
   }
-  function setProjectTrash(key, deleted) {
+  function writeProjectTrash(key, deleted) {
     var pm = S.meta.projects[key], now = KC.nowISO();
     if (!key || KC.projectInTrash(pm) === deleted) return;
     S.meta.projects[key] = Object.assign({}, pm || KC.crmNewCard(now), { trash: { at: now, deleted: deleted } });
     addLog('project', 'Проект «' + key + '» ' + (deleted ? 'перемещён в корзину' : 'восстановлен из корзины'));
+    return true;
+  }
+  function setProjectTrash(key, deleted) {
+    if (!writeProjectTrash(key, deleted)) return;
     persist();
     render();
     toast(deleted ? 'Проект перемещён в корзину' : 'Проект восстановлен');
@@ -970,7 +1039,7 @@
   }
   // перенос проекта на стадию; вперёд только если заполнены обязательные поля всех пройденных стадий (force: без проверки, для прежних проектов).
   // Переход в «Сдано» закрывает проект в «Деньгах» (итог считается автоматически); выход из «Сдано» возвращает проект в работу.
-  function crmMoveTo(key, to, force) {
+  function crmMoveTo(key, to, force, deferSave) {
     var C = KC.CRM, pm = S.meta.projects[key], from = KC.crmStage(pm), wasDone = !!(pm && pm.status === 'done');
     if (!key || KC.projectInTrash(pm) || to === from || to < C.FIRST || to > C.LAST) return { ok: false };
     var miss = to > from ? KC.crmMissing(pm, from, to) : [];
@@ -984,6 +1053,7 @@
       var ac = autoCloseProject(key);
       if (ac.res) { saveProjectResult(key, ac.res, ac.fixed, ac.count); out.closed = { net: ac.res.net }; } else out.closeError = ac.error;
     }
+    if (deferSave) return out;
     persist();
     out.undo = function () {
       var current = S.meta.projects[key];
@@ -1032,6 +1102,11 @@
   }
   function projectCardWithTask(key, card) {
     if (!key) return card;
+    if (projectSelecting) {
+      var select = '<label class="project-bulk-check glass"><input type="checkbox" data-project-select="' + esc(key) +
+        '" aria-label="Выбрать проект «' + esc(key) + '»"' + (projectSelection.has(key) ? ' checked' : '') + '></label>';
+      return '<div class="project-bulk-card">' + select + card + '</div>';
+    }
     var label = 'Добавить задачу в проект «' + key + '»';
     var add = '<button type="button" class="iconbtn task-add task-add-compact" data-act="tk-new" data-ot="project" data-ok="' + esc(key) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + svg('plus', 18) + '</button>';
     return '<div class="project-card-actions">' + card + add + '</div>';
@@ -1944,6 +2019,7 @@
       { label: 'Дата прайса', text: item.date }
     ].filter(function (note) { return note.text; });
   }
+  var estimateEditFields = ['name', 'article', 'quantity', 'unit', 'supplier'];
   function estimateItemForm(draft, readOnly) {
     if (!draft || readOnly) return '';
     var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Поставщик', 100]];
@@ -1952,7 +2028,7 @@
       return '<label class="cflabel"><span>' + field[1] + '</span><input class="input" type="text" data-estimate-field="' + field[0] + '"' +
         (searchField ? ' placeholder="Введите для поиска в каталоге" autocomplete="off"' : '') +
         ' maxlength="' + field[2] + '" value="' + esc(draft[field[0]]) + '"' + (field[0] === 'supplier' ? ' list="estimate-supplier-suggestions"' : '') + '></label>';
-    }).join('') + '<button type="button" class="btn main" data-act="pc-estimate-save"' + (draft.busy ? ' disabled' : '') + '>Добавить</button>' +
+    }).join('') + '<button type="button" class="btn main" data-act="pc-estimate-save"' + (draft.busy ? ' disabled' : '') + '>' + (draft.original ? 'Сохранить' : 'Добавить') + '</button>' +
       '<button type="button" class="btn" data-act="pc-estimate-cancel"' + (draft.busy ? ' disabled' : '') + '>Отмена</button><div id="estimate-catalog-suggestions" class="estimate-catalog-suggestions" aria-label="Подсказки из каталога" hidden></div></div>';
   }
   function saveEstimateItem() {
@@ -1967,6 +2043,15 @@
     renderPCard();
     return updateEstimate(key, draft.revision || null, function (latest) {
       var next = latest || emptyEstimate();
+      if (draft.original) {
+        var row = next.items[draft.index];
+        if (!row || estimateEditFields.some(function (field) { return row[field] !== draft.original[field]; })) {
+          throw new Error('Позиция уже изменена. Откройте редактирование заново.');
+        }
+        estimateEditFields.forEach(function (field) { row[field] = item[field]; });
+        if (draft.catalogItem) row.notes = item.notes;
+        return next;
+      }
       if (!next.revision) next.revision = revision;
       next.items.push(item);
       return next;
@@ -2016,7 +2101,8 @@
       }).join('');
       var currentStage = estimateCurrentStage(row);
       group.rows.push('<li class="glass estimate-item' + (assembled ? ' estimate-item-assembled' : '') + '" data-estimate-index="' + index + '" data-estimate-search="' + esc(estimateSearchTerms(row.name + ' ' + row.article)) + '">' + estimatePhotoHtml(row, index, readOnly || assembled) +
-        '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') + '</div>' +
+        '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') +
+        (readOnly || draft ? '' : editButton('pc-estimate-edit', 'Редактировать позицию «' + row.name + '»', ' data-row="' + index + '"')) + '</div>' +
         '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
         '<label class="estimate-supplier cflabel"><span>Поставщик</span><input class="input" type="text" data-estimate-supplier="' + index + '" list="estimate-supplier-suggestions" autocomplete="off" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' +
         (notes ? '<div class="estimate-notes small mu">' + notes + '</div>' : '') +
@@ -2157,7 +2243,7 @@
     });
     var sameEstimate = estimateOpen && $('.project-estimate', host) && $('.project-estimate', host).getAttribute('data-estimate-revision') === (estimate ? estimate.revision : '');
     var offsets = Array.from(host.querySelectorAll('[data-project-scroll]'), function (el) { return el.scrollTop; });
-    host.innerHTML = '<div class="sheet' + (estimateOpen || shipmentOpen ? ' estimate-sheet' : overview ? ' project-overview' : '') + '" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done && !inTrash ? '' : 'warn') + '">' + (inTrash ? 'в корзине' : done ? 'завершён' : 'в работе') + '</span></div>' + toolbar + body + '</div></div>';
+    host.innerHTML = '<div class="sheet' + (estimateOpen || shipmentOpen ? ' estimate-sheet' : overview ? ' project-overview' : '') + '" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="pc-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div><span class="pill ' + (done && !inTrash ? '' : 'warn') + '">' + (inTrash ? 'в корзине' : done ? 'завершён' : 'в работе') + '</span>' + (key && overview && !inTrash ? editButton('pc-edit', 'Редактировать проект') : '') + '</div>' + toolbar + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
     if (estimateOpen) {
       filterEstimate(p.estimateQuery || '');
@@ -2182,12 +2268,18 @@
     if (a === 'pc-estimate-tab') { cfFlush(); p.step = t.getAttribute('data-v'); return renderPCard(); }
     if (a === 'pc-restore') return setProjectTrash(key, false);
     if (a !== 'pc-close' && KC.projectInTrash(S.meta.projects[key])) return;
-    if (a === 'pc-estimate-add') {
-      p.estimateDraft = { name: '', article: '', quantity: '', unit: '', supplier: '', revision: t.closest('.project-estimate').getAttribute('data-estimate-revision') };
+    if (a === 'pc-edit') { $('#cf-client').focus(); return; }
+    if (a === 'pc-estimate-add' || a === 'pc-estimate-edit') {
+      if (p.estimateDraft) return;
+      var index = a === 'pc-estimate-edit' ? Number(t.getAttribute('data-row')) : null;
+      var estimate = projectEstimates.get(projectEstimateKey()), row = index === null ? null : estimate && estimate.items[index];
+      if (index !== null && !row) return;
+      var draft = { name: '', article: '', quantity: '', unit: '', supplier: '', index: index,
+        revision: t.closest('.project-estimate').getAttribute('data-estimate-revision'), original: row };
+      if (row) estimateEditFields.forEach(function (field) { draft[field] = row[field] || ''; });
+      p.estimateDraft = draft;
       renderPCard();
       $('[data-estimate-field="name"]').focus();
-      var state = catalogState();
-      if (Remote.ready && !state.items && !state.loading) catalogLoad(state);
       return;
     }
     if (a === 'pc-estimate-catalog') return selectEstimateCatalogItem(t.getAttribute('data-id'));
@@ -2682,7 +2774,7 @@
     var t = c.isNew ? c.draft : tkCur(), title = c.isNew ? 'Новая задача' : t ? (t.title || 'Без названия') : '', body = c.isNew ? tkForm(t, true) : t ? tkView(t) : '';
     var pill = t && !c.isNew ? '<span class="pill ' + (t.status === 'done' ? '' : 'warn') + '">' + (t.status === 'done' ? 'выполнена' : 'открыта') + '</span>' : '<span></span>';
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
-    host.innerHTML = '<div class="sheet" style="z-index:60"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="tk-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div>' + pill + '</div>' + body + '</div></div>';
+    host.innerHTML = '<div class="sheet" style="z-index:60"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="tk-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div>' + '<div class="row gap8">' + pill + (t && !c.isNew ? editButton('tk-edit', 'Редактировать задачу') : '') + '</div></div>' + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
   }
   function tkRefresh() { renderTCard(); if (S.pcard) renderPCard(); if (S.lcard) renderLCard(); if (S.view === 'tasks' || S.view === 'calendar') render(); }
@@ -2717,6 +2809,7 @@
     if (a === 'tk-open') { S.tcard = { id: t.getAttribute('data-id') }; return renderTCard(); }
     if (a === 'tk-close') { tkFlush(); S.tcard = null; renderTCard(); if (S.pcard) renderPCard(); if (S.lcard) renderLCard(); if (S.view === 'tasks' || S.view === 'calendar') render(); return; }
     if (!c) return;
+    if (a === 'tk-edit') { $('#tf-title').focus(); return; }
     if (a === 'tk-save') {
       var d = c.draft; if (!String(d.title || '').trim()) return toast('Введите название задачи');
       var nt = KC.newTask(d.title, { desc: d.desc, zone: d.zone, due: d.due, remind: d.remind, comment: d.comment, ownerType: d.ownerType, ownerKey: d.ownerKey }, now);
@@ -2789,7 +2882,28 @@
     return Catalog;
   }
   function catalogRefresh(state) {
-    if (Catalog === state && S.view === 'catalog' && Remote.ready) render(true);
+    if (Catalog !== state || S.view !== 'catalog' || !Remote.ready) return;
+    var input = $('#catalog-query'), focused = input && document.activeElement === input;
+    render(true);
+    if (focused && $('#catalog-query')) {
+      var replacement = $('#catalog-query');
+      replacement.focus({ preventScroll: true });
+      replacement.setSelectionRange(input.selectionStart, input.selectionEnd);
+    }
+  }
+  function requestCatalogSearch(state, query) {
+    clearTimeout(state.searchTimer);
+    if (!KC.catalogKey(query) || state.items || state.loading || !Remote.ready) return;
+    var fromCatalog = S.view === 'catalog';
+    state.searchTimer = setTimeout(function () {
+      var draft = S.pcard && S.pcard.step === 'estimate' && S.pcard.estimateDraft;
+      var query = fromCatalog ? S.view === 'catalog' && state.query : draft && draft.catalogQuery;
+      if (Catalog === state && Remote.ready && KC.catalogKey(query || '') && !state.items && !state.loading) {
+        catalogLoad(state);
+        if (S.view === 'catalog') $('#catalog-results').innerHTML = catalogResults(state);
+        renderEstimateCatalogSuggestions();
+      }
+    }, 250);
   }
   async function catalogLoad(state) {
     state.loading = true;
@@ -2831,6 +2945,8 @@
   }
   function catalogResults(state) {
     var query = KC.catalogKey(state.query);
+    if (state.loading) return '<p role="status">Загружаем каталог…</p>';
+    if (!state.items) return '<p class="mu">Введите название или артикул для поиска.</p>';
     var items = Array.from(state.items.entries()).filter(function (entry) {
       var item = entry[1];
       return (!state.kind || state.kind === item.kind) && (!state.supplier || state.supplier === item.supplier) &&
@@ -2998,7 +3114,8 @@
       var changes = await Promise.all(Array.from(parsed.rows, async function (entry) {
         var digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(entry[0]));
         var id = Array.from(new Uint8Array(digest), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
-        var item = entry[1], before = state.items.get(id);
+        var item = entry[1], before = state.items ? state.items.get(id) :
+          (await Remote.fs.getDocFromServer(Remote.fs.doc(col('catalog'), id))).data();
         if (before && before.date > item.date) {
           parsed.issues.push('Более свежая цена уже сохранена: ' + item.name);
           return null;
@@ -3047,7 +3164,7 @@
             return item;
           });
         });
-        chunk.forEach(function (change, index) { state.items.set(change.id, savedItems[index]); });
+        if (state.items) chunk.forEach(function (change, index) { state.items.set(change.id, savedItems[index]); });
         saved += chunk.length;
         state.busy = 'Сохранено ' + saved + ' из ' + plan.changes.length + '…';
         catalogRefresh(state);
@@ -3078,20 +3195,16 @@
     var state = catalogState();
     var html = '<h1 data-catalog-page>Каталог</h1>';
     if (!Remote.ready) return html + '<p class="mu">Для каталога требуется подключение к Firestore.</p>';
-    if (!state.items && !state.loading && !state.error) catalogLoad(state);
-    if (state.loading) return html + '<p role="status">Загружаем каталог…</p>';
-    html += '<div class="row gap8 wrap"><button type="button" class="btn" data-act="catalog-refresh"' + (state.busy ? ' disabled' : '') + '>Обновить список</button>';
-    if (state.items && state.items.size) html += '<button type="button" class="btn" data-act="catalog-export">Скачать в Excel</button>';
-    html += '</div>';
+    if (state.items) html += '<div class="row gap8 wrap"><button type="button" class="btn" data-act="catalog-refresh"' + (state.busy || state.loading ? ' disabled' : '') + '>Обновить список</button>' +
+      (state.items.size ? '<button type="button" class="btn" data-act="catalog-export">Скачать в Excel</button>' : '') + '</div>';
     if (state.error) html += '<p role="alert">' + esc(state.error) + '</p>';
-    if (!state.items) return html;
     if (teamOwner() && !state.draft) {
       html += '<label class="catalog-upload">Загрузить прайс <input id="catalog-file" type="file" accept=".xls,.xlsx"' + (state.busy ? ' disabled' : '') + '></label>';
     }
     if (state.busy) html += '<p role="status">' + esc(state.busy) + '</p>';
     if (state.draft) html += catalogEditor(state);
     if (state.plan) html += catalogPreview(state.plan);
-    var suppliers = Array.from(new Set(Array.from(state.items.values(), function (item) { return item.supplier; }))).sort();
+    var suppliers = Array.from(new Set(Array.from(state.items ? state.items.values() : [], function (item) { return item.supplier; }))).sort();
     return html + '<section class="glass catalog-box"><div class="catalog-fields">' +
       catalogField('catalog-query', 'Поиск по названию или артикулу', '<input type="search" value="' + esc(state.query) + '">') +
       catalogField('catalog-filter-kind', 'Раздел', '<select>' + catalogOptions([['', 'Все разделы']].concat(Object.entries(catalogKinds)), state.kind) + '</select>') +
@@ -3239,6 +3352,20 @@
     if (a === 'project-trash-open') return openProjectCard(t.getAttribute('data-p'), true);
     if (a === 'project-restore') return setProjectTrash(t.getAttribute('data-p'), false);
     if (a === 'doneall') { S.doneAll = !S.doneAll; return render(); }
+    if (a === 'project-bulk-toggle') {
+      projectSelecting = !projectSelecting;
+      projectSelection.clear();
+      projectBlockedMove = null;
+      render();
+      $('[data-act="project-bulk-toggle"]').focus();
+      return;
+    }
+    if (a === 'project-bulk-force' && projectBlockedMove) {
+      if (confirm('Перенести заблокированные карточки (' + projectBlockedMove.keys.length + ') без проверки обязательных полей?')) {
+        return runProjectBulk('move:' + projectBlockedMove.stage, true);
+      }
+      return;
+    }
     if (a === 'projmode') { S.projMode = t.getAttribute('data-v'); return render(); }
     if (a === 'project-new') return toggleProjectForm($('#project-new-form').hidden);
     if (a === 'project-new-cancel') return toggleProjectForm(false);
@@ -3272,6 +3399,7 @@
     if (id === 'catalog-query') {
       var state = catalogState();
       state.query = e.target.value;
+      requestCatalogSearch(state, state.query);
       state.page = 0;
       $('#catalog-results').innerHTML = catalogResults(state);
       return;
@@ -3286,6 +3414,7 @@
       if (field !== 'quantity') draft.catalogItem = null;
       if (field === 'name' || field === 'article') {
         draft.catalogQuery = e.target.value;
+        requestCatalogSearch(catalogState(), draft.catalogQuery);
         renderEstimateCatalogSuggestions();
       }
       return;
@@ -3306,6 +3435,20 @@
   }
   function onChange(e) {
     var t = e.target;
+    if (t.hasAttribute('data-project-select')) {
+      var key = t.getAttribute('data-project-select');
+      if (t.checked) projectSelection.add(key);
+      else projectSelection.delete(key);
+      projectBlockedMove = null;
+      $('#project-bulk-tools').innerHTML = projectBulkHtml();
+      return;
+    }
+    if (t.id === 'project-bulk-action') {
+      var action = t.value;
+      t.value = '';
+      if (action) runProjectBulk(action, false);
+      return;
+    }
     if (t.id === 'catalog-file') return catalogOpenFile(t.files[0]);
     if (t.id === 'catalog-filter-kind' || t.id === 'catalog-filter-supplier') {
       var state = catalogState();

@@ -305,3 +305,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .catalog-favorite[aria-pressed="true"],.catalog-favorite.on{color:#ac5b00;font-size:30px;opacity:1}
 [data-theme="dark"] .catalog-favorite[aria-pressed="true"],[data-theme="dark"] .catalog-favorite.on{color:#ffd05c}
 .catalog-item>div:first-child{flex:1}
+.project-bulk-card{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:start;gap:6px;min-width:0}
+.project-bulk-card>.kcard,.project-bulk-card>.op{width:100%;min-width:0}
+.project-bulk-check{display:grid;place-items:center;min-height:44px;cursor:pointer}
+.project-bulk-check input{width:18px;height:18px;margin:0;cursor:pointer}
