@@ -644,6 +644,7 @@
   }
   function projectFocusList(keys) {
     var today = KC.today();
+    var finances = new Map(KC.projectStats(S.records).list.map(function (row) { return [row.project, row]; }));
     var cards = keys.map(function (key) {
       var project = S.meta.projects[key], closed = project.status === 'done';
       var timing = KC.crmTiming(project, today), due = KC.crmField(project, 'due');
@@ -656,13 +657,15 @@
       var deadline = card.closed ? 'Завершён' : timing.mode === 'none' ? 'Срок не указан' :
         timing.mode === 'overdue' ? 'Просрочено на ' + timing.days + ' раб. дн.' :
         card.due === today ? 'Срок сегодня' : 'Осталось ' + timing.days + ' раб. дн.';
-      return '<article class="glass project-focus-card"><button type="button" class="linkbtn bold project-focus-name" data-act="openproject" data-p="' + esc(key) + '">' + esc(key) + '</button>' +
-        '<span class="pill project-focus-stage">' + esc(KC.crmStageInfo(KC.crmStage(card.project)).name) + '</span>' +
-        '<div class="project-focus-deadline"><b' + (!card.closed && timing.mode === 'overdue' ? ' class="neg"' : '') + '>' + deadline + '</b>' +
-        (!card.closed && timing.mode !== 'none' ? '<div class="tiny mu">Сдача ' + esc(ruDateFull(card.due)) + '</div>' : '') + '</div>' +
-        projectFocusButton(key) + '<form class="project-focus-note" data-focus-note="' + esc(key) + '">' +
-        '<label class="cflabel"><span>Причина внимания</span><input class="input" type="text" name="note" maxlength="240" value="' +
-        esc(note) + '" placeholder="Добавить причину"></label><button class="btn" type="submit">Сохранить заметку</button></form></article>';
+      var details = '<span class="pill project-focus-stage">' + esc(KC.crmStageInfo(KC.crmStage(card.project)).name) + '</span>' +
+        '<span class="small' + (!card.closed && timing.mode === 'overdue' ? ' neg bold' : '') + '">' + deadline +
+        (!card.closed && timing.mode !== 'none' ? ' · Сдача ' + esc(ruDateFull(card.due)) : '') + '</span>' +
+        (note.trim() ? '<span class="small project-focus-reason"><b>Причина особого внимания</b><span>' + esc(note) + '</span></span>' : '');
+      var finance = finances.get(key) || { income: 0, expense: 0 };
+      var tile = { key: key, closed: card.closed, doneAt: card.project.doneAt,
+        net: card.project.result && card.project.result.net, income: finance.income, expense: finance.expense,
+        sum: Number(KC.crmField(card.project, 'sum')), mode: timing.mode, pct: timing.pct, next: KC.crmField(card.project, 'next') };
+      return projectCardWithTask(key, crmTileButton(tile, details));
     }).join('') || '<p class="mu">Отмеченных проектов не найдено.</p>') + '</div>';
   }
 
@@ -1146,7 +1149,7 @@
   }
   function projectCardWithTask(key, card) {
     if (!key) return card;
-    if (projectSelecting) {
+    if (projectSelecting && S.projMode !== 'focus') {
       var select = '<label class="project-bulk-check glass"><input type="checkbox" data-project-select="' + esc(key) +
         '" aria-label="Выбрать проект «' + esc(key) + '»"' + (projectSelection.has(key) ? ' checked' : '') + '></label>';
       return '<div class="project-bulk-card">' + select + card + '</div>';
@@ -1155,16 +1158,16 @@
     var add = '<button type="button" class="iconbtn task-add task-add-compact" data-act="tk-new" data-ot="project" data-ok="' + esc(key) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + svg('plus', 18) + '</button>';
     return '<div class="project-card-actions">' + card + projectFocusButton(key) + add + '</div>';
   }
-  function crmTileButton(c) {
+  function crmTileButton(c, details) {
     if (c.closed) {
       return '<button type="button" class="kcard glass" data-act="openproject" data-p="' + esc(c.key) + '" data-key="' + esc(c.key) + '"' + (DESK ? ' draggable="true"' : '') + '><span class="kt">' + esc(c.key) + '</span><span class="tiny mu num">закрыт ' + esc(ruDate(c.doneAt)) + '</span>' +
-        (c.net == null ? '<span class="tiny mu">итог не сохранён</span>' : '<span class="tiny num bold ' + (c.net < 0 ? 'neg' : 'pos') + '">чистая прибыль ' + money(c.net) + '</span>') + '</button>';
+        (c.net == null ? '<span class="tiny mu">итог не сохранён</span>' : '<span class="tiny num bold ' + (c.net < 0 ? 'neg' : 'pos') + '">чистая прибыль ' + money(c.net) + '</span>') + (details || '') + '</button>';
     }
     var late = c.next && c.next < KC.today();
     var note = c.mode === 'none' ? 'Сроки не указаны' : c.mode === 'overdue' ? '<span class="neg bold">Просрочен на ' + c.days + ' раб. дн.</span>' : 'Осталось ' + c.days + ' раб. дн. · ' + c.pct + '%';
     var bar = c.mode === 'none' ? '' : '<span class="track"><span class="fill" style="width:' + c.pct + '%' + (c.mode === 'overdue' ? ';background:var(--neg)' : '') + '"></span></span>';
     return '<button type="button" class="kcard glass" data-act="openproject" data-p="' + esc(c.key) + '" data-key="' + esc(c.key) + '"' + (DESK ? ' draggable="true"' : '') + '>' +
-      '<span class="kt">' + esc(c.key) + '</span>' + bar + '<span class="tiny mu">' + note + '</span>' +
+      '<span class="kt">' + esc(c.key) + '</span>' + bar + (details || '<span class="tiny mu">' + note + '</span>') +
       '<span class="tiny num">приход ' + money(c.income) + ' · расход ' + money(c.expense) + '</span>' +
       (c.sum ? '<span class="tiny mu num">договор ' + money(c.sum * 100) + '</span>' : '') +
       (c.next ? '<span class="tiny ' + (late ? 'neg bold' : 'mu') + '">Контакт ' + esc(ruDate(c.next)) + (late ? ' (просрочен)' : '') + '</span>' : '') + '</button>';
@@ -1198,7 +1201,11 @@
       }).join('') + '</div></div>';
     }).join('');
     var hist = (pm.hist || []).slice(0, 8).map(function (x) { return '<div class="small"><span class="mu">' + esc(ruDate(x.at)) + '</span> ' + esc(x.t) + '</div>'; }).join('');
-    return head + '<div class="project-field-groups">' + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
+    var focusNote = pm.focus && pm.focus.note || '';
+    var focusEditor = readOnly ? '' : '<form class="glass project-focus-editor" data-focus-note="' + esc(key) + '">' +
+      '<label class="cflabel"><span>Причина особого внимания</span><input class="input" type="text" name="note" maxlength="240" value="' +
+      esc(focusNote) + '"></label><button class="btn" type="submit">Сохранить заметку</button></form>';
+    return head + '<div class="project-field-groups">' + focusEditor + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
   }
 
   /* ---------- CRM: лиды ---------- */
@@ -1354,8 +1361,8 @@
     if (e.target.hasAttribute('data-focus-note')) {
       e.preventDefault();
       var projectKey = e.target.getAttribute('data-focus-note'), project = S.meta.projects[projectKey];
-      if (!project || !project.focus || !project.focus.marked) return;
-      saveProjectFocus(projectKey, true, e.target.elements.note.value.trim());
+      if (KC.projectInTrash(project)) return;
+      saveProjectFocus(projectKey, !!(project && project.focus && project.focus.marked), e.target.elements.note.value.trim());
       toast('Заметка сохранена');
       return;
     }

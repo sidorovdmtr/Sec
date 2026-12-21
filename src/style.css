@@ -311,15 +311,10 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .project-bulk-check input{width:18px;height:18px;margin:0;cursor:pointer}
 .project-card-actions>[data-act="openproject"]{padding-right:86px}
 .project-focus-flag{width:32px;height:32px;border:1px solid var(--chipb);color:var(--mu);background:var(--card);font-weight:800}
-.project-focus-flag[aria-pressed="true"]{background:#ffe5a8;color:#684300;border-color:#bc8a33}
+.project-focus-flag[aria-pressed="true"]{background:rgba(242,132,35,.23);color:#93440e;border-color:rgba(226,112,22,.55)}
 .project-card-actions>.project-focus-flag{position:absolute;top:8px;right:47px}
-.project-focus-card{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:start;gap:12px;padding:16px}
-.project-focus-name{text-align:left;overflow-wrap:anywhere;justify-self:start}
-.project-focus-deadline{text-align:right}
-.project-focus-note{grid-column:1/-1;background:var(--chiponbg);padding:10px 12px;border-radius:12px;display:flex;align-items:end;gap:8px;flex-wrap:wrap}
-.project-focus-note label{flex:1 1 240px;min-width:0}
-@media(max-width:600px){
-  .project-focus-card{grid-template-columns:minmax(0,1fr) auto;padding:12px}
-  .project-focus-card>.project-focus-flag{grid-column:2;grid-row:1}
-  .project-focus-stage,.project-focus-deadline{grid-column:1;justify-self:start;text-align:left}
-}
+[data-theme="dark"] .project-focus-flag[aria-pressed="true"]{color:#ffb16d}
+.project-focus-stage{align-self:flex-start}
+.project-focus-reason{display:grid;gap:3px;white-space:normal;overflow-wrap:anywhere}
+.project-focus-editor{display:grid;gap:8px;padding:12px 14px}
+.project-focus-editor .btn{justify-self:start}
