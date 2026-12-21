@@ -315,6 +315,5 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .project-card-actions>.project-focus-flag{position:absolute;top:8px;right:47px}
 [data-theme="dark"] .project-focus-flag[aria-pressed="true"]{color:#ffb16d}
 .project-focus-stage{align-self:flex-start}
-.project-focus-reason{display:grid;gap:3px;white-space:normal;overflow-wrap:anywhere}
+.project-focus-reason{align-self:flex-start;max-width:100%;padding:3px 8px;border-radius:10px;background:rgba(246,199,62,.24);white-space:normal;overflow-wrap:anywhere}
 .project-focus-editor{display:grid;gap:8px;padding:12px 14px}
-.project-focus-editor .btn{justify-self:start}

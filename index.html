@@ -331,9 +331,8 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .project-card-actions>.project-focus-flag{position:absolute;top:8px;right:47px}
 [data-theme="dark"] .project-focus-flag[aria-pressed="true"]{color:#ffb16d}
 .project-focus-stage{align-self:flex-start}
-.project-focus-reason{display:grid;gap:3px;white-space:normal;overflow-wrap:anywhere}
+.project-focus-reason{align-self:flex-start;max-width:100%;padding:3px 8px;border-radius:10px;background:rgba(246,199,62,.24);white-space:normal;overflow-wrap:anywhere}
 .project-focus-editor{display:grid;gap:8px;padding:12px 14px}
-.project-focus-editor .btn{justify-self:start}
 
 </style>
 </head>
@@ -2176,12 +2175,11 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     return '<button type="button" class="iconbtn project-focus-flag" data-act="project-focus-toggle" data-p="' + esc(key) +
       '" aria-label="' + esc(label) + '" title="Особое внимание" aria-pressed="' + !!(focus && focus.marked) + '">!</button>';
   }
-  function saveProjectFocus(key, marked, note) {
+  function updateProjectFocus(key, marked, note) {
     if (!projectExists(key) || KC.projectInTrash(S.meta.projects[key])) return;
     var now = KC.nowISO(), project = S.meta.projects[key] || KC.crmNewCard(now);
     S.meta.projects[key] = Object.assign({}, project, { focus: { marked: marked, note: note, at: now } });
-    persist();
-    render();
+    return true;
   }
   function projectFocusList(keys) {
     var today = KC.today();
@@ -2201,7 +2199,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       var details = '<span class="pill project-focus-stage">' + esc(KC.crmStageInfo(KC.crmStage(card.project)).name) + '</span>' +
         '<span class="small' + (!card.closed && timing.mode === 'overdue' ? ' neg bold' : '') + '">' + deadline +
         (!card.closed && timing.mode !== 'none' ? ' · Сдача ' + esc(ruDateFull(card.due)) : '') + '</span>' +
-        (note.trim() ? '<span class="small project-focus-reason"><b>Причина особого внимания</b><span>' + esc(note) + '</span></span>' : '');
+        (note.trim() ? '<span class="small project-focus-reason">' + esc(note) + '</span>' : '');
       var finance = finances.get(key) || { income: 0, expense: 0 };
       var tile = { key: key, closed: card.closed, doneAt: card.project.doneAt,
         net: card.project.result && card.project.result.net, income: finance.income, expense: finance.expense,
@@ -2598,14 +2596,17 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   var DESK = !!(window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches); // перетаскивание только мышью; на телефоне стадии меняются кнопками в карточке
   var cfTimer = null, dragKey = null, dragLead = null, dragTask = null;
   function cfFlush() { if (cfTimer) { clearTimeout(cfTimer); cfTimer = null; persist(); } }
+  function scheduleProjectSave() {
+    if (cfTimer) clearTimeout(cfTimer);
+    cfTimer = setTimeout(function () { cfTimer = null; persist(); }, 500);
+  }
   function cfInput(k, el) {
     var key = pkey(); if (!key || KC.projectInTrash(S.meta.projects[key])) return;
     S.meta.projects[key] = KC.crmSetField(S.meta.projects[key], k, el.value, KC.nowISO());
     var ms = S.pcard.missing || [], i = ms.indexOf(k);
     if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
     if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmField(pn, 'due'); dd.disabled = KC.crmDueAuto(pn); } }
-    if (cfTimer) clearTimeout(cfTimer);
-    cfTimer = setTimeout(function () { cfTimer = null; persist(); }, 500);
+    scheduleProjectSave();
   }
 
   // итог проекта и закрытие (вручную из карточки или автоматически при переходе в «Сдано»)
@@ -2743,9 +2744,9 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     }).join('');
     var hist = (pm.hist || []).slice(0, 8).map(function (x) { return '<div class="small"><span class="mu">' + esc(ruDate(x.at)) + '</span> ' + esc(x.t) + '</div>'; }).join('');
     var focusNote = pm.focus && pm.focus.note || '';
-    var focusEditor = readOnly ? '' : '<form class="glass project-focus-editor" data-focus-note="' + esc(key) + '">' +
-      '<label class="cflabel"><span>Причина особого внимания</span><input class="input" type="text" name="note" maxlength="240" value="' +
-      esc(focusNote) + '"></label><button class="btn" type="submit">Сохранить заметку</button></form>';
+    var focusEditor = readOnly ? '' : '<div class="glass project-focus-editor">' +
+      '<label class="cflabel"><span>Причина особого внимания</span><input class="input" type="text" id="project-focus-note" maxlength="240" value="' +
+      esc(focusNote) + '"></label></div>';
     return head + '<div class="project-field-groups">' + focusEditor + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
   }
 
@@ -2899,14 +2900,6 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     else { form.reset(); button.focus(); }
   }
   function onProjectSubmit(e) {
-    if (e.target.hasAttribute('data-focus-note')) {
-      e.preventDefault();
-      var projectKey = e.target.getAttribute('data-focus-note'), project = S.meta.projects[projectKey];
-      if (KC.projectInTrash(project)) return;
-      saveProjectFocus(projectKey, !!(project && project.focus && project.focus.marked), e.target.elements.note.value.trim());
-      toast('Заметка сохранена');
-      return;
-    }
     if (e.target.id !== 'project-new-form') return;
     e.preventDefault();
     var input = $('#project-new-name'), key = input.value.trim();
@@ -4969,7 +4962,8 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     if (a === 'project-focus-toggle') {
       var focusKey = t.getAttribute('data-p'), project = S.meta.projects[focusKey];
       var focus = project && project.focus;
-      return saveProjectFocus(focusKey, !(focus && focus.marked), focus && focus.note || '');
+      if (updateProjectFocus(focusKey, !(focus && focus.marked), focus && focus.note || '')) { persist(); render(); }
+      return;
     }
     if (a === 'projmode') { S.projMode = t.getAttribute('data-v'); return render(); }
     if (a === 'project-new') return toggleProjectForm($('#project-new-form').hidden);
@@ -4999,6 +4993,12 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   }
   function onInput(e) {
     var id = e.target.id;
+    if (id === 'project-focus-note' && S.pcard) {
+      var key = pkey(), project = S.meta.projects[key], focus = project && project.focus;
+      var note = e.target.value.trim();
+      if (note !== (focus && focus.note || '') && updateProjectFocus(key, !!(focus && focus.marked), note)) scheduleProjectSave();
+      return;
+    }
     if (['catalog-supplier', 'catalog-unit', 'catalog-variant', 'catalog-date'].includes(id) ||
         (e.target.dataset.catalogExtra != null && e.target.dataset.field === 'variant')) return catalogDraftChange(e.target);
     if (id === 'catalog-query') {
@@ -5040,6 +5040,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   }
   function onChange(e) {
     var t = e.target;
+    if (t.id === 'project-focus-note') return cfFlush();
     if (t.hasAttribute('data-project-select')) {
       var key = t.getAttribute('data-project-select');
       if (t.checked) projectSelection.add(key);
