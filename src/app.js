@@ -629,8 +629,49 @@
     else toast((action === 'delete' ? 'Перемещено в корзину: ' : 'Создано копий: ') + keys.length);
   }
 
+  function projectFocusButton(key) {
+    var focus = S.meta.projects[key] && S.meta.projects[key].focus;
+    var label = 'Особое внимание · ' + key;
+    return '<button type="button" class="iconbtn project-focus-flag" data-act="project-focus-toggle" data-p="' + esc(key) +
+      '" aria-label="' + esc(label) + '" title="Особое внимание" aria-pressed="' + !!(focus && focus.marked) + '">!</button>';
+  }
+  function saveProjectFocus(key, marked, note) {
+    if (!projectExists(key) || KC.projectInTrash(S.meta.projects[key])) return;
+    var now = KC.nowISO(), project = S.meta.projects[key] || KC.crmNewCard(now);
+    S.meta.projects[key] = Object.assign({}, project, { focus: { marked: marked, note: note, at: now } });
+    persist();
+    render();
+  }
+  function projectFocusList(keys) {
+    var today = KC.today();
+    var cards = keys.map(function (key) {
+      var project = S.meta.projects[key], closed = project.status === 'done';
+      var timing = KC.crmTiming(project, today), due = KC.crmField(project, 'due');
+      return { key: key, project: project, closed: closed, timing: timing, due: due,
+        sortDate: closed || timing.mode === 'none' ? '9999-12-31' : due };
+    });
+    cards.sort(function (a, b) { return a.sortDate.localeCompare(b.sortDate) || a.key.localeCompare(b.key, 'ru'); });
+    return '<div class="list" id="projlist">' + (cards.map(function (card) {
+      var key = card.key, timing = card.timing, note = card.project.focus.note || '';
+      var deadline = card.closed ? 'Завершён' : timing.mode === 'none' ? 'Срок не указан' :
+        timing.mode === 'overdue' ? 'Просрочено на ' + timing.days + ' раб. дн.' :
+        card.due === today ? 'Срок сегодня' : 'Осталось ' + timing.days + ' раб. дн.';
+      return '<article class="glass project-focus-card"><button type="button" class="linkbtn bold project-focus-name" data-act="openproject" data-p="' + esc(key) + '">' + esc(key) + '</button>' +
+        '<span class="pill project-focus-stage">' + esc(KC.crmStageInfo(KC.crmStage(card.project)).name) + '</span>' +
+        '<div class="project-focus-deadline"><b' + (!card.closed && timing.mode === 'overdue' ? ' class="neg"' : '') + '>' + deadline + '</b>' +
+        (!card.closed && timing.mode !== 'none' ? '<div class="tiny mu">Сдача ' + esc(ruDateFull(card.due)) + '</div>' : '') + '</div>' +
+        projectFocusButton(key) + '<form class="project-focus-note" data-focus-note="' + esc(key) + '">' +
+        '<label class="cflabel"><span>Причина внимания</span><input class="input" type="text" name="note" maxlength="240" value="' +
+        esc(note) + '" placeholder="Добавить причину"></label><button class="btn" type="submit">Сохранить заметку</button></form></article>';
+    }).join('') || '<p class="mu">Отмеченных проектов не найдено.</p>') + '</div>';
+  }
+
   function viewProjects() {
     var q = S.projQuery.toLowerCase();
+    var focusKeys = Object.keys(S.meta.projects).filter(function (key) {
+      var pm = S.meta.projects[key];
+      return pm.focus && pm.focus.marked && !KC.projectInTrash(pm);
+    });
     var out = '<div class="row between"><div class="row gap8"><div class="h2" style="margin:0">Проекты</div>' +
       '<button type="button" class="iconbtn task-add" data-act="project-new" aria-label="Новый проект" title="Новый проект" aria-controls="project-new-form" aria-expanded="false">' + svg('plus', 22) +
       '</button></div><button type="button" class="iconbtn glass" data-act="theme" aria-label="Сменить тему">' + svg(S.theme === 'dark' ? 'sun' : 'moon') + '</button></div>';
@@ -640,7 +681,10 @@
       '<div class="row gap8 wrap"><button type="submit" class="btn main">Создать</button>' +
       '<button type="button" class="btn" data-act="project-new-cancel">Отмена</button></div></form>';
     out += '<div class="searchbox">' + svg('search', 18) + '<input id="pq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию" value="' + esc(S.projQuery) + '" autocomplete="off"></div>';
-    out += '<div class="wsel" role="group" aria-label="Вид проектов">' + [['board', 'Доска'], ['list', 'Список']].map(function (x) { return '<button type="button" class="chip ' + (S.projMode === x[0] ? 'on' : '') + '" data-act="projmode" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    out += '<div class="wsel" role="group" aria-label="Вид проектов">' + [['board', 'Доска'], ['list', 'Список'], ['focus', 'Фокус · ' + focusKeys.length]].map(function (x) { return '<button type="button" class="chip ' + (S.projMode === x[0] ? 'on' : '') + '" data-act="projmode" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    if (S.projMode === 'focus') return out + projectFocusList(focusKeys.filter(function (key) {
+      return !q || key.toLowerCase().includes(q);
+    })) + projectTrashHtml();
     out += '<div><button type="button" class="btn" data-act="project-bulk-toggle" aria-expanded="' + projectSelecting + '" aria-controls="project-bulk-tools">' +
       (projectSelecting ? 'Завершить выбор' : 'Выбрать карточки') + '</button></div>' +
       '<div id="project-bulk-tools"' + (projectSelecting ? '' : ' hidden') + '>' + (projectSelecting ? projectBulkHtml() : '') + '</div>';
@@ -1109,7 +1153,7 @@
     }
     var label = 'Добавить задачу в проект «' + key + '»';
     var add = '<button type="button" class="iconbtn task-add task-add-compact" data-act="tk-new" data-ot="project" data-ok="' + esc(key) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + svg('plus', 18) + '</button>';
-    return '<div class="project-card-actions">' + card + add + '</div>';
+    return '<div class="project-card-actions">' + card + projectFocusButton(key) + add + '</div>';
   }
   function crmTileButton(c) {
     if (c.closed) {
@@ -1307,6 +1351,14 @@
     else { form.reset(); button.focus(); }
   }
   function onProjectSubmit(e) {
+    if (e.target.hasAttribute('data-focus-note')) {
+      e.preventDefault();
+      var projectKey = e.target.getAttribute('data-focus-note'), project = S.meta.projects[projectKey];
+      if (!project || !project.focus || !project.focus.marked) return;
+      saveProjectFocus(projectKey, true, e.target.elements.note.value.trim());
+      toast('Заметка сохранена');
+      return;
+    }
     if (e.target.id !== 'project-new-form') return;
     e.preventDefault();
     var input = $('#project-new-name'), key = input.value.trim();
@@ -3365,6 +3417,11 @@
         return runProjectBulk('move:' + projectBlockedMove.stage, true);
       }
       return;
+    }
+    if (a === 'project-focus-toggle') {
+      var focusKey = t.getAttribute('data-p'), project = S.meta.projects[focusKey];
+      var focus = project && project.focus;
+      return saveProjectFocus(focusKey, !(focus && focus.marked), focus && focus.note || '');
     }
     if (a === 'projmode') { S.projMode = t.getAttribute('data-v'); return render(); }
     if (a === 'project-new') return toggleProjectForm($('#project-new-form').hidden);

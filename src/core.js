@@ -346,7 +346,10 @@
       var l = mine && mine.trash, r = theirs && theirs.trash;
       // Удаление и восстановление объединяются отдельно от правок полей карточки.
       var trash = r && (!l || r.at > l.at || (r.at === l.at && r.deleted)) ? r : l;
-      out[k] = trash && latest.trash !== trash ? Object.assign({}, latest, { trash: trash }) : latest;
+      var localFocus = mine && mine.focus, remoteFocus = theirs && theirs.focus;
+      var focus = remoteFocus && (!localFocus || remoteFocus.at > localFocus.at) ? remoteFocus : localFocus;
+      if (trash && latest.trash !== trash) latest = Object.assign({}, latest, { trash: trash });
+      out[k] = focus && latest.focus !== focus ? Object.assign({}, latest, { focus: focus }) : latest;
     }
     return out;
   }
