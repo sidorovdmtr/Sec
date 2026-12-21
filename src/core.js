@@ -349,7 +349,10 @@
       var localFocus = mine && mine.focus, remoteFocus = theirs && theirs.focus;
       var focus = remoteFocus && (!localFocus || remoteFocus.at > localFocus.at) ? remoteFocus : localFocus;
       if (trash && latest.trash !== trash) latest = Object.assign({}, latest, { trash: trash });
-      out[k] = focus && latest.focus !== focus ? Object.assign({}, latest, { focus: focus }) : latest;
+      if (focus && latest.focus !== focus) latest = Object.assign({}, latest, { focus: focus });
+      var localShipment = mine && mine.shippingMark, remoteShipment = theirs && theirs.shippingMark;
+      var shippingMark = remoteShipment && (!localShipment || remoteShipment.at > localShipment.at) ? remoteShipment : localShipment;
+      out[k] = shippingMark && latest.shippingMark !== shippingMark ? Object.assign({}, latest, { shippingMark: shippingMark }) : latest;
     }
     return out;
   }
@@ -440,6 +443,7 @@
   }
   // срок проекта: mode = none (даты не указаны), overdue, ok
   function crmTiming(pm, todayIso) {
+    if (pm && pm.shippingMark && pm.shippingMark.shipped) return { mode: 'shipped', pct: null, days: null };
     var st = crmField(pm, 'start'), due = crmField(pm, 'due');
     if (!validDate(due)) return { mode: 'none', pct: 0, days: null };
     var left = workDaysBetween(todayIso, due);

@@ -648,17 +648,17 @@
       var project = S.meta.projects[key], closed = project.status === 'done';
       var timing = KC.crmTiming(project, today), due = KC.crmField(project, 'due');
       return { key: key, project: project, closed: closed, timing: timing, due: due,
-        sortDate: closed || timing.mode === 'none' ? '9999-12-31' : due };
+        sortDate: closed || timing.mode === 'none' || timing.mode === 'shipped' ? '9999-12-31' : due };
     });
     cards.sort(function (a, b) { return a.sortDate.localeCompare(b.sortDate) || a.key.localeCompare(b.key, 'ru'); });
     return '<div class="list" id="projlist">' + (cards.map(function (card) {
       var key = card.key, timing = card.timing, note = card.project.focus.note || '';
-      var deadline = card.closed ? 'Завершён' : timing.mode === 'none' ? 'Срок не указан' :
+      var deadline = timing.mode === 'shipped' ? 'Отгружено' : card.closed ? 'Завершён' : timing.mode === 'none' ? 'Срок не указан' :
         timing.mode === 'overdue' ? 'Просрочено на ' + timing.days + ' раб. дн.' :
         card.due === today ? 'Срок сегодня' : 'Осталось ' + timing.days + ' раб. дн.';
       var details = '<span class="pill project-focus-stage">' + esc(KC.crmStageInfo(KC.crmStage(card.project)).name) + '</span>' +
         '<span class="small' + (!card.closed && timing.mode === 'overdue' ? ' neg bold' : '') + '">' + deadline +
-        (!card.closed && timing.mode !== 'none' ? ' · Сдача ' + esc(ruDateFull(card.due)) : '') + '</span>';
+        (!card.closed && timing.mode !== 'none' && timing.mode !== 'shipped' ? ' · Сдача ' + esc(ruDateFull(card.due)) : '') + '</span>';
       var reason = note.trim() ? '<span class="small project-focus-reason">' + esc(note) + '</span>' : '';
       var finance = finances.get(key) || { income: 0, expense: 0 };
       var tile = { key: key, closed: card.closed, doneAt: card.project.doneAt,
@@ -703,7 +703,7 @@
     out += '<div class="list" id="projlist">' + (list.length ? list.map(function (m) {
       var name = m.project || 'Без проекта', pct = m.margin == null ? null : Math.round(m.margin * 100), noIncome = m.income === 0 && m.expense > 0;
       var doneMeta = S.meta.projects[m.project || ''], isDone = doneMeta && doneMeta.status === 'done';
-      return projectCardWithTask(m.project, '<button type="button" class="op glass" data-act="openproject" data-p="' + esc(m.project || '__none__') + '" style="' + (noIncome ? 'border-color:var(--neg)' : '') + '"><div style="flex:1;min-width:0"><div class="t">' + esc(name) + (isDone ? ' <span class="pill">завершён</span>' : '') + '</div><div class="s num">приход ' + money(m.income) + ', расход ' + money(m.expense) + (noIncome ? ' · приход не внесён?' : '') + '</div>' + (pct != null && pct > 0 ? '<div class="track"><div class="fill" style="width:' + Math.min(100, pct) + '%"></div></div>' : '') + '</div><div style="text-align:right"><div class="t num ' + (m.profit < 0 ? 'neg' : '') + '">' + money(m.profit) + '</div><div class="s">' + (pct == null ? 'нет данных' : pct + '%') + '</div></div></button>');
+      return projectCardWithTask(m.project, '<button type="button" class="op glass" data-act="openproject" data-p="' + esc(m.project || '__none__') + '" style="' + (noIncome ? 'border-color:var(--neg)' : '') + '"><div style="flex:1;min-width:0"><div class="t">' + esc(name) + (isDone ? ' <span class="pill">завершён</span>' : '') + (doneMeta && doneMeta.shippingMark && doneMeta.shippingMark.shipped ? ' <span class="pill">Отгружено</span>' : '') + '</div><div class="s num">приход ' + money(m.income) + ', расход ' + money(m.expense) + (noIncome ? ' · приход не внесён?' : '') + '</div>' + (pct != null && pct > 0 ? '<div class="track"><div class="fill" style="width:' + Math.min(100, pct) + '%"></div></div>' : '') + '</div><div style="text-align:right"><div class="t num ' + (m.profit < 0 ? 'neg' : '') + '">' + money(m.profit) + '</div><div class="s">' + (pct == null ? 'нет данных' : pct + '%') + '</div></div></button>');
     }).join('') : '<div class="glass mu" style="padding:18px;text-align:center">Проектов пока нет</div>') + '</div>';
     return out + projectTrashHtml();
   }
@@ -1162,11 +1162,11 @@
   }
   function crmTileButton(c, details, reason) {
     if (c.closed) {
-      return '<button type="button" class="kcard glass" data-act="openproject" data-p="' + esc(c.key) + '" data-key="' + esc(c.key) + '"' + (DESK ? ' draggable="true"' : '') + '><span class="kt">' + esc(c.key) + '</span>' + (reason || '') + '<span class="tiny mu num">закрыт ' + esc(ruDate(c.doneAt)) + '</span>' +
+      return '<button type="button" class="kcard glass" data-act="openproject" data-p="' + esc(c.key) + '" data-key="' + esc(c.key) + '"' + (DESK ? ' draggable="true"' : '') + '><span class="kt">' + esc(c.key) + '</span>' + (reason || '') + (c.mode === 'shipped' && !details ? '<span class="pill">Отгружено</span>' : '') + '<span class="tiny mu num">закрыт ' + esc(ruDate(c.doneAt)) + '</span>' +
         (c.net == null ? '<span class="tiny mu">итог не сохранён</span>' : '<span class="tiny num bold ' + (c.net < 0 ? 'neg' : 'pos') + '">чистая прибыль ' + money(c.net) + '</span>') + (details || '') + '</button>';
     }
     var late = c.next && c.next < KC.today();
-    var note = c.mode === 'none' ? 'Сроки не указаны' : c.mode === 'overdue' ? '<span class="neg bold">Просрочен на ' + c.days + ' раб. дн.</span>' : 'Осталось ' + c.days + ' раб. дн.' + (c.pct == null ? '' : ' · ' + c.pct + '%');
+    var note = c.mode === 'shipped' ? '<span class="pill">Отгружено</span>' : c.mode === 'none' ? 'Сроки не указаны' : c.mode === 'overdue' ? '<span class="neg bold">Просрочен на ' + c.days + ' раб. дн.</span>' : 'Осталось ' + c.days + ' раб. дн.' + (c.pct == null ? '' : ' · ' + c.pct + '%');
     var bar = c.mode === 'none' || c.pct == null ? '' : '<span class="track" role="progressbar" aria-label="Доля прошедшего срока" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + c.pct + '"><span class="fill" style="width:' + c.pct + '%' + (c.mode === 'overdue' ? ';background:var(--neg)' : '') + '"></span></span>';
     return '<button type="button" class="kcard glass" data-act="openproject" data-p="' + esc(c.key) + '" data-key="' + esc(c.key) + '"' + (DESK ? ' draggable="true"' : '') + '>' +
       '<span class="kt">' + esc(c.key) + '</span>' + (reason || '') + bar + (details || '<span class="tiny mu">' + note + '</span>') +
@@ -1191,11 +1191,13 @@
     var C = KC.CRM, st = KC.crmStage(pm), info = KC.crmStageInfo(st), done = pm.status === 'done', miss = (S.pcard && S.pcard.missing) || [], req = C.REQUIRED[st] || [];
     var seg = '<div class="seg" aria-hidden="true">' + C.STAGES.map(function (s) { return '<i class="' + (s.n < st ? 'on' : s.n === st ? 'cur' : '') + '"></i>'; }).join('') + '</div>';
     var tm = KC.crmTiming(pm, KC.today());
-    var tnote = tm.mode === 'none' ? 'Дата сдачи не указана' : tm.mode === 'overdue' ? '<span class="neg bold">Просрочен на ' + tm.days + ' раб. дн.</span>' : 'До сдачи ' + tm.days + ' раб. дн. · ' + tm.pct + '%';
+    var tnote = tm.mode === 'shipped' ? 'Отгружено' : done ? 'Завершён' : tm.mode === 'none' ? 'Дата сдачи не указана' : tm.mode === 'overdue' ? '<span class="neg bold">Просрочен на ' + tm.days + ' раб. дн.</span>' : 'До сдачи ' + tm.days + ' раб. дн.' + (tm.pct == null ? '' : ' · ' + tm.pct + '%');
     var prev = st > C.FIRST ? '<button type="button" class="btn" data-act="pc-crm-prev">← ' + esc(KC.crmStageInfo(st - 1).name) + '</button>' : '';
     var next = st < C.LAST ? '<button type="button" class="btn main" data-act="pc-crm-next">' + esc(KC.crmStageInfo(st + 1).name) + ' →</button>' : '';
     var warn = miss.length ? '<div class="banner warn" role="alert">Чтобы перейти дальше, заполните: <b>' + miss.map(function (k) { return esc(KC.crmFieldLabel(k)); }).join(', ') + '</b>.<br><button type="button" class="linkbtn" data-act="pc-crm-force">Перенести без проверки полей (для старых проектов)</button></div>' : '';
-    var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between wrap gap8"><div class="bold" style="font-size:16px">Стадия: ' + esc(info.name) + '</div><span class="tiny mu">' + tnote + '</span></div>' + seg + (done ? '<div class="small mu">Проект завершён (итог сохранён). Перенос на другую стадию вернёт его в работу, итог пересчитается при следующем закрытии.</div>' : '') + (readOnly ? '' : '<div class="row gap8 wrap">' + prev + next + '</div>' + warn) + '</div>';
+    var shipping = '<button type="button" class="btn" data-act="pc-shipping-toggle">' +
+      (tm.mode === 'shipped' ? 'Снять отметку «Отгружено»' : 'Отгружено') + '</button>';
+    var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between wrap gap8"><div class="bold" style="font-size:16px">Стадия: ' + esc(info.name) + '</div><span class="tiny mu">' + tnote + '</span></div>' + seg + (done ? '<div class="small mu">Проект завершён (итог сохранён). Перенос на другую стадию вернёт его в работу, итог пересчитается при следующем закрытии.</div>' : '') + (readOnly ? '' : '<div class="row gap8 wrap">' + prev + next + shipping + '</div>' + warn) + '</div>';
     var secs = C.FIELDS.map(function (sec) {
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
@@ -2321,6 +2323,15 @@
     if (a === 'pc-estimate-tab') { cfFlush(); p.step = t.getAttribute('data-v'); return renderPCard(); }
     if (a === 'pc-restore') return setProjectTrash(key, false);
     if (a !== 'pc-close' && KC.projectInTrash(S.meta.projects[key])) return;
+    if (a === 'pc-shipping-toggle' && key) {
+      var now = KC.nowISO(), project = S.meta.projects[key] || KC.crmNewCard(now);
+      var shipped = !(project.shippingMark && project.shippingMark.shipped);
+      S.meta.projects[key] = Object.assign({}, project, { shippingMark: { shipped: shipped, at: now } });
+      addLog('project', 'Проект «' + key + '»: ' + (shipped ? 'отгружено' : 'отметка об отгрузке снята'));
+      persist();
+      render();
+      return;
+    }
     if (a === 'pc-edit') { $('#cf-client').focus(); return; }
     if (a === 'pc-estimate-add' || a === 'pc-estimate-edit') {
       if (p.estimateDraft) return;
