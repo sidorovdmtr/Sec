@@ -444,8 +444,8 @@
     if (!validDate(due)) return { mode: 'none', pct: 0, days: null };
     var left = workDaysBetween(todayIso, due);
     if (left < 0) return { mode: 'overdue', pct: 100, days: -left };
-    var pct = 0;
-    if (validDate(st)) { var total = workDaysBetween(st, due), spent = workDaysBetween(st, todayIso); if (total > 0) pct = Math.max(0, Math.min(100, Math.round(spent / total * 100))); }
+    var total = validDate(st) ? workDaysBetween(st, due) : crmWorkDays(pm);
+    var pct = todayIso === due ? 100 : total > 0 ? Math.max(0, Math.min(100, Math.round((total - left) / total * 100))) : null;
     return { mode: 'ok', pct: pct, days: left };
   }
   // доска: проекты из операций и из карточек, по стадиям и группам; закрытые считаются отдельно и на доске не показываются

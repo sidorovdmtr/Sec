@@ -658,13 +658,13 @@
         card.due === today ? 'Срок сегодня' : 'Осталось ' + timing.days + ' раб. дн.';
       var details = '<span class="pill project-focus-stage">' + esc(KC.crmStageInfo(KC.crmStage(card.project)).name) + '</span>' +
         '<span class="small' + (!card.closed && timing.mode === 'overdue' ? ' neg bold' : '') + '">' + deadline +
-        (!card.closed && timing.mode !== 'none' ? ' · Сдача ' + esc(ruDateFull(card.due)) : '') + '</span>' +
-        (note.trim() ? '<span class="small project-focus-reason">' + esc(note) + '</span>' : '');
+        (!card.closed && timing.mode !== 'none' ? ' · Сдача ' + esc(ruDateFull(card.due)) : '') + '</span>';
+      var reason = note.trim() ? '<span class="small project-focus-reason">' + esc(note) + '</span>' : '';
       var finance = finances.get(key) || { income: 0, expense: 0 };
       var tile = { key: key, closed: card.closed, doneAt: card.project.doneAt,
         net: card.project.result && card.project.result.net, income: finance.income, expense: finance.expense,
         sum: Number(KC.crmField(card.project, 'sum')), mode: timing.mode, pct: timing.pct, next: KC.crmField(card.project, 'next') };
-      return projectCardWithTask(key, crmTileButton(tile, details));
+      return projectCardWithTask(key, crmTileButton(tile, details, reason));
     }).join('') || '<p class="mu">Отмеченных проектов не найдено.</p>') + '</div>';
   }
 
@@ -1160,16 +1160,16 @@
     var add = '<button type="button" class="iconbtn task-add task-add-compact" data-act="tk-new" data-ot="project" data-ok="' + esc(key) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + svg('plus', 18) + '</button>';
     return '<div class="project-card-actions">' + card + projectFocusButton(key) + add + '</div>';
   }
-  function crmTileButton(c, details) {
+  function crmTileButton(c, details, reason) {
     if (c.closed) {
-      return '<button type="button" class="kcard glass" data-act="openproject" data-p="' + esc(c.key) + '" data-key="' + esc(c.key) + '"' + (DESK ? ' draggable="true"' : '') + '><span class="kt">' + esc(c.key) + '</span><span class="tiny mu num">закрыт ' + esc(ruDate(c.doneAt)) + '</span>' +
+      return '<button type="button" class="kcard glass" data-act="openproject" data-p="' + esc(c.key) + '" data-key="' + esc(c.key) + '"' + (DESK ? ' draggable="true"' : '') + '><span class="kt">' + esc(c.key) + '</span>' + (reason || '') + '<span class="tiny mu num">закрыт ' + esc(ruDate(c.doneAt)) + '</span>' +
         (c.net == null ? '<span class="tiny mu">итог не сохранён</span>' : '<span class="tiny num bold ' + (c.net < 0 ? 'neg' : 'pos') + '">чистая прибыль ' + money(c.net) + '</span>') + (details || '') + '</button>';
     }
     var late = c.next && c.next < KC.today();
-    var note = c.mode === 'none' ? 'Сроки не указаны' : c.mode === 'overdue' ? '<span class="neg bold">Просрочен на ' + c.days + ' раб. дн.</span>' : 'Осталось ' + c.days + ' раб. дн. · ' + c.pct + '%';
-    var bar = c.mode === 'none' ? '' : '<span class="track"><span class="fill" style="width:' + c.pct + '%' + (c.mode === 'overdue' ? ';background:var(--neg)' : '') + '"></span></span>';
+    var note = c.mode === 'none' ? 'Сроки не указаны' : c.mode === 'overdue' ? '<span class="neg bold">Просрочен на ' + c.days + ' раб. дн.</span>' : 'Осталось ' + c.days + ' раб. дн.' + (c.pct == null ? '' : ' · ' + c.pct + '%');
+    var bar = c.mode === 'none' || c.pct == null ? '' : '<span class="track" role="progressbar" aria-label="Доля прошедшего срока" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + c.pct + '"><span class="fill" style="width:' + c.pct + '%' + (c.mode === 'overdue' ? ';background:var(--neg)' : '') + '"></span></span>';
     return '<button type="button" class="kcard glass" data-act="openproject" data-p="' + esc(c.key) + '" data-key="' + esc(c.key) + '"' + (DESK ? ' draggable="true"' : '') + '>' +
-      '<span class="kt">' + esc(c.key) + '</span>' + bar + (details || '<span class="tiny mu">' + note + '</span>') +
+      '<span class="kt">' + esc(c.key) + '</span>' + (reason || '') + bar + (details || '<span class="tiny mu">' + note + '</span>') +
       '<span class="tiny num">приход ' + money(c.income) + ' · расход ' + money(c.expense) + '</span>' +
       (c.sum ? '<span class="tiny mu num">договор ' + money(c.sum * 100) + '</span>' : '') +
       (c.next ? '<span class="tiny ' + (late ? 'neg bold' : 'mu') + '">Контакт ' + esc(ruDate(c.next)) + (late ? ' (просрочен)' : '') + '</span>' : '') + '</button>';
