@@ -3587,7 +3587,13 @@
     window.addEventListener('online', function () { S.online = true; render(); scheduleSync(); });
     window.addEventListener('offline', function () { S.online = false; render(); });
     if (CFG.firebase) { setSync('connecting', 'Облако: подключение…'); remoteInit(); } else setSync('local', '');
-    if (CFG.sw && 'serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {} }
+    if (CFG.sw && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (registration) {
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible' && navigator.onLine) registration.update().catch(function () {});
+        });
+      }).catch(function () {});
+    }
     tkSig = tkAlarmSig(); setInterval(tkAlarmTick, 30000);
     render();
     window.KCApp = { S: S, commit: commit, render: render, setAdmin: setAdmin, syncStatements: syncStatements, parseStatementBytes: parseStatementBytes };
