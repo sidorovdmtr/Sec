@@ -8973,11 +8973,26 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       setTimeout(function(){URL.revokeObjectURL(url);},1000);
     }
     var mobilePreview=false, webResult=null, manualResult=null;
+    function manualDownload(name,text,mime,label) {
+      return '<a class="btn" download="' + escape(name) + '" href="data:' + mime + ';charset=utf-8,' +
+        escape(encodeURIComponent(text)) + '">' + escape(label) + '</a>';
+    }
+    function manualInstructions(task) {
+      return 'KUBCRAFTER WEB Publisher · '+task.input.taskId+'\n'+
+        'Прими приложенный PUB-06 и исходники по именам из файла. Верни один JSON-файл строго по PUB-07 с теми же идентификаторами и источниками. '+
+        'Подготовь тексты, SEO и ALT на основе источников. Цены, составы и права сохраняй неизменными. '+
+        'При нехватке сведений верни needs_input и конкретные вопросы. Тестовый режим: не публикуй, не изменяй исходники и не выполняй операции обработки фото.';
+    }
     function manualPanel() {
       var task=manualPublisher.load(project);
-      return group('Передача WEB Publisher','<p>Сохраните черновик, скачайте задание и передайте его вместе с исходниками в проект ChatGPT KUBCRAFTER WEB Publisher. Сохраните ответ агента в JSON и загрузите сюда.</p>'+
-        '<div class="row gap8 wrap">'+button('manual-export','Скачать задание PUB-06',null,true,busy||dirty())+
-        button('manual-prompt','Скачать инструкцию агенту',null,false,!task||dirty())+'</div>'+
+      var json=task?JSON.stringify(task.input,null,2):'';
+      return group('Передача WEB Publisher','<p>Передайте задание и исходники в проект ChatGPT KUBCRAFTER WEB Publisher. Сохраните ответ агента в JSON и загрузите сюда.</p>'+
+        (dirty() ? '<p role="status">Сначала сохраните черновик, чтобы сформировать задание для текущей редакции.</p>' :
+          task ? '<div class="row gap8 wrap">'+manualDownload(task.input.taskId+'-PUB-06.json',json,'application/json','Скачать задание PUB-06')+
+            manualDownload(task.input.taskId+'-инструкция.txt',manualInstructions(task),'text/plain','Скачать инструкцию агенту')+'</div>'+
+            '<details><summary>Посмотреть и скопировать JSON</summary><label class="kc-pub-field">Задание PUB-06'+
+            '<textarea class="input" rows="8" readonly>'+escape(json)+'</textarea></label></details>' :
+          button('manual-export','Сформировать задание PUB-06',null,true,busy))+
         (draft.assets.length ? '<details><summary>Скачать исходные материалы</summary>'+draft.assets.map(function(asset) {
           return button('manual-file',asset.name,asset.id,false,dirty());
         }).join('')+'</details>' : '')+
@@ -9287,17 +9302,8 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       if (manualPublisher && !remote && project && name.startsWith('manual-')) return run(async function () {
         if(dirty()) throw new Error('Сначала сохраните черновик.');
         if(name==='manual-export') {
-          var task=manualPublisher.exportTask(project);
-          downloadJson(task.input.taskId+'-PUB-06.json',task.input);
-          notice='Задание скачано. Передайте агенту этот файл и исходники.';
-        } else if(name==='manual-prompt') {
-          var task=manualPublisher.load(project);
-          if(!task) throw new Error('Сначала скачайте задание.');
-          var prompt='KUBCRAFTER WEB Publisher · '+task.input.taskId+'\n'+
-            'Прими приложенный PUB-06 и исходники по именам из файла. Верни один JSON-файл строго по PUB-07 с теми же идентификаторами и источниками. '+
-            'Подготовь тексты, SEO и ALT на основе источников. Цены, составы и права сохраняй неизменными. '+
-            'При нехватке сведений верни needs_input и конкретные вопросы. Тестовый режим: не публикуй, не изменяй исходники и не выполняй операции обработки фото.';
-          downloadFile(task.input.taskId+'-инструкция.txt',new Blob([prompt],{type:'text/plain;charset=utf-8'}));
+          manualPublisher.exportTask(project);
+          notice='Задание готово. Нажмите ссылку «Скачать задание PUB-06».';
         } else if(name==='manual-file') {
           var asset=draft.assets.find(function(row){return row.id===value;});
           var file=asset && await readFile(db,asset.id);
