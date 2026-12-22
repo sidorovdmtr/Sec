@@ -8437,22 +8437,12 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
           if (!record) throw new Error("\u0414\u043B\u044F \u0442\u0435\u043A\u0443\u0449\u0435\u0439 \u0440\u0435\u0434\u0430\u043A\u0446\u0438\u0438 \u043D\u0435\u0442 \u0432\u044B\u0433\u0440\u0443\u0436\u0435\u043D\u043D\u043E\u0433\u043E \u0437\u0430\u0434\u0430\u043D\u0438\u044F.");
           validated(result, "output");
           const input = record.input;
-          if (["schemaVersion", "taskId", "taskRevision", "projectId", "publicationId", "knowledge", "existingPublication", "sources"].some((field) => !equal(result[field], input[field]))) {
+          if (["schemaVersion", "taskId", "taskRevision", "projectId", "publicationId"].some((field) => !equal(result[field], input[field]))) {
             throw new Error("\u041E\u0442\u0432\u0435\u0442 \u043E\u0442\u043D\u043E\u0441\u0438\u0442\u0441\u044F \u043A \u0434\u0440\u0443\u0433\u043E\u043C\u0443 \u0437\u0430\u0434\u0430\u043D\u0438\u044E \u0438\u043B\u0438 \u0440\u0435\u0434\u0430\u043A\u0446\u0438\u0438.");
           }
-          if (new Set(result.packages.map((row) => row.key)).size !== result.packages.length || result.packages.some((row) => !input.packages.some((original) => equal(row, original)))) throw new Error("\u0412 \u043E\u0442\u0432\u0435\u0442\u0435 \u0438\u0437\u043C\u0435\u043D\u0435\u043D\u044B \u0446\u0435\u043D\u044B \u0438\u043B\u0438 \u043A\u043E\u043C\u043F\u043B\u0435\u043A\u0442\u0430\u0446\u0438\u0438.");
-          if (result.facts.some((row) => !input.project.facts.some((original) => equal(row, original)))) throw new Error("\u0412 \u043E\u0442\u0432\u0435\u0442\u0435 \u0438\u0437\u043C\u0435\u043D\u0435\u043D\u044B \u0438\u0441\u0445\u043E\u0434\u043D\u044B\u0435 \u0444\u0430\u043A\u0442\u044B.");
-          const photos = /* @__PURE__ */ new Set();
-          for (const photo of result.gallery) {
-            const original = input.media.find((row) => row.photoId === photo.photoId);
-            if (photos.has(photo.photoId) || !original || !equal(original.original, photo.original) || original.rights !== photo.rights || photo.operations.length) {
-              throw new Error("\u0418\u0441\u0445\u043E\u0434\u043D\u044B\u0435 \u0444\u043E\u0442\u043E, \u043F\u0440\u0430\u0432\u0430 \u0438\u043B\u0438 \u043E\u043F\u0435\u0440\u0430\u0446\u0438\u0438 \u043E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0438 \u043D\u0435 \u0441\u043E\u0432\u043F\u0430\u0434\u0430\u044E\u0442 \u0441 \u0437\u0430\u0434\u0430\u043D\u0438\u0435\u043C.");
-            }
-            photos.add(photo.photoId);
+          if (new Set(result.packages.map((row) => row.key)).size !== result.packages.length) {
+            throw new Error("\u0412 \u043E\u0442\u0432\u0435\u0442\u0435 \u043F\u043E\u0432\u0442\u043E\u0440\u044F\u044E\u0442\u0441\u044F \u043A\u043E\u043C\u043F\u043B\u0435\u043A\u0442\u0430\u0446\u0438\u0438. \u0414\u043B\u044F \u043A\u0430\u0436\u0434\u043E\u0433\u043E \u0432\u0430\u0440\u0438\u0430\u043D\u0442\u0430 \u043D\u0443\u0436\u043D\u0430 \u043E\u0434\u043D\u0430 \u0437\u0430\u043F\u0438\u0441\u044C.");
           }
-          const sourceIds = new Set(input.sources.map((row) => row.id));
-          if ((result.content?.sourceIds || []).some((id) => !sourceIds.has(id))) throw new Error("\u041E\u0442\u0432\u0435\u0442 \u0441\u043E\u0434\u0435\u0440\u0436\u0438\u0442 \u043D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u044B\u0439 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A.");
-          if (result.seo?.links.some((link) => link.status !== "verified" || !input.catalog.routes.includes(link.path) || link.sourceIds.some((id) => !sourceIds.has(id)))) throw new Error("\u041E\u0442\u0432\u0435\u0442 \u0441\u043E\u0434\u0435\u0440\u0436\u0438\u0442 \u043D\u0435\u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0451\u043D\u043D\u044B\u0435 \u0441\u0441\u044B\u043B\u043A\u0438.");
           return result;
         }
         return { exportTask, load, importResult };
@@ -8979,8 +8969,8 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     }
     function manualInstructions(task) {
       return 'KUBCRAFTER WEB Publisher · '+task.input.taskId+'\n'+
-        'Прими приложенный PUB-06 и исходники по именам из файла. Верни один JSON-файл строго по PUB-07 с теми же идентификаторами и источниками. '+
-        'Подготовь тексты, SEO и ALT на основе источников. Цены, составы и права сохраняй неизменными. '+
+        'Прими приложенный PUB-06 и исходники по именам из файла. Верни один JSON-файл строго по PUB-07 с теми же идентификаторами задания и редакции. '+
+        'Подготовь тексты, SEO и ALT. Если владелец уточнил факты, цены, составы или фото, внеси эти изменения в PUB-07 и укажи источники. '+
         'При нехватке сведений верни needs_input и конкретные вопросы. Тестовый режим: не публикуй, не изменяй исходники и не выполняй операции обработки фото.';
     }
     function manualPanel() {
@@ -9002,7 +8992,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
           (manualResult.content?'<h3>'+escape(manualResult.content.h1)+'</h3><p class="kc-pub-text">'+escape(manualResult.content.description||manualResult.content.summary)+'</p>':'')+
           (manualResult.seo?'<details><summary>Предложение по SEO</summary><p>'+escape(manualResult.seo.title)+'</p><p>'+escape(manualResult.seo.description)+'</p><p>'+escape(manualResult.seo.path)+'</p></details>':'')+
           (['ready_for_review','draft_ready'].includes(manualResult.status)&&!manualResult.questions.concat(manualResult.errors).some(function(item){return item.blocking;}) ?
-            button('manual-apply','Перенести текст и SEO в черновик',null,true,dirty()):''):''));
+            button('manual-apply','Применить результат к черновику',null,true,dirty()):''):''));
     }
     function visualPreview(content) {
       return (remote?.webPublisher || manualPublisher ? '<div class="row gap8 wrap" role="group" aria-label="Размер предпросмотра">' +
@@ -9314,19 +9304,42 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
           if(!['draft_ready','ready_for_review'].includes(result.status)||result.questions.concat(result.errors).some(function(row){return row.blocking;})) return;
           var content=result.content, seo=result.seo;
           var values={title:content?.h1,description:content?.description||content?.summary,seoTitle:seo?.title,
-            seoDescription:seo?.description,slug:seo?.path?.replace(/^\//,''),category:seo?.categories[0]};
-          var changes=Object.entries(values).filter(function(entry){return !!entry[1];});
-          if(changes.some(function(entry){return entry[1].length>fields[entry[0]][1];})||
-              (values.slug&&!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(values.slug))) throw new Error('Проверьте длину текста и формат адреса в результате агента.');
-          changes.forEach(function(entry){draft[entry[0]]=entry[1];});
-          result.gallery.forEach(function(photo){
-            var asset=draft.assets.find(function(row){return row.id===photo.photoId;});
-            if(asset && photo.alt && photo.alt.length<=160) asset.alt=photo.alt;
+            seoDescription:seo?.description,slug:seo?.path?.replace(/^\//,''),category:seo?.categories[0],
+            characteristics:result.facts.map(function(fact){
+              return fact.key+': '+String(fact.value)+(fact.unit?' '+fact.unit:'');
+            }).join('\n')};
+          Object.entries(values).forEach(function(entry){if(entry[1]) draft[entry[0]]=entry[1];});
+          var variants=['OPT','COM','PRE'];
+          result.packages.forEach(function(row){
+            var variant=draft.variants[variants.indexOf(row.key)];
+            if(row.priceRub!==null) variant.price=String(row.priceRub);
+            var composition=row.items.map(function(item){return item.key==='composition'?item.value:item.key+': '+item.value;});
+            if(row.included.length) composition.push('Входит: '+row.included.join(', '));
+            if(row.excluded.length) composition.push('Не входит: '+row.excluded.join(', '));
+            if(composition.length) variant.composition=composition.join('\n');
           });
+          var missingPhotos=[], matchedPhotos=[];
+          result.gallery.slice().sort(function(a,b){return a.order-b.order;}).forEach(function(photo){
+            var asset;
+            for(var ref of [photo.derivative,photo.original]) {
+              var matches=draft.assets.filter(function(row){return row.photo && (row.id===ref.fileId || (ref.sha256 ? row.sha256===ref.sha256 : row.name===ref.name));});
+              if(matches.length===1) {asset=matches[0];break;}
+            }
+            if(!asset) {missingPhotos.push(photo.original.name);return;}
+            if(photo.alt) asset.alt=photo.alt;
+            if(!matchedPhotos.includes(asset)) matchedPhotos.push(asset);
+          });
+          draft.assets=matchedPhotos.concat(draft.assets.filter(function(asset){return !matchedPhotos.includes(asset);}));
           draft.privacyConfirmed=false;
+          if(result.packages.length) {
+            var confirmed=result.packages.length===3&&result.packages.every(function(row){return row.confirmed;});
+            draft.priceConfirmed=confirmed;
+            if(Object.hasOwn(draft,'compositionConfirmed')) draft.compositionConfirmed=confirmed;
+          }
+          if(result.gallery.length) draft.rightsConfirmed=!missingPhotos.length&&result.gallery.every(function(photo){return photo.rights==='confirmed';});
           manualResult=null;
           panel='preview';
-          notice='Предложения перенесены в черновик. Проверьте и сохраните его.';
+          notice='Результат перенесён в черновик. Сохраните изменения.' + (missingPhotos.length?' Добавьте недостающие фото в «Материалах»: '+missingPhotos.join(', ')+'.':'');
         }
       });
       if (remote?.webPublisher && project) {
