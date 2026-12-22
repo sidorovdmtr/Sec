@@ -1615,7 +1615,11 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     check(draft.variants.every(function (variant) { return priceMinor(variant.price) !== null && variant.composition.trim(); }), 'Для трёх комплектаций указаны цены и индивидуальный состав');
     check(draft.priceConfirmed, draft.compositionConfirmed===undefined?'Цены и составы подтверждены вручную':'Цены подтверждены вручную');
     if(draft.compositionConfirmed!==undefined) check(draft.compositionConfirmed,'Составы подтверждены вручную');
-    check(draft.seoTitle.trim() && draft.seoDescription.trim() && draft.category.trim() && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(draft.slug.trim()), 'Заполнены SEO, категория и корректный адрес');
+    check(draft.seoTitle.trim(), 'Указан SEO-заголовок');
+    check(draft.seoDescription.trim(), 'Указано SEO-описание');
+    check(draft.category.trim(), 'Указана категория');
+    check(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(draft.slug.trim()),
+      'Адрес страницы заполнен латиницей строчными буквами, цифрами или дефисами, например kuhnya-krasnodar');
     var texts = [draft.title, draft.furniture, draft.description, draft.characteristics, draft.seoTitle,
       draft.seoDescription, draft.category].concat(draft.variants.map(function (value) { return value.composition; }),
       draft.assets.filter(function (asset) { return asset.photo; }).map(function (asset) { return asset.alt; }));
