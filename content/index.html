@@ -8421,7 +8421,11 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
             }),
             knowledge,
             catalog: { version: "manual-test", categories: draft.category.trim() ? [draft.category.trim()] : [], attributes: [], routes: [] },
-            instructions: ["\u041F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u044C \u043E\u043F\u0438\u0441\u0430\u043D\u0438\u044F, SEO \u0438 ALT \u043D\u0430 \u043E\u0441\u043D\u043E\u0432\u0435 \u043C\u0430\u0442\u0435\u0440\u0438\u0430\u043B\u043E\u0432. \u041F\u0440\u0438 \u043D\u0435\u0445\u0432\u0430\u0442\u043A\u0435 \u0441\u0432\u0435\u0434\u0435\u043D\u0438\u0439 \u0432\u0435\u0440\u043D\u0438 \u0432\u043E\u043F\u0440\u043E\u0441\u044B."],
+            instructions: [
+              "\u041F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u044C \u043D\u0430\u0437\u0432\u0430\u043D\u0438\u0435, \u043E\u043F\u0438\u0441\u0430\u043D\u0438\u044F, \u0445\u0430\u0440\u0430\u043A\u0442\u0435\u0440\u0438\u0441\u0442\u0438\u043A\u0438 \u0438 ALT \u0438\u0437 \u0438\u0441\u0445\u043E\u0434\u043D\u0438\u043A\u043E\u0432, \u0434\u0430\u0436\u0435 \u0435\u0441\u043B\u0438 \u0432 \u043A\u0430\u0440\u0442\u043E\u0447\u043A\u0435 \u043E\u043D\u0438 \u043F\u0443\u0441\u0442\u044B.",
+              "\u0414\u043B\u044F draft_ready \u0438 ready_for_review \u0437\u0430\u043F\u043E\u043B\u043D\u0438 seo.title, seo.description, seo.categories \u0438 seo.path \u043F\u043E \u043C\u0430\u0442\u0435\u0440\u0438\u0430\u043B\u0430\u043C. \u0418\u0441\u043F\u043E\u043B\u044C\u0437\u0443\u0439 intent portfolio \u0438 links: [] \u0431\u0435\u0437 \u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D\u043D\u044B\u0445 \u0441\u0441\u044B\u043B\u043E\u043A. \u0414\u043B\u044F \u043D\u043E\u0432\u043E\u0439 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u044B \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u0443\u0439 \u0441\u0442\u0440\u043E\u0447\u043D\u0443\u044E \u043B\u0430\u0442\u0438\u043D\u0438\u0446\u0443, \u0446\u0438\u0444\u0440\u044B \u0438 \u0434\u0435\u0444\u0438\u0441\u044B; \u0441\u0443\u0449\u0435\u0441\u0442\u0432\u0443\u044E\u0449\u0438\u0439 Path \u0441\u043E\u0445\u0440\u0430\u043D\u0438.",
+              "\u041F\u0440\u0438 \u043D\u0435\u0445\u0432\u0430\u0442\u043A\u0435 \u0441\u0443\u0449\u0435\u0441\u0442\u0432\u0435\u043D\u043D\u044B\u0445 \u0444\u0430\u043A\u0442\u043E\u0432 \u0432\u0435\u0440\u043D\u0438 \u043A\u043E\u043D\u043A\u0440\u0435\u0442\u043D\u044B\u0435 \u0432\u043E\u043F\u0440\u043E\u0441\u044B. \u041D\u0435 \u0432\u044B\u0434\u0443\u043C\u044B\u0432\u0430\u0439 \u0446\u0435\u043D\u044B, \u0441\u043E\u0441\u0442\u0430\u0432\u044B \u0438 \u043F\u0440\u0430\u0432\u0430."
+            ],
             permissions: { editPhotos: false, removeTemporaryObjects: false, publish: false }
           }, "input");
           const record = { revision: project.revision, input };
@@ -8969,9 +8973,14 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     }
     function manualInstructions(task) {
       return 'KUBCRAFTER WEB Publisher · '+task.input.taskId+'\n'+
-        'Прими приложенный PUB-06 и исходники по именам из файла. Верни один JSON-файл строго по PUB-07 с теми же идентификаторами задания и редакции. '+
-        'Подготовь тексты, SEO и ALT. Если владелец уточнил факты, цены, составы или фото, внеси эти изменения в PUB-07 и укажи источники. '+
-        'При нехватке сведений верни needs_input и конкретные вопросы. Тестовый режим: не публикуй, не изменяй исходники и не выполняй операции обработки фото.';
+        'Прими приложенный PUB-06 и исходники. Верни один JSON-файл строго по PUB-07, сохранив schemaVersion, taskId, taskRevision, projectId и publicationId.\n'+
+        'Сам подготовь название, краткое и подробное описания, характеристики, SEO и ALT для приложенных фото. Отсутствие готового текста в PUB-06 не мешает его подготовить.\n'+
+        'Для draft_ready и ready_for_review заполни seo.title, seo.description, seo.categories, seo.path, seo.intent и seo.links. '+
+        'Выбери категорию по типу мебели. Для новой карточки сформируй path вида /uglovaya-kuhnya-zhk-elegant со строчными латинскими буквами, цифрами и дефисами. Существующий Path сохрани. '+
+        'Используй intent portfolio и links: [] при отсутствии проверенных ссылок. Блок seo: null допустим только в needs_input или blocked.\n'+
+        'Учитывай подтверждённые уточнения владельца и указывай их источники. Не выдумывай размеры, цены, составы и права на фотографии. '+
+        'Если отсутствует существенный факт, верни конкретный вопрос. Если можно сформировать полезный черновик, включи все доступные тексты и SEO. '+
+        'Перед возвратом проверь, что JSON полностью соответствует PUB-07. Тестовый режим: не публикуй и не изменяй исходные файлы.';
     }
     function manualPanel() {
       var task=manualPublisher.load(project);
