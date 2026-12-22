@@ -1143,7 +1143,13 @@
   function onDragLeave(e) { var z = e.target.closest ? e.target.closest('.kst') : null; if (z && !z.contains(e.relatedTarget)) z.classList.remove('over'); }
   function onDrop(e) {
     if (!dragKey && !dragLead && !dragTask) return; var z = dropZone(e); if (!z) return;
-    e.preventDefault(); var key = dragKey, lead = dragLead, task = dragTask; onDragEnd();
+    e.preventDefault(); var key = dragKey, lead = dragLead, task = dragTask;
+    var target = task && e.target.closest('[data-task]');
+    var rectangle = target && target.getBoundingClientRect();
+    onDragEnd();
+    if (target && z.getAttribute('data-tzone') === KC.taskZone(S.meta.tasks[task]?.zone).id) {
+      return tkReorder(task, target.getAttribute('data-task'), e.clientY >= rectangle.top + rectangle.height / 2);
+    }
     if (task) tkDrop(task, z.getAttribute('data-tzone')); else if (lead) ldDrop(lead, +z.getAttribute('data-lstage')); else crmDrop(key, +z.getAttribute('data-stage'));
   }
   function crmTile(c) {
@@ -2716,7 +2722,7 @@
     else { meta.push('<span class="pill' + (c.zone === 'none' ? ' warn' : '') + '">' + esc(c.zoneName) + '</span>'); if (c.due) meta.push('<span class="' + (c.late ? 'neg bold' : 'mu') + '">срок ' + esc(ruDate(c.due)) + (c.late ? ' (просрочена)' : '') + '</span>'); }
     if (showOwner && c.owner) meta.push('<span class="mu">' + esc(c.owner) + '</span>');
     var cls = 'op glass tkrow' + (c.status === 'done' ? ' tkdone' : '');
-    var content = '<div style="flex:1;min-width:0"><div class="t">' + esc(c.title) + '</div><div class="s tkmeta">' + meta.join(' ') + '</div></div>' + tkAlarmIcon(c);
+    var content = '<div style="flex:1;min-width:0"><div class="t">' + tkPriorityBadge(c) + esc(c.title) + '</div><div class="s tkmeta">' + meta.join(' ') + '</div></div>' + tkAlarmIcon(c);
     if (readOnly) return '<div class="' + cls + '">' + content + '</div>';
     return '<button type="button" class="' + cls + '" data-act="tk-open" data-id="' + esc(c.id) + '">' + content + '</button>';
   }
@@ -2725,10 +2731,26 @@
     return '<div class="glass" id="tkblock" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px"><div class="row between wrap gap8"><div class="bold">Задачи · ' + r.open.length + ' открытых' + (r.alarms ? ' ' + tkAlarmIcon({ alarm: true, remind: '' }) : '') + '</div>' + (readOnly ? '' : '<button type="button" class="btn" data-act="tk-new" data-ot="' + esc(type) + '" data-ok="' + esc(key) + '">+ Задача</button>') + '</div>' +
       (r.list.length ? '<div class="list">' + r.list.map(function (c) { return tkRow(c, false, readOnly); }).join('') + '</div>' : '<div class="small mu">Задач нет</div>') + '</div>';
   }
+  function tkPriorityBadge(task) {
+    return task.priority ? '<span class="pill task-priority-number" aria-label="Приоритет ' + task.priority + '">' + task.priority + '</span>' : '';
+  }
+  function tkPriorityControls(task, card) {
+    if (!task.priority || task.priorityCount < 2) return card;
+    return '<div class="task-priority-card">' + card + '<div class="task-priority-controls">' +
+      '<button class="iconbtn" data-act="tk-priority" data-id="' + esc(task.id) + '" data-direction="-1" aria-label="Выше · ' + esc(task.title) + '"' +
+      (task.priority === 1 ? ' disabled' : '') + '>' + svg('up',16) + '</button>' +
+      '<button class="iconbtn" data-act="tk-priority" data-id="' + esc(task.id) + '" data-direction="1" aria-label="Ниже · ' + esc(task.title) + '"' +
+      (task.priority === task.priorityCount ? ' disabled' : '') + '>' + svg('down',16) + '</button></div></div>';
+  }
+  function tkReorder(id, targetId, after) {
+    if (!KC.reorderTask(S.meta.tasks,id,targetId,after,KC.nowISO())) return;
+    persist();
+    render();
+  }
   function tkTile(c) {
     var who = c.owner ? '<span class="tiny mu">' + esc(c.owner) + '</span>' : '';
     var due = c.due ? '<span class="tiny ' + (c.late ? 'neg bold' : 'mu') + '">Срок ' + esc(ruDate(c.due)) + (c.late ? ' (просрочена)' : '') + '</span>' : '';
-    return '<button type="button" class="kcard glass tktile" data-act="tk-open" data-id="' + esc(c.id) + '" data-task="' + esc(c.id) + '"' + (DESK ? ' draggable="true"' : '') + '><span class="row between gap8" style="align-items:flex-start"><span class="kt">' + esc(c.title) + '</span>' + tkAlarmIcon(c) + '</span>' + who + due + '</button>';
+    return '<button type="button" class="kcard glass tktile" data-act="tk-open" data-id="' + esc(c.id) + '" data-task="' + esc(c.id) + '"' + (DESK ? ' draggable="true"' : '') + '><span class="row between gap8" style="align-items:flex-start"><span class="kt">' + tkPriorityBadge(c) + esc(c.title) + '</span>' + tkAlarmIcon(c) + '</span>' + who + due + '</button>';
   }
   function tkDrop(id, zone) {
     var t = S.meta.tasks[id]; if (!t || t.status === 'done' || KC.taskZone(zone).id === KC.taskZone(t.zone).id) return;
@@ -2748,10 +2770,10 @@
         var cards = b.items.filter(function (c) { return c.zone === z.id; });
         var addLabel = 'Добавить задачу: ' + z.name;
         var add = '<button type="button" class="iconbtn task-add task-add-compact" data-act="tk-new" data-zone="' + esc(z.id) + '" aria-label="' + esc(addLabel) + '" title="' + esc(addLabel) + '">' + svg('plus', 18) + '</button>';
-        return '<section class="kcol" aria-label="' + esc(z.name) + '"><div class="kch"><div class="row gap8"><b>' + esc(z.name) + '</b>' + add + '</div><span class="pill">' + cards.length + '</span></div><div class="kst" data-tzone="' + z.id + '">' + (cards.length ? cards.map(tkTile).join('') : '<div class="kempty">пусто' + (DESK ? ', перетащите сюда' : '') + '</div>') + '</div></section>';
-      }).join('') + '</div><div class="tiny mu">' + (DESK ? 'Задачу можно перетащить в другую зону. ' : 'Зона меняется в самой задаче. ') + 'Выполненные задачи уходят с доски: они во вкладке «Выполненные» и в карточке проекта или лида с пометой «выполнена». Значок будильника появляется, когда наступило время напоминания, а задача не выполнена.</div>';
+        return '<section class="kcol" aria-label="' + esc(z.name) + '"><div class="kch"><div class="row gap8"><b>' + esc(z.name) + '</b>' + add + '</div><span class="pill">' + cards.length + '</span></div><div class="kst" data-tzone="' + z.id + '">' + (cards.length ? cards.map(function (card) { return tkPriorityControls(card, tkTile(card)); }).join('') : '<div class="kempty">пусто' + (DESK ? ', перетащите сюда' : '') + '</div>') + '</div></section>';
+      }).join('') + '</div><div class="tiny mu">' + (DESK ? 'Перетащите задачу выше или ниже в своей зоне, чтобы изменить приоритет. ' : 'Зона меняется в самой задаче. ') + 'Выполненные задачи уходят с доски: они во вкладке «Выполненные» и в карточке проекта или лида с пометой «выполнена». Значок будильника появляется, когда наступило время напоминания, а задача не выполнена.</div>';
     } else {
-      body = b.items.length ? '<div class="list">' + b.items.map(function (c) { return tkRow(c, true); }).join('') + '</div>' : '<div class="glass mu" style="padding:18px;text-align:center">' + (m === 'done' ? 'Выполненных задач нет' : 'Открытых задач нет') + '</div>';
+      body = b.items.length ? '<div class="list">' + b.items.map(function (c) { return tkPriorityControls(c, tkRow(c, true)); }).join('') + '</div>' : '<div class="glass mu" style="padding:18px;text-align:center">' + (m === 'done' ? 'Выполненных задач нет' : 'Открытых задач нет') + '</div>';
     }
     return out + '<div id="tasklist">' + body + '</div>';
   }
@@ -2858,6 +2880,15 @@
   }
   function tkAction(a, t) {
     var c = S.tcard, now = KC.nowISO();
+    if (a === 'tk-priority') {
+      var taskId = t.getAttribute('data-id'), task = S.meta.tasks[taskId];
+      if (!task) return;
+      var rows = KC.taskPriorityLists(S.meta.tasks).get(KC.taskZone(task.zone).id) || [];
+      var index = rows.findIndex(function (item) { return item.id === taskId; });
+      var direction = Number(t.getAttribute('data-direction')), target = rows[index + direction];
+      if (target) tkReorder(taskId,target.id,direction > 0);
+      return;
+    }
     if (a === 'tk-zone') { S.taskZone = t.getAttribute('data-v'); return render(); }
     if (a === 'tk-mode') { S.taskMode = t.getAttribute('data-v'); return render(); }
     if (a === 'tk-new') {

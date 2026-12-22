@@ -589,7 +589,13 @@
   function mergeTasks(local, remote) {
     var out = {}, k;
     for (k in (local || {})) out[k] = local[k];
-    for (k in (remote || {})) if (!out[k] || (remote[k].updatedAt || '') > (out[k].updatedAt || '')) out[k] = remote[k];
+    for (k in (remote || {})) {
+      var mine = out[k], theirs = remote[k];
+      var latest = !mine || (theirs.updatedAt || '') > (mine.updatedAt || '') ? theirs : mine;
+      var localRank = mine && mine.priorityOrder, remoteRank = theirs.priorityOrder;
+      var rank = remoteRank && (!localRank || remoteRank.at > localRank.at) ? remoteRank : localRank;
+      out[k] = rank && latest.priorityOrder !== rank ? Object.assign({}, latest, {priorityOrder:rank}) : latest;
+    }
     return out;
   }
   function tasksToList(map) { return Object.keys(map || {}).sort().map(function (k) { return map[k]; }); }
@@ -603,6 +609,42 @@
     if (!a.due !== !b.due) return a.due ? -1 : 1;
     if (a.due !== b.due) return a.due < b.due ? -1 : 1;
     return (a.createdAt || '') < (b.createdAt || '') ? -1 : 1;
+  }
+  function taskPriorityLists(tasks) {
+    var groups = new Map();
+    Object.values(tasks || {}).forEach(function (task) {
+      if (task.status === 'done') return;
+      var zone = taskZone(task.zone).id;
+      if (!groups.has(zone)) groups.set(zone, []);
+      groups.get(zone).push(task);
+    });
+    function rank(task) {
+      var order = task.priorityOrder;
+      return order && order.zone === taskZone(task.zone).id && Number.isSafeInteger(order.rank) && order.rank > 0 ? order.rank : Infinity;
+    }
+    groups.forEach(function (items) {
+      items.sort(function (a,b) {
+        return (rank(a) - rank(b)) || (a.due || '9999-12-31').localeCompare(b.due || '9999-12-31') ||
+          (a.createdAt || '').localeCompare(b.createdAt || '') || a.id.localeCompare(b.id);
+      });
+    });
+    return groups;
+  }
+  function reorderTask(tasks, id, targetId, after, now) {
+    var task = tasks[id], target = tasks[targetId];
+    if (!task || !target || task.status === 'done' || target.status === 'done' || id === targetId ||
+        taskZone(task.zone).id !== taskZone(target.zone).id) return false;
+    var zone = taskZone(task.zone).id, items = taskPriorityLists(tasks).get(zone);
+    var before = items.map(function (item) { return item.id; });
+    items.splice(before.indexOf(id),1);
+    var targetIndex = items.findIndex(function (item) { return item.id === targetId; });
+    items.splice(targetIndex + (after ? 1 : 0),0,task);
+    if (items.every(function (item,i) { return item.id === before[i]; })) return false;
+    items.forEach(function (item,i) {
+      var prev = item.priorityOrder;
+      if (!prev || prev.rank !== i+1 || prev.zone !== zone) tasks[item.id] = Object.assign({},item,{priorityOrder:{rank:i+1,zone:zone,at:now}});
+    });
+    return true;
   }
   function taskView(t, o) {
     return { id: t.id, title: t.title || 'Без названия', desc: t.desc || '', zone: taskZone(t.zone).id, zoneName: taskZone(t.zone).name, due: t.due || '', remind: t.remind || '', comment: t.comment || '', status: t.status === 'done' ? 'done' : 'open', doneAt: t.doneAt || '', ownerType: t.ownerType || '', ownerKey: t.ownerKey || '', owner: taskOwnerName(t, o.leads), late: taskLate(t, o.today), alarm: taskAlarm(t, o.nowLocal), createdAt: t.createdAt || '' };
@@ -627,7 +669,25 @@
       if (o.zone && o.zone !== 'all' && v.zone !== o.zone) return;
       items.push(v);
     });
-    if ((o.status || 'open') === 'done') items.sort(function (a, b) { return a.doneAt < b.doneAt ? 1 : -1; }); else items.sort(taskCmp);
+    if ((o.status || 'open') === 'done') items.sort(function (a, b) { return a.doneAt < b.doneAt ? 1 : -1; });
+    else {
+      var priorities = new Map();
+      taskPriorityLists(tasks).forEach(function (group) {
+        group.forEach(function (task,i) { priorities.set(task.id,{rank:i+1,count:group.length}); });
+      });
+      items.forEach(function (item) {
+        item.priority = priorities.get(item.id).rank;
+        item.priorityCount = priorities.get(item.id).count;
+      });
+      items.sort(taskCmp);
+      var visible = new Map();
+      items.forEach(function (item) {
+        if (!visible.has(item.zone)) visible.set(item.zone, []);
+        visible.get(item.zone).push(item);
+      });
+      visible.forEach(function (group) { group.sort(function (a,b) { return b.priority-a.priority; }); });
+      items = items.map(function (item) { return visible.get(item.zone).pop(); });
+    }
     return { items: items, zoneCounts: zoneCounts, openCount: openCount, doneCount: doneCount };
   }
   /* ---------- Перенос из дашборда заказов (разовый): сверка названий, карточки, задачи ---------- */
@@ -1191,7 +1251,7 @@
     balances: balances, matchQuery: matchQuery, filterRecords: filterRecords, groupByDay: groupByDay,
     suggestCounterparties: suggestCounterparties, suggestArticles: suggestArticles, suggestProjects: suggestProjects, suggestArticleFor: suggestArticleFor,
     projectStats: projectStats, projectOps: projectOps, projectFinance: projectFinance, fixedAllocation: fixedAllocation, projectResult: projectResult, expenseArticles: expenseArticles, suggestFixedArticles: suggestFixedArticles, periodIncomes: periodIncomes, expenseSumsByArticle: expenseSumsByArticle,
-    ACTIVITIES: ACTIVITIES, defaultActivity: defaultActivity, activityName: activityName, newArticle: newArticle, findArticle: findArticle, validateArticleDraft: validateArticleDraft, ensureCatalog: ensureCatalog, fixedArticleNames: fixedArticleNames, articleUsage: articleUsage, suggestCatalog: suggestCatalog, renameArticlePatches: renameArticlePatches, sampleCatalog: sampleCatalog, mergeDecisions: mergeDecisions, mergeLog: mergeLog, mergeStatements: mergeStatements, mergeKeys: mergeKeys, hashStr: hashStr, mergeArticles: mergeArticles, mergeProjects: mergeProjects, projectInTrash: projectInTrash, projectsToList: projectsToList, projectsFromList: projectsFromList, LEADS: LEADS, leadFieldLabel: leadFieldLabel, leadStage: leadStage, leadField: leadField, newLead: newLead, leadMissing: leadMissing, leadSetField: leadSetField, leadMove: leadMove, leadToLater: leadToLater, leadToLost: leadToLost, leadBack: leadBack, leadConvert: leadConvert, mergeLeads: mergeLeads, leadsToList: leadsToList, leadsFromList: leadsFromList, leadsBoard: leadsBoard, TASKS: TASKS, taskZone: taskZone, nowLocal: nowLocal, newTask: newTask, taskSet: taskSet, taskSetOwner: taskSetOwner, taskMoveZone: taskMoveZone, taskDone: taskDone, taskReopen: taskReopen, taskAlarm: taskAlarm, taskLate: taskLate, mergeTasks: mergeTasks, tasksToList: tasksToList, tasksFromList: tasksFromList, taskOwnerName: taskOwnerName, tasksFor: tasksFor, tasksBoard: tasksBoard, dashList: dashList, dashStage: dashStage, dashZone: dashZone, dashSimilar: dashSimilar, dashPlan: dashPlan, dashApply: dashApply, addWorkDays: addWorkDays, crmDueAuto: crmDueAuto, crmNewCard: crmNewCard, findProjectName: findProjectName, suggestProjectNames: suggestProjectNames, CRM: CRM, crmStageInfo: crmStageInfo, crmFieldLabel: crmFieldLabel, crmStage: crmStage, crmField: crmField, crmMissing: crmMissing, crmSetField: crmSetField, crmMove: crmMove, crmTiming: crmTiming, crmBoard: crmBoard, workDaysBetween: workDaysBetween, reconcile: reconcile, resolveDecision: resolveDecision, stampKeys: stampKeys,
+    ACTIVITIES: ACTIVITIES, defaultActivity: defaultActivity, activityName: activityName, newArticle: newArticle, findArticle: findArticle, validateArticleDraft: validateArticleDraft, ensureCatalog: ensureCatalog, fixedArticleNames: fixedArticleNames, articleUsage: articleUsage, suggestCatalog: suggestCatalog, renameArticlePatches: renameArticlePatches, sampleCatalog: sampleCatalog, mergeDecisions: mergeDecisions, mergeLog: mergeLog, mergeStatements: mergeStatements, mergeKeys: mergeKeys, hashStr: hashStr, mergeArticles: mergeArticles, mergeProjects: mergeProjects, projectInTrash: projectInTrash, projectsToList: projectsToList, projectsFromList: projectsFromList, LEADS: LEADS, leadFieldLabel: leadFieldLabel, leadStage: leadStage, leadField: leadField, newLead: newLead, leadMissing: leadMissing, leadSetField: leadSetField, leadMove: leadMove, leadToLater: leadToLater, leadToLost: leadToLost, leadBack: leadBack, leadConvert: leadConvert, mergeLeads: mergeLeads, leadsToList: leadsToList, leadsFromList: leadsFromList, leadsBoard: leadsBoard, TASKS: TASKS, taskZone: taskZone, nowLocal: nowLocal, newTask: newTask, taskSet: taskSet, taskSetOwner: taskSetOwner, taskMoveZone: taskMoveZone, taskDone: taskDone, taskReopen: taskReopen, taskAlarm: taskAlarm, taskLate: taskLate, mergeTasks: mergeTasks, tasksToList: tasksToList, tasksFromList: tasksFromList, taskOwnerName: taskOwnerName, tasksFor: tasksFor, tasksBoard: tasksBoard, taskPriorityLists: taskPriorityLists, reorderTask: reorderTask, dashList: dashList, dashStage: dashStage, dashZone: dashZone, dashSimilar: dashSimilar, dashPlan: dashPlan, dashApply: dashApply, addWorkDays: addWorkDays, crmDueAuto: crmDueAuto, crmNewCard: crmNewCard, findProjectName: findProjectName, suggestProjectNames: suggestProjectNames, CRM: CRM, crmStageInfo: crmStageInfo, crmFieldLabel: crmFieldLabel, crmStage: crmStage, crmField: crmField, crmMissing: crmMissing, crmSetField: crmSetField, crmMove: crmMove, crmTiming: crmTiming, crmBoard: crmBoard, workDaysBetween: workDaysBetween, reconcile: reconcile, resolveDecision: resolveDecision, stampKeys: stampKeys,
     detectColumns: detectColumns, findHeaderRow: findHeaderRow, rowsFromTable: rowsFromTable, importSummary: importSummary,
     backupObject: backupObject, validateBackup: validateBackup, recordsToTable: recordsToTable, sampleRecords: sampleRecords, sampleStatement: sampleStatement
   };
