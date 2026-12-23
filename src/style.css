@@ -344,3 +344,5 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .agent-file{max-width:100%;overflow-wrap:anywhere;text-align:start}
 .agent-status-completed{background:rgba(38,171,105,.18);color:var(--pos)}
 .agent-status-waiting{background:var(--chiponbg);color:var(--chipontx)}
+.nav{overflow:auto}
+@media(max-width:899px){.nav button{min-width:42px}.nav button[data-v="publications"]{min-width:58px}}

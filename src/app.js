@@ -3508,7 +3508,7 @@
   }
 
   /* ---------- общий рендер и события ---------- */
-  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['settings', 'Настройки', 'gear']];
+  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['settings', 'Настройки', 'gear']];
   function render(refreshCatalog) {
     document.documentElement.setAttribute('data-theme', S.theme);
     if (teamEnabled && !Remote.ready) {
@@ -3529,10 +3529,12 @@
     }
     if (refreshCatalog !== true && S.view === 'catalog' && $('#main [data-catalog-page]')) return;
     var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
-    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
+    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return n[0] !== 'publications' || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;
+    var navBefore = $('.nav'), navLeft = navBefore ? navBefore.scrollLeft : 0, navTop = navBefore ? navBefore.scrollTop : 0;
     $('#root').innerHTML = '<div class="app"><main class="page" id="main">' + body + '</main>' + nav + fab + '</div>';
+    var navAfter = $('.nav'); navAfter.scrollLeft = navLeft; navAfter.scrollTop = navTop;
     var kb1 = $('#kb'); if (kb1 && kbl) kb1.scrollLeft = kbl;
     if (S.view === 'ops' && S.sync.text) { var sp = $('#syncpill'); if (sp) sp.textContent = S.sync.text; }
     // Фоновая перерисовка не заменяет активное поле и не сбрасывает курсор.
@@ -3575,7 +3577,7 @@
       S.modal = null; renderModal(); return applyStatement(m.wallet, rows, m.name);
     }
     e.preventDefault && t.tagName === 'A' && e.preventDefault();
-    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
+    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign('content/'); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
     if (a === 'calendar-day') {
       calendarDay = t.getAttribute('data-date');
       render();
