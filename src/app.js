@@ -1774,6 +1774,26 @@
       return '<li><time datetime="' + esc(entry.at) + '">' + esc(estimateTime.format(new Date(entry.at))) + ' МСК</time> · ' + esc(estimateStages[entry.stage]) + (entry.inStock ? ' · есть в цехе' : '') + '</li>';
     }).join('') + '</ul>';
   }
+  var estimateQuickMarks = [['Запрошено', 0], ['Оплачено', 3], ['Доставлено', 5]];
+  function setEstimateMark(item, stage, checked, at, inStock) {
+    if (!checked && item.status[stage]) item.cancellations.push({stage:stage,at:at,inStock:inStock});
+    item.status[stage] = checked;
+  }
+  function estimateSupplierItems(estimate, supplier) {
+    return estimate.items.filter(function (row) {
+      return !row.inStock && !row.status[estimateAssembly] && estimateSupplierKey(row.supplier) === supplier;
+    });
+  }
+  function changeSupplierMarks(button) {
+    var supplier = button.getAttribute('data-supplier'), stage = Number(button.getAttribute('data-stage'));
+    if (!supplier || !estimateQuickMarks.some(function (mark) { return mark[1] === stage; })) return;
+    var key = projectEstimateKey(), revision = button.closest('.project-estimate').getAttribute('data-estimate-revision');
+    var at = KC.nowISO(), checked = button.getAttribute('aria-pressed') !== 'true';
+    return updateEstimate(key, revision, function (latest) {
+      estimateSupplierItems(latest, supplier).forEach(function (item) { setEstimateMark(item,stage,checked,at,false); });
+      return latest;
+    }).then(function () { if (!CFG.firebase) refreshEstimateCard(key); }, function (error) { estimateWriteError(error, key); });
+  }
   function changeEstimateStatus(input) {
     var key = projectEstimateKey(), estimate = projectEstimates.get(key);
     var index = +input.getAttribute('data-estimate-row'), row = estimate && estimate.items[index];
@@ -1783,18 +1803,13 @@
     var stage = +input.getAttribute('data-estimate-stage'), checked = input.checked;
     return updateEstimate(key, revision, function (latest) {
       var item = latest.items[index];
-      function uncheck(i, inStock) {
-        if (item.status[i]) item.cancellations.push({ stage: i, at: at, inStock: inStock });
-        item.status[i] = false;
-      }
       if (item.status[estimateAssembly]) throw new Error('Позиция уже в отгрузке. Верните её в смету для изменений.');
       if (stock) {
         item.inStock = checked;
-        if (checked) estimateStages.forEach(function (_, i) { if (i !== estimateAssembly) uncheck(i, true); });
+        if (checked) estimateStages.forEach(function (_, i) { if (i !== estimateAssembly) setEstimateMark(item,i,false,at,true); });
       } else {
         if (item.inStock && stage !== estimateAssembly) throw new Error('Позиция уже отмечена как «Не закупать».');
-        if (checked) item.status[stage] = true;
-        else uncheck(stage, false);
+        setEstimateMark(item,stage,checked,at,false);
       }
       return latest;
     }).then(function () { if (!CFG.firebase) refreshEstimateCard(key); }, function (error) { estimateWriteError(error, key); });
@@ -1948,7 +1963,15 @@
     estimate.invoices.forEach(function (saved) {
       if (saved.supplier === key) action += '<a class="small" href="https://drive.google.com/open?id=' + encodeURIComponent(saved.id) + '" target="_blank" rel="noopener noreferrer">' + esc(saved.name) + '</a>';
     });
-    return '<section class="estimate-supplier-group"' + (key === null ? ' data-estimate-workshop' : ' data-supplier-group="' + esc(key) + '"') + '><div class="row gap8 wrap"><h3>' + esc(label) + '</h3>' + action + '</div><ol class="estimate-items">' + content + '</ol></section>';
+    var rows = key && !readOnly ? estimateSupplierItems(estimate,key) : [];
+    var marks = rows.length ? '<div class="estimate-quick-marks" role="group" aria-label="Отметки всех позиций поставщика '+esc(label)+'"><span class="small mu">Все позиции поставщика</span>' +
+      estimateQuickMarks.map(function (mark) {
+        var count = rows.filter(function (row) { return row.status[mark[1]]; }).length;
+        var pressed = count === rows.length ? 'true' : count ? 'mixed' : 'false';
+        return '<button type="button" class="chip" data-act="pc-estimate-supplier-mark" data-supplier="'+esc(key)+'" data-stage="'+mark[1]+
+          '" aria-pressed="'+pressed+'">'+mark[0]+' '+count+'/'+rows.length+'</button>';
+      }).join('')+'</div>' : '';
+    return '<section class="estimate-supplier-group"' + (key === null ? ' data-estimate-workshop' : ' data-supplier-group="' + esc(key) + '"') + '><div class="row gap8 wrap"><h3>' + esc(label) + '</h3>' + action + '</div>' + marks + '<ol class="estimate-items">' + content + '</ol></section>';
   }
   function recentEstimateSuppliers(key) {
     var values = jparse(lsGet(key), []);
@@ -2157,8 +2180,13 @@
       var group = groups.get(key);
       var notes = row.notes.map(function (note) { return '<div><b>' + esc(note.label) + '</b> ' + esc(note.text) + '</div>'; }).join('');
       var assembled = !!row.status[estimateAssembly];
-      var statuses = estimateStages.map(function (label, i) {
+      function statusControl(label, i) {
         return '<label class="estimate-stage"><input type="checkbox" data-estimate-row="' + index + '" data-estimate-stage="' + i + '"' + (row.status[i] ? ' checked' : '') + (readOnly || assembled || (row.inStock && i !== estimateAssembly) ? ' disabled' : '') + '><span>' + esc(label) + '</span></label>';
+      }
+      var quick = '<div class="estimate-quick-marks" role="group" aria-label="Отметки позиции '+esc(row.name)+'">'+
+        estimateQuickMarks.map(function (mark) { return statusControl(mark[0],mark[1]); }).join('')+'</div>';
+      var statuses = estimateStages.map(function (label,i) {
+        return estimateQuickMarks.some(function (mark) { return mark[1] === i; }) ? '' : statusControl(label,i);
       }).join('');
       var currentStage = estimateCurrentStage(row);
       group.rows.push('<li class="glass estimate-item' + (assembled ? ' estimate-item-assembled' : '') + '" data-estimate-index="' + index + '" data-estimate-search="' + esc(estimateSearchTerms(row.name + ' ' + row.article)) + '">' + estimatePhotoHtml(row, index, readOnly || assembled) +
@@ -2167,7 +2195,7 @@
         '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
         '<label class="estimate-supplier cflabel"><span>Поставщик</span><input class="input" type="text" data-estimate-supplier="' + index + '" list="estimate-supplier-suggestions" autocomplete="off" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' +
         (notes ? '<div class="estimate-notes small mu">' + notes + '</div>' : '') +
-        '<div class="estimate-progress"><label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly || assembled ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
+        '<div class="estimate-progress">' + quick + '<label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly || assembled ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
         '<details class="estimate-stage-menu"><summary title="Показать стадии">' + esc(currentStage) + (assembled ? ' · в отгрузке' : '') + '</summary><div class="estimate-stages">' + statuses + '</div></details><details class="estimate-history small"' + (row.cancellations.length ? '' : ' hidden') + '>' + estimateHistory(row) + '</details></div></li>');
     });
     var sections = '';
@@ -2338,6 +2366,7 @@
       render();
       return;
     }
+    if (a === 'pc-estimate-supplier-mark') return changeSupplierMarks(t);
     if (a === 'pc-edit') { $('#cf-client').focus(); return; }
     if (a === 'pc-estimate-add' || a === 'pc-estimate-edit') {
       if (p.estimateDraft) return;

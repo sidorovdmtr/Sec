@@ -323,3 +323,8 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .task-priority-card>.kcard,.task-priority-card>.tkrow{width:100%;min-width:0}
 .task-priority-controls .iconbtn{height:28px}
 .task-priority-controls .iconbtn:disabled{opacity:.35}
+.estimate-quick-marks{display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%}
+.estimate-supplier-group>.estimate-quick-marks{margin:6px 0}
+.estimate-quick-marks .chip[aria-pressed="true"],.estimate-quick-marks .estimate-stage:has(input:checked){background:var(--chiponbg);color:var(--chipontx);border-color:var(--chiponb)}
+.estimate-quick-marks .chip[aria-pressed="mixed"]{border-style:dashed}
+.estimate-quick-marks .estimate-stage{border:1px solid var(--chipb);border-radius:8px;padding:4px 7px}
