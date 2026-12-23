@@ -1,10 +1,12 @@
 import os, shutil, json
+from pathlib import Path
 H=os.path.dirname(os.path.abspath(__file__))+'/'
 core=open(H+'core.js',encoding='utf-8').read()
 app=open(H+'app.js',encoding='utf-8').read()
 css=open(H+'style.css',encoding='utf-8').read()
+agent_tasks=Path(H+'../agent-tasks.js').read_text(encoding='utf-8')
 XLSX='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'
-def page(config_tag, extra_head=''):
+def page(config_tag, extra_head='', agent_script='<script src="agent-tasks.js"></script>'):
     return '''<!doctype html>
 <html lang="ru" data-theme="dark">
 <head>
@@ -23,7 +25,7 @@ def page(config_tag, extra_head=''):
 </head>
 <body>
 <div id="root"></div>
-'''+config_tag+'''
+'''+config_tag+agent_script+'''
 <script>
 '''+core+'''
 </script>
@@ -35,7 +37,7 @@ def page(config_tag, extra_head=''):
 </html>
 '''
 os.makedirs(H+'dist/deploy',exist_ok=True)
-open(H+'dist/artifact.html','w',encoding='utf-8').write(page('<script>window.KC_CONFIG={allowProd:false,sw:false};</script>'))
+open(H+'dist/artifact.html','w',encoding='utf-8').write(page('<script>window.KC_CONFIG={allowProd:false,sw:false};</script>', agent_script='<script>'+agent_tasks+'</script>'))
 open(H+'dist/deploy/index.html','w',encoding='utf-8').write(page('<script src="config.js"></script>','<link rel="manifest" href="manifest.webmanifest">\n<link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">\n<link rel="apple-touch-icon" href="icon-180.png">\n'))
 print(len(page('')))
 
@@ -44,3 +46,13 @@ root=os.path.dirname(os.path.dirname(H.rstrip('/')))
 if os.path.exists(os.path.join(os.path.dirname(H.rstrip('/')),'firebase.json')):
     shutil.copy(H+'dist/deploy/index.html', os.path.join(os.path.dirname(H.rstrip('/')),'index.html'))
     print('index.html обновлён в корне репозитория')
+
+# Keep the Content prototype self-contained under its offline Content Security Policy.
+content = Path(H + '../content/index.html')
+if content.exists():
+    start, end = '<!-- agent-tasks:start -->', '<!-- agent-tasks:end -->'
+    html = content.read_text(encoding='utf-8')
+    if start in html and end in html:
+        before, _, remaining = html.partition(start)
+        _, _, after = remaining.partition(end)
+        content.write_text(before + start + '\n<script>\n' + agent_tasks + '</script>\n' + end + after, encoding='utf-8')

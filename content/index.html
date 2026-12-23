@@ -368,6 +368,105 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .kc-web-preview .kc-pub-photos img{width:100%;max-height:420px;object-fit:contain}
 
 </style>
+<!-- agent-tasks:start -->
+<script>
+(function () {
+  'use strict';
+  const agents = Object.freeze({ publication: 'Публикация', estimate: 'Расчёт', documents: 'Документы' });
+  const maxFile = 20 * 1024 * 1024;
+  let database;
+
+  function open() {
+    if (!database) {
+      database = new Promise((resolve, reject) => {
+        const request = indexedDB.open('kc-agent-tasks', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('tasks', { keyPath: ['scope', 'id'] });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      }).catch(error => { database = null; throw error; });
+    }
+    return database;
+  }
+
+  async function access(mode, operation) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction('tasks', mode);
+      const result = operation(transaction.objectStore('tasks'));
+      transaction.oncomplete = () => resolve(result.value);
+      transaction.onabort = () => reject(result.error || transaction.error || new Error('Не удалось сохранить задачу.'));
+    });
+  }
+
+  function query(scope, id) {
+    return access('readonly', store => {
+      const result = {};
+      const request = id ? store.get([scope, id]) : store.getAll(IDBKeyRange.bound([scope, ''], [scope, '\uffff']));
+      request.onsuccess = () => { result.value = request.result; };
+      return result;
+    });
+  }
+
+  function change(scope, id, update) {
+    return access('readwrite', store => {
+      const result = {};
+      const request = store.get([scope, id]);
+      request.onsuccess = () => {
+        try {
+          result.value = update(request.result);
+          store.put(result.value);
+        } catch (error) {
+          result.error = error;
+          store.transaction.abort();
+        }
+      };
+      return result;
+    });
+  }
+
+  function instructionUrl(value) {
+    if (!value) return '';
+    let url;
+    try { url = new URL(value); } catch (_) { throw new Error('Укажите HTTPS-ссылку на инструкцию.'); }
+    if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Укажите HTTPS-ссылку на инструкцию.');
+    return url.href;
+  }
+
+  function files(value) {
+    if (value.length > 10 || value.some(file => !file.size || file.size > maxFile)) {
+      throw new Error('Можно приложить до 10 файлов размером до 20 МБ каждый.');
+    }
+    return value;
+  }
+
+  function create(scope, input) {
+    const id = input.id || crypto.randomUUID();
+    if (!Object.hasOwn(agents, input.agent) || !input.title.trim() || !input.summary.trim() ||
+        !(input.prompt.trim() || input.files.length)) throw new Error('Заполните название, краткое описание и приложите задание или введите промт.');
+    const task = {
+      scope, id, agent: input.agent, title: input.title.trim(), summary: input.summary.trim(),
+      prompt: input.prompt, files: files(input.files), instruction: instructionUrl(input.instruction),
+      createdAt: new Date().toISOString(), completedAt: '', status: 'waiting',
+      response: '', responseFiles: [], target: input.target || null, resultState: ''
+    };
+    return change(scope, id, existing => existing || task);
+  }
+
+  function saveResponse(scope, id, response, uploads, complete) {
+    return change(scope, id, task => {
+      if (!task || task.status === 'completed') throw new Error('Ответ по этой задаче уже зафиксирован или задача недоступна.');
+      const responseFiles = files(task.responseFiles.concat(uploads));
+      if (complete && !response.trim() && !responseFiles.length) throw new Error('Перед завершением добавьте текст или файл ответа.');
+      return Object.assign(task, { response, responseFiles }, complete ? {
+        status: 'completed', completedAt: new Date().toISOString(), resultState: 'pending'
+      } : {});
+    });
+  }
+
+  window.KCAgentTasks = { agents, create, get: query, saveResponse, instructionUrl };
+}());
+</script>
+<!-- agent-tasks:end -->
 </head>
 <body>
 <div id="root"></div>
@@ -8976,15 +9075,54 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       return '<a class="btn" download="' + escape(name) + '" href="data:' + mime + ';charset=utf-8,' +
         escape(encodeURIComponent(text)) + '">' + escape(label) + '</a>';
     }
+    async function registerPublisherTask(task,instruction) {
+      if (!window.KCAgentTasks) return;
+      var input=manualPublisher.downloadInput(task);
+      var files=[new File([JSON.stringify(input,null,2)],input.taskId+'-PUB-06.json',{type:'application/json'})];
+      var missing=[];
+      for (var asset of project.draft.assets) {
+        var stored=await readFile(db,asset.id);
+        if (stored?.original?.size) files.push(new File([stored.original],asset.name,{type:asset.mediaType}));
+        else missing.push(asset.name);
+      }
+      await KCAgentTasks.create('content',{
+        id:input.taskId,agent:'publication',title:'Подготовить публикацию · '+(project.draft.title || 'Без названия'),
+        summary:'Подготовить описание, характеристики, комплектации и SEO для страницы проекта. Вернуть результат в JSON PUB-07.'+
+          (missing.length ? ' Исходники, которых нет в браузере: '+missing.join(', ')+'.' : ''),
+        prompt:input.instructions.join('\n\n'),files:files,instruction:instruction,
+        target:{type:'pub07',projectId:project.id,revision:project.revision}
+      });
+    }
+    async function openQueuedPublisherResult(taskId) {
+      var task=await KCAgentTasks.get('content',taskId);
+      var item=task && projects.find(function (row) {return row.id===task.target?.projectId;});
+      if (!item || task.status!=='completed') throw new Error('Выполненное задание или исходный проект недоступны.');
+      await open(item);
+      panel='manual';
+      var current=manualPublisher.load(project);
+      if (dirty() || task.target.revision!==project.revision || current?.input.taskId!==task.id) {
+        throw new Error('Ответ относится к предыдущей редакции. Сохраните правки и сформируйте новое задание.');
+      }
+      var file=task.responseFiles.find(function (row) {return /\.json$/i.test(row.name);});
+      var json=file ? await file.text() : task.response;
+      if (new Blob([json]).size>1024*1024) throw new Error('Нужен JSON PUB-07 до 1 МБ.');
+      try { json=JSON.parse(json); }
+      catch (_) { throw new Error('Приложите корректный JSON-файл PUB-07 в карточке задания.'); }
+      manualResult=manualPublisher.importResult(project,json);
+      notice='Ответ из очереди готов к проверке.';
+    }
     function manualPanel() {
       var task=manualPublisher.load(project);
       var json=task?JSON.stringify(manualPublisher.downloadInput(task),null,2):'';
       return group('Передача WEB Publisher','<p>Передайте файл задания и исходники в проект ChatGPT KUBCRAFTER WEB Publisher. Инструкция уже внутри задания. Сохраните ответ агента в JSON и загрузите сюда.</p>'+
         (dirty() ? '<p role="status">Сначала сохраните черновик, чтобы сформировать задание для текущей редакции.</p>' :
-          task ? '<div class="row gap8 wrap">'+manualDownload(task.input.taskId+'-PUB-06.json',json,'application/json','Скачать задание PUB-06')+'</div>'+
+          task ? '<div class="row gap8 wrap">'+manualDownload(task.input.taskId+'-PUB-06.json',json,'application/json','Скачать задание PUB-06')+
+            button('manual-queue','Добавить в задачи для агентов',null,false,busy)+'</div>'+
             '<details><summary>Посмотреть и скопировать JSON</summary><label class="kc-pub-field">Задание PUB-06'+
             '<textarea class="input" rows="8" readonly>'+escape(json)+'</textarea></label></details>' :
+          '<label class="kc-pub-field">Ссылка на папку с инструкцией<input class="input" type="url" id="pub-agent-instruction" placeholder="https://"></label>'+
           button('manual-export','Сформировать задание PUB-06',null,true,busy))+
+        (task ? '<a href="../?view=agents">Открыть задачи для агентов в OS</a>' : '')+
         (draft.assets.length ? '<details><summary>Скачать исходные материалы</summary>'+draft.assets.map(function(asset) {
           return button('manual-file',asset.name,asset.id,false,dirty());
         }).join('')+'</details>' : '')+
@@ -9291,11 +9429,17 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       if (busy) return;
       error = notice = '';
       if (name==='web-mobile'||name==='web-desktop') {mobilePreview=name==='web-mobile';return render();}
+      var instruction = name==='manual-export' ? host.querySelector('#pub-agent-instruction')?.value.trim() || '' : '';
       if (manualPublisher && !remote && project && name.startsWith('manual-')) return run(async function () {
         if(dirty()) throw new Error('Сначала сохраните черновик.');
         if(name==='manual-export') {
-          manualPublisher.exportTask(project);
+          if (window.KCAgentTasks) instruction=KCAgentTasks.instructionUrl(instruction);
+          var task=manualPublisher.exportTask(project);
+          await registerPublisherTask(task,instruction);
           notice='Задание готово. Нажмите ссылку «Скачать задание PUB-06».';
+        } else if(name==='manual-queue') {
+          await registerPublisherTask(manualPublisher.load(project),'');
+          notice='Задание доступно во вкладке «Агенты» в OS.';
         } else if(name==='manual-file') {
           var asset=draft.assets.find(function(row){return row.id===value;});
           var file=asset && await readFile(db,asset.id);
@@ -9684,6 +9828,8 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
           try { db = await database(); projects = await readAll(db); }
           catch (e) { if (db) db.close(); db = null; throw e; }
           finally { loaded = true; }
+          var taskId=new URLSearchParams(location.search).get('agentTask');
+          if (taskId && manualPublisher && window.KCAgentTasks) await openQueuedPublisherResult(taskId);
         });
         else render();
       },

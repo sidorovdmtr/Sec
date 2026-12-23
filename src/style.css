@@ -334,3 +334,13 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 [data-theme="dark"] .task-origin-project{--source-bg:#233b5b;--source-text:#b9daff}
 :is(.tkrow,.tktile,.calendar-task):is(.task-origin-lead,.task-origin-project){border-inline-start:3px solid var(--source-accent)}
 .task-origin-badge{align-self:flex-start;display:inline-block;width:max-content;padding:2px 7px;border-radius:6px;background:var(--source-bg);color:var(--source-text);font-size:11px;font-weight:700;line-height:1.4}
+.agent-card,.agent-fields{display:grid;gap:10px;padding:14px;min-width:0;text-align:start}
+.agent-card{width:100%;overflow-wrap:anywhere}
+.agent-fields label{display:grid;gap:5px;min-width:0}
+.agent-fields h2,.agent-fields h3,.agent-fields p{margin:0}
+.agent-fields input[type=file]{max-width:100%}
+.agent-fields textarea{resize:vertical}
+.agent-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.agent-file{max-width:100%;overflow-wrap:anywhere;text-align:start}
+.agent-status-completed{background:rgba(38,171,105,.18);color:var(--pos)}
+.agent-status-waiting{background:var(--chiponbg);color:var(--chipontx)}

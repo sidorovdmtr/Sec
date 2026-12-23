@@ -392,6 +392,7 @@
 
   /* ---------- вспомогательное ---------- */
   var ICON = {
+    robot: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3m-2 0h4M1 12v4m22-4v4M9 12h.01m6 0h.01M9 16h6"/>',
     estimateMail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
     estimateUpload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
     estimatePhoto: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 5"/>',
@@ -3403,8 +3404,111 @@
     catalogRefresh(state);
   }
 
+  var agentPage = { items: [], selected: null, create: false, loading: false, message: '' };
+  function agentScope() { return 'os:' + S.mode + ':' + (Remote.user ? Remote.user.uid : 'local'); }
+  function canSeePublisherTasks() { return !teamEnabled || teamOwner(); }
+  async function loadAgentTasks() {
+    var scope = agentScope();
+    agentPage.loading = true;
+    agentPage.loadedScope = scope;
+    agentPage.items = [];
+    render();
+    try {
+      if (!window.KCAgentTasks) throw new Error('Обновите страницу для загрузки заданий.');
+      var lists = await Promise.all([KCAgentTasks.get(scope), canSeePublisherTasks() ? KCAgentTasks.get('content') : []]);
+      if (agentScope() === scope) agentPage.items = lists.flat().sort(function (a,b) { return b.createdAt.localeCompare(a.createdAt); });
+    } catch (error) { agentPage.message = error.message; }
+    finally { agentPage.loading = false; if (S.view === 'agents') render(); }
+  }
+  function agentFileButtons(files, part) {
+    return files.map(function (file, index) {
+      return '<button type="button" class="btn agent-file" data-act="agent-download" data-part="' + part + '" data-index="' + index + '">' + esc(file.name) + '</button>';
+    }).join('');
+  }
+  function agentDate(value) {
+    return value ? esc(new Date(value).toLocaleString('ru-RU', {dateStyle:'short',timeStyle:'short'})) : '—';
+  }
+  function viewAgentTasks() {
+    var heading = '<div class="row gap8"><h1 class="h2" style="margin:0">Задачи для агентов</h1>' +
+      '<button class="iconbtn task-add" data-act="agent-new" aria-label="Новое задание">' + svg('plus',22) + '</button></div>' +
+      '<div class="small mu">Задания и файлы хранятся в этом браузере.</div>' +
+      (canSeePublisherTasks() ? '<div><a class="btn" href="content/">Открыть инструменты публикаций</a></div>' : '');
+    var message = '<p class="small" role="status" id="agent-message"' + (agentPage.message ? '' : ' hidden') + '>' + esc(agentPage.message) + '</p>';
+    var back = '<button type="button" class="btn" data-act="agent-back">К списку</button>';
+    if (agentPage.create) return heading + message + '<div>' + back + '</div><div class="glass agent-fields" id="agent-new-fields">' +
+      '<label>Агент<select class="input" name="agent" aria-label="Агент">' + Object.entries(KCAgentTasks.agents).map(function (entry) {
+        return '<option value="' + entry[0] + '">' + entry[1] + '</option>';
+      }).join('') + '</select></label>' +
+      '<label>Название<input class="input" name="title" maxlength="160"></label>' +
+      '<label>Краткое описание для сотрудника<textarea class="input" name="summary" rows="2" maxlength="1500"></textarea></label>' +
+      '<label>Промт или код<textarea class="input" name="prompt" rows="5" maxlength="100000"></textarea></label>' +
+      '<label>Файлы задания<input name="files" type="file" multiple></label>' +
+      '<label>Ссылка на папку с инструкцией<input class="input" name="instruction" type="url" maxlength="2000" placeholder="https://"></label>' +
+      '<button type="button" class="btn primary" data-act="agent-create">Поставить задание</button></div>';
+    var task = agentPage.selected;
+    if (task) {
+      var complete = task.status === 'completed';
+      return heading + message + '<div>' + back + '</div><article class="glass agent-fields">' +
+        '<h2>' + esc(task.title) + '</h2>' + agentTaskMeta(task) + '<p class="agent-text">' + esc(task.summary) + '</p>' +
+        (task.prompt ? '<label>Промт или код<textarea class="input" rows="6" readonly>' + esc(task.prompt) + '</textarea></label>' : '') +
+        agentFileButtons(task.files, 'files') +
+        (task.instruction ? '<a href="' + esc(task.instruction) + '" target="_blank" rel="noopener noreferrer">Открыть папку с инструкцией</a>' : '') +
+        '<h3>Ответ агента</h3>' + agentFileButtons(task.responseFiles, 'responseFiles') +
+        (complete ? (task.response ? '<p class="agent-text">' + esc(task.response) + '</p>' : '') +
+          (task.target && task.target.type === 'pub07' ? '<a class="btn" href="content/?agentTask=' + encodeURIComponent(task.id) + '">Открыть результат в проекте</a>' :
+            (task.resultState === 'pending' ? '<p class="small mu">Ответ получен. Действие после выполнения ещё не настроено.</p>' : '')) :
+          '<label>Текст ответа<textarea id="agent-response" class="input" rows="4" maxlength="100000">' + esc(task.response) + '</textarea></label>' +
+          '<label>Файлы ответа<input id="agent-response-files" type="file" multiple></label><div class="row gap8 wrap">' +
+          '<button type="button" class="btn" data-act="agent-save-response">Сохранить ответ</button>' +
+          '<button type="button" class="btn primary" data-act="agent-complete">Отметить выполненным</button></div>') + '</article>';
+    }
+    return heading + message + '<div class="list">' + (agentPage.loading ? '<p class="mu">Загружаем задания…</p>' :
+      agentPage.items.map(function (item,index) {
+        return '<button type="button" class="glass agent-card" data-act="agent-open" data-index="' + index + '"><b>' + esc(item.title) + '</b>' + agentTaskMeta(item) + '</button>';
+      }).join('') || '<p class="mu">Заданий пока нет.</p>') + '</div>';
+  }
+  function agentTaskMeta(task) {
+    return '<div class="row gap8 wrap"><span class="pill">' + esc(KCAgentTasks.agents[task.agent]) + '</span><span class="pill agent-status-' +
+      task.status + '">' + (task.status === 'completed' ? 'Выполнена' : 'Ожидает') + '</span></div>' +
+      '<div class="row gap8 wrap small mu"><span>Поставлена ' + agentDate(task.createdAt) + '</span><span>Выполнена ' + agentDate(task.completedAt) + '</span></div>';
+  }
+  async function agentAction(action, button) {
+    var task = agentPage.selected;
+    var message = $('#agent-message');
+    if (message) message.hidden = true;
+    if (action === 'agent-back') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); }
+    if (action === 'agent-new') { agentPage.create = true; agentPage.selected = null; return render(); }
+    if (action === 'agent-open') { agentPage.selected = agentPage.items[Number(button.dataset.index)]; return render(); }
+    if (action === 'agent-download') {
+      var file = task[button.dataset.part][Number(button.dataset.index)];
+      var url = URL.createObjectURL(file), link = document.createElement('a');
+      link.href = url; link.download = file.name; link.click();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      return;
+    }
+    var controls = Array.from($('#main').querySelectorAll('button[data-act^="agent-"]'));
+    controls.forEach(function (control) { control.disabled = true; });
+    try {
+      if (action === 'agent-create') {
+        var field = function (name) { return $('[name="' + name + '"]', $('#agent-new-fields')); };
+        agentPage.selected = await KCAgentTasks.create(agentScope(), {
+          agent: field('agent').value, title: field('title').value, summary: field('summary').value,
+          prompt: field('prompt').value, files: Array.from(field('files').files), instruction: field('instruction').value
+        });
+        agentPage.create = false;
+      } else {
+        agentPage.selected = await KCAgentTasks.saveResponse(task.scope, task.id, $('#agent-response').value,
+          Array.from($('#agent-response-files').files), action === 'agent-complete');
+      }
+      agentPage.message = 'Сохранено в этом браузере.';
+      if (S.view === 'agents') render();
+    } catch (error) {
+      if (message) { message.textContent = error.message; message.hidden = false; }
+    } finally { controls.forEach(function (control) { control.disabled = false; }); }
+  }
+
   /* ---------- общий рендер и события ---------- */
-  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['tasks', 'Задачи', 'task'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['settings', 'Настройки', 'gear']];
+  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['settings', 'Настройки', 'gear']];
   function render(refreshCatalog) {
     document.documentElement.setAttribute('data-theme', S.theme);
     if (teamEnabled && !Remote.ready) {
@@ -3416,9 +3520,16 @@
       $('#root').innerHTML = teamLanding();
       return;
     }
+    if (S.view === 'agents' && !agentPage.loading && agentPage.loadedScope !== agentScope()) {
+      agentPage.selected = null;
+      agentPage.create = false;
+      agentPage.items = [];
+      agentPage.loadedScope = agentScope();
+      queueMicrotask(function () { if (S.view === 'agents') loadAgentTasks(); });
+    }
     if (refreshCatalog !== true && S.view === 'catalog' && $('#main [data-catalog-page]')) return;
-    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
-    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '">' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
+    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
+    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;
     $('#root').innerHTML = '<div class="app"><main class="page" id="main">' + body + '</main>' + nav + fab + '</div>';
@@ -3440,6 +3551,7 @@
     var a = t.getAttribute('data-act');
     if (teamEnabled && a.indexOf('team-') === 0) return teamClick(a, t);
     if (teamEnabled && !Remote.ready && a !== 'signin') return;
+    if (a.indexOf('agent-') === 0) return agentAction(a, t);
     if (a.indexOf('catalog-') === 0) return catalogAction(a, t);
     if (a === 'pick') { e.preventDefault(); var id = t.getAttribute('data-f'); setField(id, t.getAttribute('data-v')); hideSug(id); nextFocus(id); return; }
     if (a === 'confirmart') { e.preventDefault(); S.form.artSuggested = false; refreshArt(); return; }
@@ -3463,7 +3575,7 @@
       S.modal = null; renderModal(); return applyStatement(m.wallet, rows, m.name);
     }
     e.preventDefault && t.tagName === 'A' && e.preventDefault();
-    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; return render(true); }
+    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
     if (a === 'calendar-day') {
       calendarDay = t.getAttribute('data-date');
       render();
@@ -3656,6 +3768,7 @@
   function onFocusIn(e) { var id = e.target && e.target.id; if (id && (id === 'f-cp' || id === 'f-art' || id === 'f-proj')) showSug(id); }
 
   function init() {
+    if (new URLSearchParams(location.search).get('view') === 'agents') S.view = 'agents';
     storageInit().then(start);
   }
   function start() {
