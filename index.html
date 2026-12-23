@@ -361,13 +361,18 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .agent-status-completed{background:rgba(38,171,105,.18);color:var(--pos)}
 .agent-status-waiting{background:var(--chiponbg);color:var(--chipontx)}
 .nav{overflow:auto}
-@media(max-width:899px){.nav button{min-width:42px}.nav button[data-v="publications"]{min-width:58px}}
+@media(max-width:899px){
+  .nav{overflow-x:auto;overflow-y:hidden;gap:4px;padding-inline:6px;overscroll-behavior-x:contain;scrollbar-width:none}
+  .nav::-webkit-scrollbar{display:none}
+  .nav button,.kc-pub-sandbox .nav button{flex:1 0 70px;white-space:nowrap;font-size:11px}
+  .nav button[data-v="publications"]{flex-basis:82px}
+}
 
 </style>
 </head>
 <body>
 <div id="root"></div>
-<script src="config.js"></script><script src="agent-tasks.js"></script>
+<script src="config.js"></script><script src="agent-tasks.js"></script><script src="src/publications-cloud.js"></script>
 <script>
 /* Kubcrafter Деньги: ядро логики (без интерфейса). Работает в браузере и в Node. */
 (function (root, factory) {
@@ -5057,6 +5062,8 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 
   var agentPage = { items: [], selected: null, create: false, loading: false, message: '' };
   function agentScope() { return 'os:' + S.mode + ':' + (Remote.user ? Remote.user.uid : 'local'); }
+  var agentCloud;
+  function publicationUrl() { return CFG.firebase ? 'content/?storage=cloud' : 'content/'; }
   function canSeePublisherTasks() { return !teamEnabled || teamOwner(); }
   async function loadAgentTasks() {
     var scope = agentScope();
@@ -5066,9 +5073,26 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     render();
     try {
       if (!window.KCAgentTasks) throw new Error('Обновите страницу для загрузки заданий.');
+      if (CFG.firebase) {
+        if (!teamOwner()) throw new Error('Облачная очередь доступна владельцу.');
+        if (!agentCloud) agentCloud = await KCPublicationCloud(CFG,function () {
+          agentCloud = null;
+          agentPage.items = [];
+          agentPage.selected = null;
+          agentPage.create = false;
+          if (S.view === 'agents') render();
+        });
+        var rows = await agentCloud.listTasks();
+        if (agentScope() === scope) agentPage.items = rows.sort(function (a,b) {return b.createdAt.localeCompare(a.createdAt);});
+        agentCloud.loadIdentity().catch(function () {});
+        return;
+      }
       var lists = await Promise.all([KCAgentTasks.get(scope), canSeePublisherTasks() ? KCAgentTasks.get('content') : []]);
       if (agentScope() === scope) agentPage.items = lists.flat().sort(function (a,b) { return b.createdAt.localeCompare(a.createdAt); });
-    } catch (error) { agentPage.message = error.message; }
+    } catch (error) {
+      agentPage.message = error.code === 'permission-denied' ?
+        'Firestore не разрешил доступ. Проверьте права владельца и публикацию правил очереди.' : error.message;
+    }
     finally { agentPage.loading = false; if (S.view === 'agents') render(); }
   }
   function agentFileButtons(files, part) {
@@ -5081,9 +5105,12 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   }
   function viewAgentTasks() {
     var heading = '<div class="row gap8"><h1 class="h2" style="margin:0">Задачи для агентов</h1>' +
-      '<button class="iconbtn task-add" data-act="agent-new" aria-label="Новое задание">' + svg('plus',22) + '</button></div>' +
-      '<div class="small mu">Задания и файлы хранятся в этом браузере.</div>' +
-      (canSeePublisherTasks() ? '<div><a class="btn" href="content/">Открыть инструменты публикаций</a></div>' : '');
+      (!CFG.firebase || agentCloud ? '<button class="iconbtn task-add" data-act="agent-new" aria-label="Новое задание">' + svg('plus',22) + '</button>' : '') + '</div>' +
+      '<div class="small mu">' + (CFG.firebase ? 'Задания · Firestore · вложения на Google Диске' : 'Тестовые задания и файлы хранятся в этом браузере.') + '</div>' +
+      (agentCloud ? '<div class="row gap8 wrap"><button class="btn" data-act="agent-drive"' +
+        (agentCloud.hasDrive() ? ' disabled>Google Диск подключён' : '>Подключить Google Диск') + '</button>' +
+        (!agentPage.create && !agentPage.selected ? '<button class="btn" data-act="agent-migrate">Перенести задания из браузера</button>' : '') + '</div>' : '') +
+      (canSeePublisherTasks() ? '<div><a class="btn" href="' + publicationUrl() + '">Открыть инструменты публикаций</a></div>' : '');
     var message = '<p class="small" role="status" id="agent-message"' + (agentPage.message ? '' : ' hidden') + '>' + esc(agentPage.message) + '</p>';
     var back = '<button type="button" class="btn" data-act="agent-back">К списку</button>';
     if (agentPage.create) return heading + message + '<div>' + back + '</div><div class="glass agent-fields" id="agent-new-fields">' +
@@ -5106,7 +5133,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
         (task.instruction ? '<a href="' + esc(task.instruction) + '" target="_blank" rel="noopener noreferrer">Открыть папку с инструкцией</a>' : '') +
         '<h3>Ответ агента</h3>' + agentFileButtons(task.responseFiles, 'responseFiles') +
         (complete ? (task.response ? '<p class="agent-text">' + esc(task.response) + '</p>' : '') +
-          (task.target && task.target.type === 'pub07' ? '<a class="btn" href="content/?agentTask=' + encodeURIComponent(task.id) + '">Открыть результат в проекте</a>' :
+          (task.target && task.target.type === 'pub07' ? '<a class="btn" href="content/?' + (task.target.cloud ? 'storage=cloud&' : '') + 'agentTask=' + encodeURIComponent(task.id) + '">Открыть результат в проекте</a>' :
             (task.resultState === 'pending' ? '<p class="small mu">Ответ получен. Действие после выполнения ещё не настроено.</p>' : '')) :
           '<label>Текст ответа<textarea id="agent-response" class="input" rows="4" maxlength="100000">' + esc(task.response) + '</textarea></label>' +
           '<label>Файлы ответа<input id="agent-response-files" type="file" multiple></label><div class="row gap8 wrap">' +
@@ -5130,9 +5157,23 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     if (action === 'agent-back') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); }
     if (action === 'agent-new') { agentPage.create = true; agentPage.selected = null; return render(); }
     if (action === 'agent-open') { agentPage.selected = agentPage.items[Number(button.dataset.index)]; return render(); }
+    if (action === 'agent-drive') {
+      button.disabled = true;
+      try {
+        await agentCloud.connectDrive();
+        button.textContent = 'Google Диск подключён';
+      } catch (error) {
+        if (message) { message.textContent = error.message; message.hidden = false; }
+        button.disabled = false;
+      }
+      return;
+    }
     if (action === 'agent-download') {
       var file = task[button.dataset.part][Number(button.dataset.index)];
-      var url = URL.createObjectURL(file), link = document.createElement('a');
+      var bytes;
+      try { bytes = agentCloud ? await agentCloud.downloadTaskFile(file) : file; }
+      catch (error) { if (message) { message.textContent = error.message; message.hidden = false; } return; }
+      var url = URL.createObjectURL(bytes), link = document.createElement('a');
       link.href = url; link.download = file.name; link.click();
       setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
       return;
@@ -5140,18 +5181,37 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     var controls = Array.from($('#main').querySelectorAll('button[data-act^="agent-"]'));
     controls.forEach(function (control) { control.disabled = true; });
     try {
+      if (action === 'agent-migrate') {
+        if (!confirm('Перенести задания и вложения из этого браузера в облако?')) return;
+        var legacy = (await Promise.all([KCAgentTasks.get(agentScope()),KCAgentTasks.get('content')])).flat();
+        var failed = 0;
+        for (var entry of legacy) {
+          try {
+            var stored = await agentCloud.createTask(entry,true);
+            if (stored.status === 'waiting' && !stored.response && !stored.responseFiles.length &&
+              (entry.response || entry.responseFiles.length)) {
+              await agentCloud.saveTaskResponse(stored.id,entry.response,entry.responseFiles,entry.status === 'completed');
+            }
+          } catch (_) { failed++; }
+        }
+        agentPage.message = failed ? 'Не перенесено заданий: ' + failed + '. Они остались в браузере.' : 'Перенос завершён. Облачные задания обновлены.';
+        return loadAgentTasks();
+      }
       if (action === 'agent-create') {
         var field = function (name) { return $('[name="' + name + '"]', $('#agent-new-fields')); };
-        agentPage.selected = await KCAgentTasks.create(agentScope(), {
+        var input = {
           agent: field('agent').value, title: field('title').value, summary: field('summary').value,
           prompt: field('prompt').value, files: Array.from(field('files').files), instruction: field('instruction').value
-        });
+        };
+        agentPage.selected = CFG.firebase ? await agentCloud.createTask(input) : await KCAgentTasks.create(agentScope(),input);
         agentPage.create = false;
       } else {
-        agentPage.selected = await KCAgentTasks.saveResponse(task.scope, task.id, $('#agent-response').value,
-          Array.from($('#agent-response-files').files), action === 'agent-complete');
+        var response = $('#agent-response').value, files = Array.from($('#agent-response-files').files);
+        var complete = action === 'agent-complete';
+        agentPage.selected = CFG.firebase ? await agentCloud.saveTaskResponse(task.id,response,files,complete) :
+          await KCAgentTasks.saveResponse(task.scope,task.id,response,files,complete);
       }
-      agentPage.message = 'Сохранено в этом браузере.';
+      agentPage.message = CFG.firebase ? 'Сохранено в Firestore.' : 'Сохранено в этом браузере.';
       if (S.view === 'agents') render();
     } catch (error) {
       if (message) { message.textContent = error.message; message.hidden = false; }
@@ -5180,12 +5240,13 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     }
     if (refreshCatalog !== true && S.view === 'catalog' && $('#main [data-catalog-page]')) return;
     var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
-    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return n[0] !== 'publications' || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
+    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return !['publications','agents'].includes(n[0]) || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;
     var navBefore = $('.nav'), navLeft = navBefore ? navBefore.scrollLeft : 0, navTop = navBefore ? navBefore.scrollTop : 0;
     $('#root').innerHTML = '<div class="app"><main class="page" id="main">' + body + '</main>' + nav + fab + '</div>';
     var navAfter = $('.nav'); navAfter.scrollLeft = navLeft; navAfter.scrollTop = navTop;
+    if (!navBefore && S.view === 'agents') $('.nav .on').scrollIntoView({block:'nearest',inline:'nearest'});
     var kb1 = $('#kb'); if (kb1 && kbl) kb1.scrollLeft = kbl;
     if (S.view === 'ops' && S.sync.text) { var sp = $('#syncpill'); if (sp) sp.textContent = S.sync.text; }
     // Фоновая перерисовка не заменяет активное поле и не сбрасывает курсор.
@@ -5228,7 +5289,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       S.modal = null; renderModal(); return applyStatement(m.wallet, rows, m.name);
     }
     e.preventDefault && t.tagName === 'A' && e.preventDefault();
-    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign('content/'); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
+    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign(publicationUrl()); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
     if (a === 'calendar-day') {
       calendarDay = t.getAttribute('data-date');
       render();

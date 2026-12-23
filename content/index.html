@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="Kubcrafter OS">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Kubcrafter OS</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://accounts.google.com/gsi/client; style-src 'unsafe-inline'; img-src data: blob:; connect-src https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://accounts.google.com; frame-src https://accounts.google.com/gsi/; object-src 'none'; base-uri 'none'; form-action 'none'">
 <style>
 :root{--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px)}
 html[data-theme="light"]{
@@ -367,6 +367,12 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .kc-web-preview .kc-pub-photos figure:first-child{grid-column:1/-1}
 .kc-web-preview .kc-pub-photos img{width:100%;max-height:420px;object-fit:contain}
 
+@media(max-width:899px){
+  .nav{overflow-x:auto;overflow-y:hidden;gap:4px;padding-inline:6px;overscroll-behavior-x:contain;scrollbar-width:none}
+  .nav::-webkit-scrollbar{display:none}
+  .nav button,.kc-pub-sandbox .nav button{flex:1 0 70px;white-space:nowrap;font-size:11px}
+  .nav button[data-v="publications"]{flex-basis:82px}
+}
 </style>
 <!-- agent-tasks:start -->
 <script>
@@ -470,7 +476,12 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 </head>
 <body>
 <div id="root"></div>
-<script>window.KC_CONFIG={allowProd:false,sw:false,publicationsSandbox:true};</script>
+<script src="../config.js"></script>
+<script src="../src/publications-cloud.js"></script>
+<script>
+window.KC_CONFIG={allowProd:false,sw:false,publicationsSandbox:true,
+  publicationCloudConfig:new URLSearchParams(location.search).get('storage')==='cloud' ? window.KC_CONFIG : null};
+</script>
 <script>
 /* Kubcrafter Деньги: ядро логики (без интерфейса). Работает в браузере и в Node. */
 (function (root, factory) {
@@ -8485,15 +8496,15 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
           }
           return value;
         }
-        function exportTask(project) {
-          const previous = load(project);
+        function exportTask(project, cloudId) {
+          const previous = cloudId ? null : load(project);
           if (previous) return previous;
           const draft = project.draft, human = ["draft"];
           const tasks = Object.entries({ title: draft.title, description: draft.description, characteristics: draft.characteristics });
           const facts = tasks.filter(([, value]) => value.trim()).map(([name, value]) => ({ key: name, value, unit: null, sourceIds: human, confirmed: true }));
           const input = validated({
             schemaVersion: "1.0",
-            taskId: "WP-" + crypto.randomUUID(),
+            taskId: cloudId || "WP-" + crypto.randomUUID(),
             taskRevision: project.revision + 1,
             projectId: project.id,
             publicationId: "PUB-" + project.id,
@@ -8533,15 +8544,15 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
             permissions: { editPhotos: false, removeTemporaryObjects: false, publish: false }
           }, "input");
           const record = { revision: project.revision, input };
-          localStorage.setItem(key(project), JSON.stringify(record));
+          if (!cloudId) localStorage.setItem(key(project), JSON.stringify(record));
           return record;
         }
         function load(project) {
           const record = JSON.parse(localStorage.getItem(key(project)) || "null");
           return record?.revision === project.revision ? record : null;
         }
-        function importResult(project, result) {
-          const record = load(project);
+        function importResult(project, result, cloudRecord) {
+          const record = cloudRecord || load(project);
           if (!record) throw new Error("\u0414\u043B\u044F \u0442\u0435\u043A\u0443\u0449\u0435\u0439 \u0440\u0435\u0434\u0430\u043A\u0446\u0438\u0438 \u043D\u0435\u0442 \u0432\u044B\u0433\u0440\u0443\u0436\u0435\u043D\u043D\u043E\u0433\u043E \u0437\u0430\u0434\u0430\u043D\u0438\u044F.");
           validated(result, "output");
           const input = record.input;
@@ -8665,7 +8676,39 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   }
 
   window.KCPublications = function (context) {
-    var remote = window.KCPubEmulator || null, sessionUid = null, retry = null, sync = '';
+    var cloudMode = new URLSearchParams(location.search).get('storage') === 'cloud', cloud;
+    function writeProject(key, change, files) {
+      return cloudMode ? cloud.write(key, change) : write(db,key,change,files);
+    }
+    function projectFile(asset, previewOnly) {
+      return cloudMode ? cloud.readMaterial(asset,previewOnly) : readFile(db,asset.id);
+    }
+    async function importLocalDrafts() {
+      var local = await database();
+      try {
+        var existing = new Set((await cloud.list()).map(function (row) {return row.id;}));
+        var imported = 0, failures = 0;
+        for (var entry of await readAll(local)) {
+          if (existing.has(entry.id)) continue;
+          try {
+            var next = core.create(entry.id,null,entry.createdAt);
+            next.draft = core.copy(entry.draft);
+            next.draft.assets = [];
+            for (var asset of entry.draft.assets) {
+              var file = await readFile(local,asset.id);
+              next.draft.assets.push(await cloud.storeMaterial(asset,file));
+            }
+            next.draft.privacyConfirmed = false;
+            var saved = await cloud.write(next.id,function (current) {return current || next;});
+            if (saved === next) imported++;
+          } catch (e) { failures++; }
+        }
+        projects = await cloud.list();
+        notice = 'Перенесено черновиков: ' + imported + '.';
+        if (failures) notice += ' Пропущено с ошибкой: ' + failures + '. Исходники остались в браузере.';
+      } finally { local.close(); }
+    }
+    var remote = !cloudMode && window.KCPubEmulator || null, sessionUid = null, retry = null, sync = '';
     var conflict = null, choices = {}, recoveredKey = null, draftNote = '', cacheCrypto = null, cacheSerial = 0;
     function cachePrefix() { return 'kc.pub.pending.v2.' + sessionUid + '.' + project.id + '.'; }
     var tabId = id();
@@ -9031,12 +9074,12 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     }
     function board() {
       var orders = Object.fromEntries(context.orders().map(function (order) { return [order.id, order.key]; }));
-      return '<div class="row between gap8 wrap"><h1>Публикации</h1>' + button('start', 'Новый проект', null, true, busy || !db || !connected()) + '</div>' +
+      return '<div class="row between gap8 wrap"><h1>Публикации</h1>' + button('start', 'Новый проект', null, true, busy || !(db || cloud) || !connected()) + '</div>' +
         (remote?.infrastructure?'<div class="row gap8 wrap">'+button('infra-batch','Пакетный импорт материалов')+
           button('infra-limits','Лимиты импорта и согласования')+'</div>'+infraPanel()+batchPanel():'')+
         (remote?.intakeBatches ? button('import-batches','Предварительный отчёт импорта',null,false,busy)+batches() : '') +
         (creating ? group('Новый проект', '<label class="kc-pub-field">Источник<select class="input" id="pub-crm">' +
-          options(Object.assign({ '': 'Независимый проект' }, orders), crm) + '</select></label><div class="row gap8 wrap">' +
+          options(Object.assign({ '': 'Независимый проект' }, cloudMode ? {} : orders), crm) + '</select></label><div class="row gap8 wrap">' +
           button('create', 'Создать черновик', null, true, busy) + button('cancel', 'Отмена', null, false, busy) + '</div>') : '') +
         '<div class="kc-pub-filters"><input class="input" type="search" id="pub-query" aria-label="Поиск проектов" placeholder="Поиск проектов" value="' + escape(query) +
         '"><select class="input" id="pub-filter" aria-label="Статус">' + options(Object.assign({ '': 'Все статусы' }, statuses), filter) + '</select></div>' +
@@ -9070,7 +9113,12 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       link.href=url;link.download=filename;link.click();
       setTimeout(function(){URL.revokeObjectURL(url);},1000);
     }
-    var mobilePreview=false, webResult=null, manualResult=null;
+    var mobilePreview=false, webResult=null, manualResult=null, cloudPublisherTask=null;
+    function publisherRecord() {
+      if (!cloudMode) return manualPublisher.load(project);
+      return cloudPublisherTask?.target?.projectId === project.id && cloudPublisherTask.target.revision === project.revision ?
+        {revision:project.revision,input:cloudPublisherTask.publisherInput} : null;
+    }
     function manualDownload(name,text,mime,label) {
       return '<a class="btn" download="' + escape(name) + '" href="data:' + mime + ';charset=utf-8,' +
         escape(encodeURIComponent(text)) + '">' + escape(label) + '</a>';
@@ -9081,43 +9129,56 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       var files=[new File([JSON.stringify(input,null,2)],input.taskId+'-PUB-06.json',{type:'application/json'})];
       var missing=[];
       for (var asset of project.draft.assets) {
-        var stored=await readFile(db,asset.id);
+        if (cloudMode && asset.driveOriginalId) {
+          files.push({name:asset.name,size:asset.size,type:asset.mediaType,sha256:asset.sha256,driveId:asset.driveOriginalId});
+          continue;
+        }
+        var stored=await projectFile(asset,false);
         if (stored?.original?.size) files.push(new File([stored.original],asset.name,{type:asset.mediaType}));
         else missing.push(asset.name);
       }
-      await KCAgentTasks.create('content',{
+      var request={
         id:input.taskId,agent:'publication',title:'Подготовить публикацию · '+(project.draft.title || 'Без названия'),
         summary:'Подготовить описание, характеристики, комплектации и SEO для страницы проекта. Вернуть результат в JSON PUB-07.'+
           (missing.length ? ' Исходники, которых нет в браузере: '+missing.join(', ')+'.' : ''),
         prompt:input.instructions.join('\n\n'),files:files,instruction:instruction,
-        target:{type:'pub07',projectId:project.id,revision:project.revision}
-      });
+        target:{type:'pub07',projectId:project.id,revision:project.revision,cloud:cloudMode}
+      };
+      if (cloudMode) {
+        request.publisherInput=task.input;
+        cloudPublisherTask=await cloud.createTask(request);
+      } else await KCAgentTasks.create('content',request);
     }
     async function openQueuedPublisherResult(taskId) {
-      var task=await KCAgentTasks.get('content',taskId);
+      var task=cloudMode ? await cloud.getTask(taskId) : await KCAgentTasks.get('content',taskId);
       var item=task && projects.find(function (row) {return row.id===task.target?.projectId;});
       if (!item || task.status!=='completed') throw new Error('Выполненное задание или исходный проект недоступны.');
       await open(item);
       panel='manual';
-      var current=manualPublisher.load(project);
+      if (cloudMode) cloudPublisherTask=task;
+      var current=publisherRecord();
       if (dirty() || task.target.revision!==project.revision || current?.input.taskId!==task.id) {
         throw new Error('Ответ относится к предыдущей редакции. Сохраните правки и сформируйте новое задание.');
       }
       var file=task.responseFiles.find(function (row) {return /\.json$/i.test(row.name);});
-      var json=file ? await file.text() : task.response;
+      if (cloudMode && file && !cloud.hasDrive()) {
+        notice='Подключите Google Диск, чтобы открыть файл ответа.';
+        return;
+      }
+      var json=file ? await (cloudMode ? await cloud.downloadTaskFile(file) : file).text() : task.response;
       if (new Blob([json]).size>1024*1024) throw new Error('Нужен JSON PUB-07 до 1 МБ.');
       try { json=JSON.parse(json); }
       catch (_) { throw new Error('Приложите корректный JSON-файл PUB-07 в карточке задания.'); }
-      manualResult=manualPublisher.importResult(project,json);
+      manualResult=manualPublisher.importResult(project,json,cloudMode ? current : null);
       notice='Ответ из очереди готов к проверке.';
     }
     function manualPanel() {
-      var task=manualPublisher.load(project);
+      var task=publisherRecord();
       var json=task?JSON.stringify(manualPublisher.downloadInput(task),null,2):'';
       return group('Передача WEB Publisher','<p>Передайте файл задания и исходники в проект ChatGPT KUBCRAFTER WEB Publisher. Инструкция уже внутри задания. Сохраните ответ агента в JSON и загрузите сюда.</p>'+
         (dirty() ? '<p role="status">Сначала сохраните черновик, чтобы сформировать задание для текущей редакции.</p>' :
           task ? '<div class="row gap8 wrap">'+manualDownload(task.input.taskId+'-PUB-06.json',json,'application/json','Скачать задание PUB-06')+
-            button('manual-queue','Добавить в задачи для агентов',null,false,busy)+'</div>'+
+            (cloudMode ? '' : button('manual-queue','Добавить в задачи для агентов',null,false,busy))+'</div>'+
             '<details><summary>Посмотреть и скопировать JSON</summary><label class="kc-pub-field">Задание PUB-06'+
             '<textarea class="input" rows="8" readonly>'+escape(json)+'</textarea></label></details>' :
           '<label class="kc-pub-field">Ссылка на папку с инструкцией<input class="input" type="url" id="pub-agent-instruction" placeholder="https://"></label>'+
@@ -9167,7 +9228,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       var checks = core.qa(draft), canVersion = !dirty() && core.status(project) === 'draft' && checks.every(function (entry) { return entry.ok; });
       return visualPreview(draft) + group('SEO', '<p>'+escape(draft.seoTitle)+'</p><p>'+escape(draft.seoDescription)+'</p>') + group('Контроль качества', '<ul class="kc-pub-qa">' + checks.map(function (entry) {
         return '<li class="' + (entry.ok ? 'pos' : 'neg') + '">' + (entry.ok ? '✓ ' : '○ ') + escape(entry.label) + '</li>';
-      }).join('') + '</ul>' + button('version', 'Создать версию для согласования', null, true, !canVersion || busy || !connected()));
+      }).join('') + '</ul>' + button('version', cloudMode ? 'Сохранить версию' : 'Создать версию для согласования', null, true, !canVersion || busy || !connected()));
     }
     var intakeReports=[], intakeResult=null, intakeChoices={}, intakeAsset=null, intakeAccumulated=true;
     var intakeLabels={title:'Название',furniture:'Тип мебели',description:'Описание',characteristics:'Характеристики'};
@@ -9318,7 +9379,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
         '<dl><dt>SEO-заголовок</dt><dd>' + escape(version.content.seoTitle) + '</dd><dt>SEO-описание</dt><dd>' + escape(version.content.seoDescription) +
         '</dd><dt>Адрес</dt><dd>' + escape(version.content.slug) + '</dd><dt>Категория</dt><dd>' + escape(version.content.category) + '</dd></dl>' +
         '<div class="row gap8 wrap">' + button('version-close', 'Назад к истории') +
-        button('approve', 'Согласовать версию №' + version.number, version.id, true, busy || dirty() ||
+        button('approve', 'Согласовать версию №' + version.number, version.id, true, cloudMode || busy || dirty() ||
           version.revision !== project.revision || core.status(project) !== 'review' || !connected() ||
           (remote && !(project.qa && project.qa.passed && project.qa.versionId === version.id && project.qa.snapshotHash === version.snapshotHash))) + '</div>') : editor[panel]();
       if (remote?.webPublisher && version && !dirty() && version.revision===project.revision && project.qa?.passed &&
@@ -9351,11 +9412,16 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
         '<label class="kc-pub-field">Почта<input class="input" type="email" id="pub-email" autocomplete="username"></label>' +
         '<label class="kc-pub-field">Пароль<input class="input" type="password" id="pub-password" autocomplete="current-password"></label>' +
         button('login','Войти',null,true,busy || !connected())) : '';
-      host.innerHTML = '<div class="banner info">' + (remote ? 'Эмуляторы Firebase · ' + escape(!connected() ? 'Нет связи' : sync || 'Тестовый контур') :
-        'Контент · тестовая версия · данные хранятся в этом браузере') + '</div>' + controls +
+      var cloudControls = cloudMode ? '<div class="row gap8 wrap"><a class="btn" href="../">В Kubcrafter OS</a>' +
+        (cloud ? button('cloud-refresh','Обновить',null,false,busy) +
+          button('cloud-drive',cloud.hasDrive() ? 'Google Диск подключён' : 'Подключить Google Диск',null,false,busy || cloud.hasDrive()) +
+          (!project ? button('cloud-import','Перенести черновики из браузера',null,false,busy) : '') : '') + '</div>' : '';
+      host.innerHTML = '<div class="banner info">' + (cloudMode ? (cloud ?
+        'Черновики · Firestore · файлы на Google Диске' : error ? 'Firestore недоступен' : 'Подключение к Firestore') : remote ? 'Эмуляторы Firebase · ' + escape(!connected() ? 'Нет связи' : sync || 'Тестовый контур') :
+        'Контент · тестовая версия · данные хранятся в этом браузере') + '</div>' + controls + cloudControls +
         (error ? '<div class="banner warn" role="alert">' + escape(error) + '</div>' : '') +
         (notice ? '<div class="small pos" role="status">' + escape(notice) + '</div>' : '') +
-        (login || (project ? details() : board()));
+        (cloudMode && !cloud ? '' : login || (project ? details() : board()));
       if (busy) host.querySelectorAll('input, textarea, select, button').forEach(function (control) { control.disabled = true; });
       host.querySelectorAll('[data-pub-photo]').forEach(async function (img) {
         try {
@@ -9364,7 +9430,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
             var version = project.versions.find(function (item) { return item.id === selectedVersion; });
             var asset = (version ? version.content : draft).assets.find(function (item) { return item.id === key; });
             if (asset && asset.previewId && connected()) file = await remote.material('GET',project.id,asset.previewId);
-          } else file = pending.get(key) || await readFile(db,key);
+          } else file = pending.get(key) || await projectFile(draft.assets.find(function (asset) {return asset.id===key;}) || {id:key},true);
           if (img.isConnected && file && /^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(file.preview)) img.src = file.preview;
         } catch (_) { if (img.isConnected) img.replaceWith(document.createTextNode('Фото недоступно или повреждено.')); }
       });
@@ -9377,6 +9443,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       aiPending = aiResult = null; clearQueue();
       conflict = null; choices = {}; recoveredKey = null; draftNote = '';
       project = item;
+      cloudPublisherTask = null;
       draft = core.copy(item.draft);
       panel = 'card';
       selectedVersion = null;
@@ -9426,6 +9493,22 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       }
     }
     async function action(name, value) {
+      if (cloudMode && !cloud) return;
+      if (name==='cloud-drive') return run(async function () {
+        await cloud.connectDrive();
+        var taskId=new URLSearchParams(location.search).get('agentTask');
+        if (taskId && (!project || panel==='manual' && !dirty())) await openQueuedPublisherResult(taskId);
+      });
+      if (name==='cloud-refresh') return run(async function () {
+        if (project && dirty()) throw new Error('Сначала сохраните черновик или скопируйте правки.');
+        projects=await cloud.list();
+        if (project) await open(projects.find(function (row) {return row.id===project.id;}));
+      });
+      if (name==='cloud-import') {
+        if (!window.confirm('Перенести черновики из этого браузера в Firestore и их файлы на Google Диск? Тестовые версии и согласования останутся в браузере.')) return;
+        return run(importLocalDrafts);
+      }
+      if (cloudMode && name==='approve') return;
       if (busy) return;
       error = notice = '';
       if (name==='web-mobile'||name==='web-desktop') {mobilePreview=name==='web-mobile';return render();}
@@ -9434,19 +9517,19 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
         if(dirty()) throw new Error('Сначала сохраните черновик.');
         if(name==='manual-export') {
           if (window.KCAgentTasks) instruction=KCAgentTasks.instructionUrl(instruction);
-          var task=manualPublisher.exportTask(project);
+          var task=publisherRecord() || manualPublisher.exportTask(project,cloudMode ? await cloud.publisherId(project.id,project.revision) : null);
           await registerPublisherTask(task,instruction);
           notice='Задание готово. Нажмите ссылку «Скачать задание PUB-06».';
         } else if(name==='manual-queue') {
-          await registerPublisherTask(manualPublisher.load(project),'');
+          await registerPublisherTask(publisherRecord(),'');
           notice='Задание доступно во вкладке «Агенты» в OS.';
         } else if(name==='manual-file') {
           var asset=draft.assets.find(function(row){return row.id===value;});
-          var file=asset && await readFile(db,asset.id);
+          var file=asset && await projectFile(asset,false);
           if(!file?.original) throw new Error('Исходник не найден.');
           downloadFile(asset.name,file.original);
         } else if(name==='manual-apply' && manualResult) {
-          var result=manualPublisher.importResult(project,manualResult);
+          var result=manualPublisher.importResult(project,manualResult,cloudMode ? publisherRecord() : null);
           if(!['draft_ready','ready_for_review'].includes(result.status)||result.questions.concat(result.errors).some(function(row){return row.blocking;})) return;
           var content=result.content, seo=result.seo;
           var values={title:content?.h1,description:content?.description||content?.summary,seoTitle:seo?.title,
@@ -9695,6 +9778,9 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       }
       if (name === 'panel' && (panels[value] || (value==='manual' && manualPublisher && !remote) || (remote && ['ai','intake','publication','web'].includes(value)))) {
         panel = value;
+        if (cloudMode && value==='manual') return run(async function () {
+          cloudPublisherTask=await cloud.findPublisherTask(project.id,project.revision);
+        });
         if(value==='publication') return run(refreshAdapters);
         if(value==='intake' && remote.queue) return run(async function () {
           if(remote.infrastructure) infraConfig=await remote.infrastructure.getSettings();
@@ -9712,8 +9798,8 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       if (name === 'create') return run(async function () {
         var order = context.orders().find(function (candidate) { return candidate.id === crm; });
         if (crm && !order) throw new Error('Заказ отсутствует в тестовой CRM.');
-        var item = core.create(id(), order, now());
-        var saved = remote ? await submit('create',{crmId: order && order.id || null, draft:item.draft}) : await write(db, item.id, function (existing) {
+        var item = core.create(id(), cloudMode ? null : order, now());
+        var saved = remote ? await submit('create',{crmId: order && order.id || null, draft:item.draft}) : await writeProject(item.id, function (existing) {
           if (existing) throw new Error('Повтор идентификатора.');
           return item;
         });
@@ -9727,7 +9813,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
         var saved = remote ? await submit(name === 'version' ? 'freeze' : name,{
           id:project.id,revision:project.revision,expectedAction:project.lastAction,
           ...(name === 'save' ? {draft:core.copy(draft)} : name === 'approve' ? {versionId:value} : {})
-        }) : await write(db, project.id, function (latest) {
+        }) : await writeProject(project.id, function (latest) {
           if (!latest || latest.revision !== project.revision || latest.history.length !== project.history.length) {
             throw new Error('Проект изменился в другой вкладке. Скопируйте нужные правки и перезагрузите страницу.');
           }
@@ -9797,7 +9883,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
               var result;
               try {result=JSON.parse(await responseFile.text());}
               catch (_) {throw new Error('Ответ должен быть корректным JSON-файлом PUB-07.');}
-              manualResult=manualPublisher.importResult(project,result);
+              manualResult=manualPublisher.importResult(project,result,cloudMode ? publisherRecord() : null);
             });
           }
           if (e.target.id !== 'pub-file' || !e.target.files[0] || !draft) return;
@@ -9818,6 +9904,9 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
               });
               asset.id = savedFile.id;
               asset.previewId = savedFile.previewId;
+            } else if (cloudMode) {
+              asset = await cloud.storeMaterial(asset,{original:file,preview:preview});
+              pending.set(key,{preview:preview});
             } else pending.set(key, { original: file, preview: preview });
             draft.assets.push(asset);
             draft.rightsConfirmed = draft.privacyConfirmed = false; persistDraft();
@@ -9825,8 +9914,24 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
         });
         if (remote) { loaded = true; render(); return; }
         if (!loaded && !busy) run(async function () {
-          try { db = await database(); projects = await readAll(db); }
-          catch (e) { if (db) db.close(); db = null; throw e; }
+          try {
+            if (cloudMode) {
+              var working = await window.KCPublicationCloud(window.KC_CONFIG.publicationCloudConfig, function () {
+                cloud = project = draft = null;
+                projects = []; pending.clear(); manualResult = null;
+                error = 'Сеанс владельца завершён. Войдите в Kubcrafter OS.';
+                render();
+              });
+              projects = await working.list();
+              cloud = working;
+              if (window.KC_CONFIG.publicationCloudConfig.invoiceDriveClientId) cloud.loadIdentity().catch(function () {});
+            } else { db = await database(); projects = await readAll(db); }
+          }
+          catch (e) {
+            if (db) db.close(); db = null;
+            if (cloudMode && e.code === 'permission-denied') throw new Error('Firestore не разрешил доступ. Проверьте аккаунт владельца и публикацию правил для «Публикаций».');
+            throw e;
+          }
           finally { loaded = true; }
           var taskId=new URLSearchParams(location.search).get('agentTask');
           if (taskId && manualPublisher && window.KCAgentTasks) await openQueuedPublisherResult(taskId);
@@ -10236,6 +10341,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 
   /* ---------- вспомогательное ---------- */
   var ICON = {
+    robot: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3m-2 0h4M1 12v4m22-4v4M9 12h.01m6 0h.01M9 16h6"/>',
     estimateMail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
     estimateUpload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
     estimatePhoto: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 5"/>',
@@ -13187,7 +13293,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
         return { id: S.meta.projects[key].orderId, key: key };
       });
     } }) : null;
-  if (publications) NAV.splice(NAV.length - 1, 0, ['publications', 'Публикации', 'proj']);
+  if (publications) NAV.splice(4, 0, ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj']);
   function render(refreshCatalog) {
     document.documentElement.setAttribute('data-theme', S.theme);
     if (teamEnabled && !Remote.ready) {
@@ -13205,7 +13311,10 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     var nav = '<nav class="nav" aria-label="Разделы">' + NAV.map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '">' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;
+    var previousNav = $('.nav'), navLeft = previousNav ? previousNav.scrollLeft : 0;
     $('#root').innerHTML = '<div class="app"><main class="page" id="main">' + body + '</main>' + nav + fab + '</div>';
+    $('.nav').scrollLeft = navLeft;
+    if (!previousNav && publicationPage) $('.nav .on').scrollIntoView({block:'nearest',inline:'nearest'});
     if (computingCenter && $('#kc-computing')) computingCenter.mount($('#kc-computing'));
     if (publicationPage) publications.mount($('#kc-publications'));
     var kb1 = $('#kb'); if (kb1 && kbl) kb1.scrollLeft = kbl;
@@ -13255,7 +13364,9 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       if (publications && S.view === 'publications' && nv !== S.view) {
         if (!publications.canLeave()) return;
         publications.leave();
-      } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; return render(true); }
+      }
+      if (nv === 'agents') return location.assign('../?view=agents');
+      if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; return render(true); }
     if (a === 'calendar-day') {
       calendarDay = t.getAttribute('data-date');
       render();

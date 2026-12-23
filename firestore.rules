@@ -36,6 +36,106 @@ service cloud.firestore {
         || (own() && resource.data.email != request.auth.token.email && pendingRequest());
     }
 
+    function publicationsOwner(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'sidorovdmtr@gmail.com';
+    }
+
+    match /kubcrafter_publication_owners/{uid}/projects/{id} {
+      function ownPublication() {
+        return publicationsOwner(uid);
+      }
+
+      function validDraft(d) {
+        return d is map
+          && d.keys().hasOnly(['title','mode','furniture','description','characteristics',
+            'assets','variants','seoTitle','seoDescription','slug','category',
+            'priceConfirmed','rightsConfirmed','privacyConfirmed','compositionConfirmed'])
+          && d.title is string && d.title.size() <= 300
+          && d.mode in ['manual','assisted','automatic']
+          && d.furniture is string && d.description is string
+          && d.characteristics is string && d.seoTitle is string && d.seoDescription is string
+          && d.slug is string && d.category is string && d.assets is list && d.assets.size() <= 8
+          && d.variants is list && d.variants.size() == 3
+          && d.priceConfirmed is bool && d.rightsConfirmed is bool && d.privacyConfirmed is bool;
+      }
+
+      function validProject() {
+        let p = request.resource.data.project;
+        return request.resource.data.keys().hasOnly(['project', 'updatedAt'])
+          && request.resource.data.updatedAt == request.time
+          && id.matches('^[a-f0-9-]{36}$')
+          && p.keys().hasOnly(['id','revision','createdAt','draft','versions','approvedVersionId','crmRef','history'])
+          && p.id == id && p.revision is int && p.revision >= 0
+          && p.createdAt is string && p.crmRef == null
+          && p.approvedVersionId == null && p.versions is list && p.versions.size() <= 10
+          && p.history is list && p.history.size() == p.revision + p.versions.size() + 1
+          && validDraft(p.draft);
+      }
+
+      function appendVersion(prev, next) {
+        let version = next.versions[prev.versions.size()];
+        return next.revision == prev.revision && next.draft == prev.draft
+          && next.versions == prev.versions.concat([version])
+          && version.keys().hasOnly(['id','revision','number','at','content'])
+          && version.id is string && version.at is string && version.revision == next.revision
+          && version.number == next.versions.size() && version.content == next.draft
+          && (prev.versions.size() == 0 || prev.versions[prev.versions.size() - 1].revision < next.revision);
+      }
+
+      function validUpdate() {
+        let prev = resource.data.project;
+        let next = request.resource.data.project;
+        return next.createdAt == prev.createdAt
+          && next.history == prev.history.concat([next.history[prev.history.size()]])
+          && ((next.revision == prev.revision + 1 && next.versions == prev.versions)
+            || (next.versions.size() == prev.versions.size() + 1 && appendVersion(prev,next)));
+      }
+
+      allow get, list: if ownPublication();
+      allow create: if ownPublication() && validProject()
+        && request.resource.data.project.revision == 0 && request.resource.data.project.versions == [];
+      allow update: if ownPublication() && validProject() && validUpdate();
+    }
+
+    match /kubcrafter_publication_owners/{uid}/agent_tasks/{id} {
+      function ownQueue() {
+        return publicationsOwner(uid);
+      }
+
+      function validTask() {
+        let task = request.resource.data.task;
+        return request.resource.data.keys().hasOnly(['task','updatedAt'])
+          && request.resource.data.updatedAt == request.time
+          && id.matches('^(WP-)?[a-f0-9-]{36}$') && task.id == id
+          && task.keys().hasOnly(['id','agent','title','summary','prompt','files','instruction',
+            'createdAt','status','completedAt','response','responseFiles','resultState','target','publisherInput'])
+          && task.agent in ['publication','estimate','documents']
+          && task.title is string && task.title.size() <= 300
+          && task.summary is string && task.summary.size() <= 4000
+          && task.prompt is string && task.prompt.size() <= 100000
+          && task.instruction is string && task.instruction.size() <= 2000
+          && (task.instruction == '' || task.instruction.matches('^https://.*$'))
+          && task.createdAt is string && task.completedAt is string
+          && task.files is list && task.files.size() <= 10
+          && task.response is string && task.response.size() <= 100000
+          && task.responseFiles is list && task.responseFiles.size() <= 10
+          && ((task.status == 'waiting' && task.completedAt == '' && task.resultState == '')
+            || (task.status == 'completed' && task.completedAt != '' && task.resultState == 'pending'
+              && (task.response.size() > 0 || task.responseFiles.size() > 0)));
+      }
+
+      allow get, list: if ownQueue();
+      allow create: if ownQueue() && validTask() && request.resource.data.task.status == 'waiting'
+        && request.resource.data.task.response == '' && request.resource.data.task.responseFiles == [];
+      allow update: if ownQueue() && validTask() && resource.data.task.status == 'waiting'
+        && request.resource.data.task.diff(resource.data.task).affectedKeys().hasOnly([
+          'response','responseFiles','completedAt','status','resultState'
+        ])
+        && request.resource.data.task.responseFiles.hasAll(resource.data.task.responseFiles);
+    }
+
     match /money_test_catalog/{id} { allow read: if allowed(); allow create, update: if owner(); }
     match /money_prod_catalog/{id} { allow read: if allowed(); allow create, update: if owner(); }
 

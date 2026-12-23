@@ -6,7 +6,7 @@ app=open(H+'app.js',encoding='utf-8').read()
 css=open(H+'style.css',encoding='utf-8').read()
 agent_tasks=Path(H+'../agent-tasks.js').read_text(encoding='utf-8')
 XLSX='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'
-def page(config_tag, extra_head='', agent_script='<script src="agent-tasks.js"></script>'):
+def page(config_tag, extra_head='', agent_script='<script src="agent-tasks.js"></script><script src="src/publications-cloud.js"></script>'):
     return '''<!doctype html>
 <html lang="ru" data-theme="dark">
 <head>
