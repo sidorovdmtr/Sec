@@ -1224,7 +1224,13 @@
   function ldCur() { return S.lcard && S.lcard.id ? S.meta.leads[S.lcard.id] || null : null; }
   function ldInput(k, el) {
     var l = ldCur(); if (!l) return;
-    S.meta.leads[l.id] = KC.leadSetField(l, k, el.value, KC.nowISO());
+    var now = KC.nowISO(), updated = KC.leadSetField(l,k,el.value,now);
+    S.meta.leads[l.id] = updated;
+    if ((k === 'next' || (k === 'name' && S.meta.tasks['lead-contact:' + l.id])) &&
+        KC.scheduleLeadContact(S.meta.tasks,updated,now)) {
+      var block = $('#lcard #tkblock');
+      if (block) block.outerHTML = tasksBlock('lead',l.id);
+    }
     var ms = S.lcard.missing || [], i = ms.indexOf(k); if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
     if (ldTimer) clearTimeout(ldTimer);
     ldTimer = setTimeout(function () { ldTimer = null; persist(); }, 500);
@@ -1342,7 +1348,9 @@
     if (a === 'ld-panel-cancel') { c.panel = ''; c.err = ''; c.missing = []; return renderLCard(); }
     if (a === 'ld-later-do') {
       var idx = +val('#lp-later') || 0, nd = val('#lp-ndate');
-      S.meta.leads[l.id] = KC.leadToLater(l, idx, nd, now); addLog('lead', 'Лид «' + l.name + '» в долгострое: ' + KC.LEADS.LATER[idx], ''); persist();
+      S.meta.leads[l.id] = KC.leadToLater(l, idx, nd, now);
+      KC.scheduleLeadContact(S.meta.tasks,S.meta.leads[l.id],now);
+      addLog('lead', 'Лид «' + l.name + '» в долгострое: ' + KC.LEADS.LATER[idx], ''); persist();
       c.panel = ''; render(); return toast('В долгострое');
     }
     if (a === 'ld-lost-do') {
@@ -2745,12 +2753,21 @@
   function tkNowOpts() { return { today: KC.today(), nowLocal: KC.nowLocal(), leads: S.meta.leads }; }
   function tkDt(v) { return v ? ruDate(v) + (v.length > 10 ? ' ' + v.slice(11, 16) : '') : ''; }
   function tkAlarmIcon(c) { return c.alarm ? '<span class="tkalarm" role="img" aria-label="Напоминание сработало" title="Напоминание: ' + esc(tkDt(c.remind)) + '">' + svg('bell', 16) + '</span>' : ''; }
+  function taskOriginClass(task) {
+    if (task.ownerType === 'lead') return ' task-origin-lead';
+    if (task.ownerType === 'project') return ' task-origin-project';
+    return '';
+  }
+  function taskOriginBadge(task) {
+    var label = task.ownerType === 'lead' ? 'Лид' : task.ownerType === 'project' ? 'Проект' : '';
+    return label ? '<span class="task-origin-badge">' + label + '</span>' : '';
+  }
   function tkRow(c, showOwner, readOnly) {
-    var meta = [];
+    var meta = [taskOriginBadge(c)];
     if (c.status === 'done') meta.push('<span class="pill">выполнена ' + esc(ruDate(c.doneAt)) + '</span>');
     else { meta.push('<span class="pill' + (c.zone === 'none' ? ' warn' : '') + '">' + esc(c.zoneName) + '</span>'); if (c.due) meta.push('<span class="' + (c.late ? 'neg bold' : 'mu') + '">срок ' + esc(ruDate(c.due)) + (c.late ? ' (просрочена)' : '') + '</span>'); }
     if (showOwner && c.owner) meta.push('<span class="mu">' + esc(c.owner) + '</span>');
-    var cls = 'op glass tkrow' + (c.status === 'done' ? ' tkdone' : '');
+    var cls = 'op glass tkrow' + taskOriginClass(c) + (c.status === 'done' ? ' tkdone' : '');
     var content = '<div style="flex:1;min-width:0"><div class="t">' + tkPriorityBadge(c) + esc(c.title) + '</div><div class="s tkmeta">' + meta.join(' ') + '</div></div>' + tkAlarmIcon(c);
     if (readOnly) return '<div class="' + cls + '">' + content + '</div>';
     return '<button type="button" class="' + cls + '" data-act="tk-open" data-id="' + esc(c.id) + '">' + content + '</button>';
@@ -2779,7 +2796,7 @@
   function tkTile(c) {
     var who = c.owner ? '<span class="tiny mu">' + esc(c.owner) + '</span>' : '';
     var due = c.due ? '<span class="tiny ' + (c.late ? 'neg bold' : 'mu') + '">Срок ' + esc(ruDate(c.due)) + (c.late ? ' (просрочена)' : '') + '</span>' : '';
-    return '<button type="button" class="kcard glass tktile" data-act="tk-open" data-id="' + esc(c.id) + '" data-task="' + esc(c.id) + '"' + (DESK ? ' draggable="true"' : '') + '><span class="row between gap8" style="align-items:flex-start"><span class="kt">' + tkPriorityBadge(c) + esc(c.title) + '</span>' + tkAlarmIcon(c) + '</span>' + who + due + '</button>';
+    return '<button type="button" class="kcard glass tktile' + taskOriginClass(c) + '" data-act="tk-open" data-id="' + esc(c.id) + '" data-task="' + esc(c.id) + '"' + (DESK ? ' draggable="true"' : '') + '><span class="row between gap8" style="align-items:flex-start"><span class="kt">' + tkPriorityBadge(c) + esc(c.title) + '</span>' + tkAlarmIcon(c) + '</span>' + taskOriginBadge(c) + who + due + '</button>';
   }
   function tkDrop(id, zone) {
     var t = S.meta.tasks[id]; if (!t || t.status === 'done' || KC.taskZone(zone).id === KC.taskZone(t.zone).id) return;
@@ -2818,6 +2835,7 @@
       events.get(date).push({ time: time, task: task });
     }
     KC.tasksToList(S.meta.tasks).forEach(function (task) {
+      if (task.contactCancelled) return;
       var reminder = (task.remind || '').slice(0, 10);
       if (reminder) add(reminder, task.remind.slice(11, 16), task);
       if (task.due !== reminder) add(task.due, '', task);
@@ -2836,9 +2854,9 @@
       return a.time.localeCompare(b.time) || (a.task.title || '').localeCompare(b.task.title || '', 'ru');
     }).map(function (event) {
       var task = event.task, owner = KC.taskOwnerName(task, S.meta.leads), done = task.status === 'done';
-      return '<button type="button" class="glass calendar-task' + (done ? ' tkdone' : '') + '" data-act="tk-open" data-id="' + esc(task.id) + '">' +
+      return '<button type="button" class="glass calendar-task' + taskOriginClass(task) + (done ? ' tkdone' : '') + '" data-act="tk-open" data-id="' + esc(task.id) + '">' +
         '<span class="pill">' + esc(event.time || 'Весь день') + '</span><span class="calendar-task-title"><b>' + esc(task.title || 'Без названия') + '</b>' +
-        (owner ? '<small class="mu">' + esc(owner) + '</small>' : '') + '</span>' + (done ? '<span class="small mu">Выполнена</span>' : '') + '</button>';
+        taskOriginBadge(task) + (owner ? '<small class="mu">' + esc(owner) + '</small>' : '') + '</span>' + (done ? '<span class="small mu">Выполнена</span>' : '') + '</button>';
     });
     var addLabel = 'Добавить задачу на ' + ruDateFull(selected);
     return '<div class="row gap8"><div class="h2" style="margin:0">Календарь</div>' +
