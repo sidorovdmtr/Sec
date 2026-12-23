@@ -3706,7 +3706,9 @@
     if (a === 'switchmode') {
       var to = S.mode === 'test' ? 'prod' : 'test';
       if (to === 'prod' && !confirm('Перейти на РАБОЧУЮ базу? Все записи будут настоящими.')) return;
-      lsSet('kc.mode', to); load(); render(); remoteInit(); return;
+      lsSet('kc.mode', to); load(); render();
+      if (Remote.ready) syncNow(); else remoteInit();
+      return;
     }
     if (a === 'theme' ) return;
   }
@@ -3826,7 +3828,8 @@
   function onFocusIn(e) { var id = e.target && e.target.id; if (id && (id === 'f-cp' || id === 'f-art' || id === 'f-proj')) showSug(id); }
 
   function init() {
-    if (new URLSearchParams(location.search).get('view') === 'agents') S.view = 'agents';
+    var view = new URLSearchParams(location.search).get('view');
+    if (['ops','projects','leads','tasks','agents','calendar','catalog','settings'].includes(view)) S.view = view;
     storageInit().then(start);
   }
   function start() {

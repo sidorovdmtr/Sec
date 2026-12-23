@@ -13365,7 +13365,9 @@ window.KC_CONFIG={allowProd:false,sw:false,publicationsSandbox:true,
         if (!publications.canLeave()) return;
         publications.leave();
       }
-      if (nv === 'agents') return location.assign('../?view=agents');
+      if (nv === 'agents' || (nv !== 'publications' && new URLSearchParams(location.search).get('storage') === 'cloud')) {
+        return location.assign('../?view=' + encodeURIComponent(nv));
+      }
       if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; return render(true); }
     if (a === 'calendar-day') {
       calendarDay = t.getAttribute('data-date');
