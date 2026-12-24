@@ -4,9 +4,10 @@ H=os.path.dirname(os.path.abspath(__file__))+'/'
 core=open(H+'core.js',encoding='utf-8').read()
 app=open(H+'app.js',encoding='utf-8').read()
 css=open(H+'style.css',encoding='utf-8').read()
+contacts=Path(H+'contacts.js').read_text(encoding='utf-8')
 agent_tasks=Path(H+'../agent-tasks.js').read_text(encoding='utf-8')
 XLSX='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'
-def page(config_tag, extra_head='', agent_script='<script src="agent-tasks.js"></script><script src="src/publications-cloud.js"></script>'):
+def page(config_tag, extra_head='', agent_script='<script src="agent-tasks.js"></script><script src="src/publications-cloud.js"></script><script src="src/contacts.js"></script>'):
     return '''<!doctype html>
 <html lang="ru" data-theme="dark">
 <head>
@@ -37,7 +38,7 @@ def page(config_tag, extra_head='', agent_script='<script src="agent-tasks.js"><
 </html>
 '''
 os.makedirs(H+'dist/deploy',exist_ok=True)
-open(H+'dist/artifact.html','w',encoding='utf-8').write(page('<script>window.KC_CONFIG={allowProd:false,sw:false};</script>', agent_script='<script>'+agent_tasks+'</script>'))
+open(H+'dist/artifact.html','w',encoding='utf-8').write(page('<script>window.KC_CONFIG={allowProd:false,sw:false};</script>', agent_script='<script>'+agent_tasks+contacts+'</script>'))
 open(H+'dist/deploy/index.html','w',encoding='utf-8').write(page('<script src="config.js"></script>','<link rel="manifest" href="manifest.webmanifest">\n<link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">\n<link rel="apple-touch-icon" href="icon-180.png">\n'))
 print(len(page('')))
 

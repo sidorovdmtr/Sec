@@ -525,7 +525,7 @@
     if (projectsMeta && projectsMeta[key]) return { error: 'Проект «' + key + '» уже есть: выберите другое название' };
     var miss = leadMissing(l, leadStage(l), 5);
     if (miss.length) return { error: 'Чтобы создать проект, заполните: ' + miss.map(leadFieldLabel).join(', '), missing: miss };
-    var f = {}; ['client', 'phone', 'address', 'next'].forEach(function (k) { var v = leadField(l, k); if (v) f[k] = v; });
+    var f = {}; ['client', 'phone', 'address', 'next', 'contactId'].forEach(function (k) { var v = leadField(l, k); if (v) f[k] = v; });
     var project = { status: 'work', stage: CRM.FIRST, f: f, lead: { id: l.id, name: l.name, f: Object.assign({}, l.f) }, hist: [{ at: now, t: 'Создан из лида «' + (l.name || '') + '»' }].concat(l.hist || []).slice(0, 60), updatedAt: now };
     var lead = Object.assign({}, l); lead.status = 'won'; lead.projectKey = key; lead.updatedAt = now; leadPush(lead, 'Создан проект «' + key + '»', now);
     return { lead: lead, project: project };

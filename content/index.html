@@ -10341,6 +10341,7 @@ window.KC_CONFIG={allowProd:false,sw:false,publicationsSandbox:true,
 
   /* ---------- вспомогательное ---------- */
   var ICON = {
+    contacts: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="9" r="2"/><path d="M7 16a5 5 0 0 1 10 0"/>',
     robot: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3m-2 0h4M1 12v4m22-4v4M9 12h.01m6 0h.01M9 16h6"/>',
     estimateMail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
     estimateUpload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
@@ -13294,6 +13295,7 @@ window.KC_CONFIG={allowProd:false,sw:false,publicationsSandbox:true,
       });
     } }) : null;
   if (publications) NAV.splice(4, 0, ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj']);
+  if (publications && new URLSearchParams(location.search).get('storage')==='cloud') NAV.splice(3,0,['contacts','Контакты','contacts']);
   function render(refreshCatalog) {
     document.documentElement.setAttribute('data-theme', S.theme);
     if (teamEnabled && !Remote.ready) {

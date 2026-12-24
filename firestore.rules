@@ -136,6 +136,106 @@ service cloud.firestore {
         && request.resource.data.task.responseFiles.hasAll(resource.data.task.responseFiles);
     }
 
+    match /{directory}/{id} {
+      function contactDirectory() {
+        return directory in ['money_test_contacts','money_prod_contacts'];
+      }
+
+      function profileQueue() {
+        return directory in ['money_test_contact_jobs','money_prod_contact_jobs'];
+      }
+
+      function jobDirectory() {
+        return directory == 'money_prod_contacts' ? 'money_prod_contact_jobs' : 'money_test_contact_jobs';
+      }
+
+      function sourceDirectory() {
+        return directory == 'money_prod_contact_jobs' ? 'money_prod_contacts' : 'money_test_contacts';
+      }
+
+      function validContact() {
+        let c = request.resource.data;
+        return c.id == id && id.matches('^[a-f0-9-]{36}$')
+          && c.keys().hasOnly(['id','type','name','phone','messenger','address','apartment','intercom','floor',
+            'features','profiling','profileJobId','profileRevision','mentions','revision','createdAt','updatedAt'])
+          && c.type in ['client','lead','supplier']
+          && c.name is string && c.name.size() > 0 && c.name.size() <= 300
+          && c.phone is string && c.phone.size() <= 300
+          && c.messenger is string && c.messenger.size() <= 300
+          && c.address is string && c.address.size() <= 300
+          && c.apartment is string && c.apartment.size() <= 300
+          && c.intercom is string && c.intercom.size() <= 300
+          && c.floor is string && c.floor.size() <= 300
+          && c.features is string && c.features.size() <= 4000
+          && c.profiling is string && c.profiling.size() <= 100000
+          && c.profileJobId is string
+          && c.mentions is list && c.mentions.size() <= 2000
+          && c.revision is int && c.profileRevision is int
+          && c.createdAt is string && c.updatedAt is string;
+      }
+
+      function resultMatches(c, previous) {
+        let jobId = c.profileJobId;
+        let job = getAfter(/databases/$(database)/documents/$(jobDirectory())/$(jobId)).data;
+        return owner() && jobId.matches('^[a-f0-9]{64}$') && jobId != previous.profileJobId
+          && job.contactId == id && job.sourceRevision == c.profileRevision
+          && job.status == 'completed' && job.resultState == 'applied' && job.response == c.profiling;
+      }
+
+      function validContactUpdate() {
+        let c = request.resource.data;
+        let previous = resource.data;
+        return c.createdAt == previous.createdAt && c.revision == previous.revision + 1
+          && (c.type == 'supplier') == (previous.type == 'supplier')
+          && c.profileRevision == previous.profileRevision + (c.features == previous.features ? 0 : 1)
+          && c.mentions.hasAll(previous.mentions)
+          && ((c.profiling == previous.profiling && c.profileJobId == previous.profileJobId)
+            || (c.diff(previous).affectedKeys().hasOnly(['profiling','profileJobId','revision','updatedAt'])
+              && resultMatches(c,previous)));
+      }
+
+      function validRequest() {
+        let job = request.resource.data;
+        let contact = get(/databases/$(database)/documents/$(sourceDirectory())/$(job.contactId)).data;
+        return job.id == id && id.matches('^[a-f0-9]{64}$')
+          && job.keys().hasOnly(['id','agent','contactId','sourceRevision','notes','title','summary',
+            'status','createdAt','completedAt','response','resultState'])
+          && job.agent == 'negotiator' && job.status == 'waiting'
+          && job.contactId is string && job.sourceRevision == contact.profileRevision
+          && job.notes == contact.features && job.notes is string && job.notes.size() > 0
+          && job.title == 'Профайлинг контакта'
+          && job.summary == 'Подготовить рекомендации по общению на основе заметки менеджера.'
+          && job.createdAt is string && job.completedAt == '' && job.response == '' && job.resultState == '';
+      }
+
+      function validCompletion(job) {
+        let contact = getAfter(/databases/$(database)/documents/$(sourceDirectory())/$(job.contactId)).data;
+        return job.response.size() > 0 && job.completedAt is string && job.completedAt.size() > 0
+          && ((job.resultState == 'applied' && contact.profileRevision == job.sourceRevision
+            && contact.profileJobId == id && contact.profiling == job.response)
+            || (job.resultState == 'stale' && contact.profileRevision != job.sourceRevision));
+      }
+
+      function validResponse() {
+        let job = request.resource.data;
+        return resource.data.status == 'waiting'
+          && job.diff(resource.data).affectedKeys().hasOnly(['status','completedAt','response','resultState'])
+          && job.response is string && job.response.size() <= 100000
+          && ((job.status == 'waiting' && job.completedAt == '' && job.resultState == '')
+            || (job.status == 'completed' && validCompletion(job)));
+      }
+
+      allow get, list: if (contactDirectory() && allowed()) || (profileQueue() && owner());
+      allow get: if profileQueue() && allowed() && (resource == null || resource.data.status == 'waiting');
+      allow create: if (contactDirectory() && allowed() && validContact()
+          && request.resource.data.revision == 1 && request.resource.data.profileRevision == 1
+          && request.resource.data.profiling == '' && request.resource.data.profileJobId == ''
+          && request.resource.data.mentions == [])
+        || (profileQueue() && allowed() && validRequest());
+      allow update: if (contactDirectory() && allowed() && validContact() && validContactUpdate())
+        || (profileQueue() && owner() && validResponse());
+    }
+
     match /money_test_catalog/{id} { allow read: if allowed(); allow create, update: if owner(); }
     match /money_prod_catalog/{id} { allow read: if allowed(); allow create, update: if owner(); }
 
