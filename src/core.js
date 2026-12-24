@@ -100,7 +100,7 @@
       id: f.id || uid(),
       kind: f.kind || (amt < 0 ? 'expense' : 'income'),
       wallet: f.wallet, amount: amt, date: f.date || today(), planned: !!f.planned,
-      counterparty: (f.counterparty || '').trim(), article: (f.article || '').trim(), project: (f.project || '').trim(),
+      counterparty: (f.counterparty || '').trim(), ...(f.contactId ? {contactId:f.contactId} : {}), article: (f.article || '').trim(), project: (f.project || '').trim(),
       description: (f.description || '').trim(), accrualDate: f.accrualDate || '', docNo: f.docNo || '', order: f.order || '',
       source: f.source || 'phone', bankState: f.bankState || defaultBankState(f.wallet, f.source),
       bankKey: f.bankKey || '', bankDate: f.bankDate || '', bankPurpose: f.bankPurpose || '', pairId: f.pairId || '',

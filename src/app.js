@@ -138,7 +138,7 @@
     Team.state = state;
     if (wasReady && !allowed) {
       if (contactPicker) closeContactPicker();
-      contactPage.rows=[];contactPage.draft=null;contactPage.before=null;contactPage.mode='';
+      contactPage.rows=[];contactPage.draft=null;contactPage.before=null;contactPage.mode='';contactImport=null;
       clearTimeout(Remote.timer);
       if (estimateWatch) estimateWatch.stop();
       estimateWatch = null;
@@ -888,10 +888,11 @@
     var f = newForm();
     if (rec) {
       f.editId = rec.id; f.type = KC.isTransfer(rec) ? 'transfer' : (rec.amount < 0 ? 'expense' : 'income');
-      f.amount = String(Math.abs(rec.amount) / 100).replace('.', ','); f.wallet = rec.wallet; f.counterparty = rec.counterparty; f.article = rec.article; f.project = rec.project;
+      f.amount = String(Math.abs(rec.amount) / 100).replace('.', ','); f.wallet = rec.wallet; f.counterparty = rec.counterparty; f.contactId = rec.contactId || ''; f.article = rec.article; f.project = rec.project;
       f.description = rec.description; f.date = rec.date; f.planned = rec.planned; f.artSuggested = rec.autofill === 'suggested'; f.locked = rec.source === 'bank' || !!rec.bankKey;
     }
     S.form = f; renderForm();
+    if (contactPage.mode!==S.mode && !contactPage.loading) loadContacts();
   }
   function walletBtns(sel, key) {
     return '<div class="wsel">' + KC.WALLETS.filter(function (w) { return !w.hidden || sel === w.id; }).map(function (w) { return '<button type="button" class="chip ' + (sel === w.id ? 'on' : '') + '" data-act="wallet" data-k="' + key + '" data-v="' + w.id + '"' + (S.form.locked && key === 'wallet' ? ' disabled' : '') + '>' + esc(w.name) + '</button>'; }).join('') + '</div>';
@@ -915,7 +916,7 @@
     } else {
       h += '<div class="field"><label for="f-amount">Сумма</label><input id="f-amount" class="input big ' + (f.type === 'expense' ? 'neg' : 'pos') + '" type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0" value="' + esc(f.amount) + '"' + lock + '></div>' +
         '<div class="field"><label>Со счёта</label>' + walletBtns(f.wallet, 'wallet') + '</div>' +
-        '<div class="field"><label for="f-cp">Контрагент</label><input id="f-cp" class="input" type="text" enterkeyhint="next" autocomplete="off" value="' + esc(f.counterparty) + '"><div class="sug" id="sug-f-cp"></div></div>' +
+        '<div class="field"><label for="f-cp">Контрагент</label><input id="f-cp" class="input" type="text" enterkeyhint="next" autocomplete="off" value="' + esc(f.counterparty) + '"><div class="sug" id="sug-f-cp"></div>' + contactPickButton('operation',null,f.contactId || operationContact(f.counterparty)?.id) + '</div>' +
         '<div class="field"><label for="f-art">Статья</label><input id="f-art" class="input ' + (f.artSuggested ? 'suggested' : '') + '" type="text" enterkeyhint="next" autocomplete="off" placeholder="Выберите из списка" value="' + esc(f.article) + '"><div class="sug" id="sug-f-art"></div><div class="tiny" id="arthint" style="color:var(--warntx)">' + (!S.meta.articles.filter(function (x) { return !x.system && !x.archived; }).length ? 'Справочник статей пуст: добавьте статьи в Настройках. ' : '') + (f.artSuggested ? 'Подставлена по истории контрагента. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '') + '</div></div>' +
         '<div class="field"><label for="f-proj">Проект</label><input id="f-proj" class="input" type="text" enterkeyhint="next" autocomplete="off" placeholder="Поиск по буквам" value="' + esc(f.project) + '"><div class="sug" id="sug-f-proj"></div></div>' +
         '<div class="field"><label for="f-desc">Описание</label><input id="f-desc" class="input" type="text" enterkeyhint="done" autocomplete="off" placeholder="Что оплатили" value="' + esc(f.description) + '"></div>' +
@@ -947,7 +948,7 @@
   function hideSug(id) { var box = $('#sug-' + id); if (box) box.classList.remove('open'); }
   function setField(id, val) {
     var f = S.form, inp = $('#' + id); if (inp) inp.value = val;
-    if (id === 'f-cp') { f.counterparty = val; autoArticle(); }
+    if (id === 'f-cp') { setOperationCounterparty(val); autoArticle(); }
     if (id === 'f-art') { f.article = val; f.artSuggested = false; refreshArt(); }
     if (id === 'f-proj') f.project = val;
     if (id === 'f-desc') f.description = val;
@@ -993,7 +994,7 @@
     if (id === 'f-cp' || id === 'f-proj') {
       var inp = e.target, v = inp.value.trim(), box = $('#sug-' + id), first = box && box.classList.contains('open') ? box.querySelector('button') : null;
       if (v.length >= 1 && first && first.getAttribute('data-v').toLowerCase().indexOf(v.toLowerCase()) === 0) setField(id, first.getAttribute('data-v'));
-      else if (id === 'f-cp') { S.form.counterparty = v; autoArticle(); }
+      else if (id === 'f-cp') { setOperationCounterparty(v); autoArticle(); }
       hideSug(id);
     }
     nextFocus(id);
@@ -1002,7 +1003,7 @@
     var id = e.target.id, f = S.form; if (!f || !id) return;
     var v = e.target.value;
     if (id === 'f-amount') f.amount = v;
-    else if (id === 'f-cp') { f.counterparty = v; showSug(id); }
+    else if (id === 'f-cp') { setOperationCounterparty(v); showSug(id); }
     else if (id === 'f-art') { showSug(id); }
     else if (id === 'f-proj') { f.project = v; showSug(id); }
     else if (id === 'f-desc') f.description = v;
@@ -1029,9 +1030,10 @@
     if (errs.length) { f.errors = errs; return renderErrs(); }
     var pj = f.project.trim(), canon = pj ? KC.findProjectName(S.records, S.meta.projects, pj) : null, canonNote = canon && canon !== pj ? canon : '';
     if (canonNote) pj = canonNote;
-    var fields = { wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: f.counterparty.trim(), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
+    var contactId=f.contactId||operationContact(f.counterparty)?.id||'';
+    var fields = { contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: f.counterparty.trim(), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
     if (f.editId) {
-      var rec = byId(f.editId), patch = { counterparty: fields.counterparty, article: fields.article, project: fields.project, description: fields.description, planned: fields.planned, autofill: fields.autofill };
+      var rec = byId(f.editId), patch = { contactId:contactId, counterparty: fields.counterparty, article: fields.article, project: fields.project, description: fields.description, planned: fields.planned, autofill: fields.autofill };
       if (!f.locked) { patch.amount = signed; patch.wallet = f.wallet; patch.date = f.date; if (rec.wallet !== f.wallet) patch.bankState = KC.defaultBankState(f.wallet, rec.source); }
       commit({ patches: [{ id: rec.id, patch: patch }] }, 'update', 'Изменена операция ' + money(signed) + (fields.article ? ' (' + fields.article + ')' : ''), rec.id);
       closeForm(); toast(saveNote('Изменения сохранены', canonNote)); return render();
@@ -2019,7 +2021,7 @@
     var revision = input.closest('.project-estimate').getAttribute('data-estimate-revision');
     return updateEstimate(key, revision, function (latest) {
       var item = latest.items[index];
-      if (item.status[estimateAssembly] || item.inStock) throw new Error('Поставщик этой позиции сейчас недоступен для изменения.');
+      if (item.status[estimateAssembly] || item.inStock) throw new Error('Контрагент этой позиции сейчас недоступен для изменения.');
       if (item.supplier!==supplier) item.supplierContactId='';
       item.supplier = supplier;
       return latest;
@@ -2129,7 +2131,7 @@
   var estimateEditFields = ['name', 'article', 'quantity', 'unit', 'supplier'];
   function estimateItemForm(draft, readOnly) {
     if (!draft || readOnly) return '';
-    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Поставщик', 100]];
+    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Контрагент', 100]];
     return '<div class="glass shipment-form row gap8 wrap">' + fields.map(function (field) {
       var searchField = field[0] === 'name' || field[0] === 'article';
       return '<label class="cflabel"><span>' + field[1] + '</span><input class="input" type="text" data-estimate-field="' + field[0] + '"' +
@@ -2164,7 +2166,7 @@
       next.items.push(item);
       return next;
     }).then(function () {
-      if (item.supplierContactId) contactRepo().mention(item.supplierContactId,card.project).catch(function () {toast('Поставщик сохранён. Журнал контакта не обновился.');});
+      if (item.supplierContactId) contactRepo().mention(item.supplierContactId,card.project).catch(function () {toast('Контрагент сохранён. Журнал контакта не обновился.');});
       card.estimateDraft = null;
       card.estimateQuery = '';
       refreshEstimateCard(key);
@@ -2179,7 +2181,7 @@
   function exportProjectEstimate() {
     var estimate = projectEstimates.get(projectEstimateKey());
     if (!estimate || !estimate.items.length) return;
-    var rows = [['№', 'Наименование', 'Артикул', 'Кол-во', 'Ед. изм.', 'Поставщик', 'Место закупки',
+    var rows = [['№', 'Наименование', 'Артикул', 'Кол-во', 'Ед. изм.', 'Контрагент', 'Место закупки',
       'Текущая стадия', 'Не закупать (есть в цехе)'].concat(estimateStages, ['Погружено', 'Примечания'])];
     var history = [['№ позиции', 'Наименование', 'Артикул', 'Отменённая стадия', 'Дата и время (МСК)', 'Есть в цехе']];
     estimate.items.forEach(function (row, index) {
@@ -2218,7 +2220,7 @@
         '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') +
         (readOnly || draft ? '' : editButton('pc-estimate-edit', 'Редактировать позицию «' + row.name + '»', ' data-row="' + index + '"')) + '</div>' +
         '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
-        '<label class="estimate-supplier cflabel"><span>Поставщик</span><input class="input" type="text" data-estimate-supplier="' + index + '" list="estimate-supplier-suggestions" autocomplete="off" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' + (readOnly || assembled || row.inStock?'':contactPickButton('supplier',index,row.supplierContactId)) +
+        '<label class="estimate-supplier cflabel"><span>Контрагент</span><input class="input" type="text" data-estimate-supplier="' + index + '" list="estimate-supplier-suggestions" autocomplete="off" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' + (readOnly || assembled || row.inStock?'':contactPickButton('supplier',index,row.supplierContactId)) +
         (notes ? '<div class="estimate-notes small mu">' + notes + '</div>' : '') +
         '<div class="estimate-progress">' + quick + '<label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly || assembled ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
         '<details class="estimate-stage-menu"><summary title="Показать стадии">' + esc(currentStage) + (assembled ? ' · в отгрузке' : '') + '</summary><div class="estimate-stages">' + statuses + '</div></details><details class="estimate-history small"' + (row.cancellations.length ? '' : ' hidden') + '>' + estimateHistory(row) + '</details></div></li>');
@@ -2311,7 +2313,8 @@
         if (qtyCol < 0) return;
         var noteCols = cols.reduce(function (out, col, i) { if (/^примечани/.test(col)) out.push(i); return out; }, []);
         var statusCols = estimateStages.map(function (label) { return cols.indexOf(label.toLowerCase().replace(/ё/g, 'е')); });
-        var supplierCol = cols.indexOf('поставщик');
+        var supplierCol = cols.indexOf('контрагент');
+        if (supplierCol === -1) supplierCol = cols.indexOf('поставщик');
         var stockCol = cols.findIndex(function (col) { return /^не закупать(?:\s|$)/.test(col); });
         function marked(cell) { return /^(да|true|истина|1|✓|✔|x|х)$/i.test(String(cell || '').trim()); }
         table.slice(header + 1).forEach(function (row) {
@@ -3423,7 +3426,123 @@
     catalogRefresh(state);
   }
 
-  var contactTypes = {client:'Клиент',lead:'Лид',supplier:'Поставщик'};
+  var contactTypes = {client:'Клиент',lead:'Лид',supplier:'Контрагент'};
+  function operationContact(name) {
+    var key=KCContacts.nameKey(name);
+    if (!key || contactPage.mode!==S.mode) return null;
+    var alias=contactPage.aliases && Object.hasOwn(contactPage.aliases,key) && contactPage.aliases[key];
+    if (alias) return contactPage.rows.find(function (c) {return c.id===alias;}) || null;
+    var matches=contactPage.rows.filter(function (c) {return KCContacts.nameKey(c.name)===key;});
+    return matches.length===1 ? matches[0] : null;
+  }
+  function setOperationCounterparty(value) {
+    if (KCContacts.nameKey(S.form.counterparty)!==KCContacts.nameKey(value)) S.form.contactId='';
+    S.form.counterparty=value;
+  }
+  function canImportCounterparties() {return S.mode==='prod' && teamOwner() && Remote.ready;}
+  var contactImport = null;
+  async function prepareContactImport() {
+    if (!canImportCounterparties() || contactPage.importing) return;
+    contactPage.importing=true;contactPage.error='';contactPage.importReport='';
+    var user=Remote.user;
+    render();
+    try {
+      var repo=contactRepo();
+      var snapshot=await Promise.all([Remote.fs.getDocsFromServer(col('records')),repo.list(),repo.aliases()]);
+      if (Remote.user!==user || !canImportCounterparties()) return;
+      var records=snapshot[0].docs.map(function (row) {return row.data();});
+      contactImport={user:user,groups:KCContacts.counterpartiesPlan(records,snapshot[1],snapshot[2]),page:0};
+    } catch (error) {contactPage.error=error.message;}
+    finally {contactPage.importing=false;if (S.view==='contacts') render();}
+  }
+  async function confirmContactImport() {
+    if (!contactImport || contactPage.importing) return;
+    var plan=contactImport, valid=function () {return Remote.user===plan.user && canImportCounterparties();};
+    try {
+      if (!valid()) throw new Error('Войдите под аккаунтом владельца рабочей базы.');
+      if (plan.groups.some(function (group) {
+        return group.rows.filter(function (row) {return !row.excluded;}).length>1 && !group.reviewed;
+      })) throw new Error('Проверьте группы похожих имён: объедините их или оставьте отдельными.');
+      var decisions=KCContacts.importDecisions(plan.groups);
+      if (!decisions.length) throw new Error('В импорте нет выбранных контактов.');
+      contactPage.importing=true;contactPage.error='';render();
+      var result=await contactRepo().importCounterparties(decisions,valid);
+      if (!valid()) return;
+      contactPage.importReport='Создано контактов: '+result.created+'. Связано с существующими: '+result.linked+'.'+
+        (result.failed?' Не перенесено: '+result.failed+'. Можно открыть новую сверку.':'');
+      contactImport=null;
+      await loadContacts();
+    } catch (error) {contactPage.error=error.message;}
+    finally {contactPage.importing=false;if (S.view==='contacts') render();}
+  }
+  function contactImportTargets(matches,target,id) {
+    var unique=new Map(matches.map(function (c) {return [c.id,c];}));
+    if (!unique.size) return '';
+    return '<label>Связать с существующим контактом<select class="input" data-contact-import="target" '+id+'>'+
+      '<option value="">Создать новую карточку</option>'+Array.from(unique.values()).map(function (c) {
+        return '<option value="'+esc(c.id)+'"'+(target===c.id?' selected':'')+'>'+esc(c.name)+'</option>';
+      }).join('')+'</select></label>';
+  }
+  function importReview() {
+    var plan=contactImport, size=20, first=plan.page*size;
+    var cards=plan.groups.slice(first,first+size).map(function (group,offset) {
+      var index=first+offset, groupAttr='data-group="'+index+'"';
+      var candidates=group.rows.filter(function (row) {return !row.excluded;});
+      var duplicate=candidates.length>1;
+      var rows=group.rows.map(function (row,i) {
+        var attrs=groupAttr+' data-row="'+i+'"';
+        var exclude='<button type="button" class="btn" data-act="contact-import-exclude" '+attrs+'>'+(row.excluded?'Вернуть':'Исключить')+'</button>';
+        return '<div class="contact-import-row'+(row.excluded?' mu':'')+'"><div class="row gap8 wrap">'+
+          (!row.excluded?'<label class="row gap8"><input type="checkbox" data-contact-import="selected" '+attrs+(row.selected?' checked':'')+'>Выбрать</label>':'')+
+          '<b>'+esc(row.name)+'</b><small>'+row.count+' оп.</small>'+exclude+'</div>'+
+          (row.excluded || group.merge ? '' : '<label>Итоговое имя<input class="input" maxlength="300" data-contact-import="edited" '+attrs+
+            ' value="'+esc(row.edited)+'"'+(row.target?' disabled':'')+'></label>'+contactImportTargets(row.matches,row.target,attrs))+'</div>';
+      }).join('');
+      return '<section class="glass contact-import-group"><div class="row gap8 wrap">'+(duplicate?'<b>Возможные дубли</b>':'')+
+        (duplicate?'<button class="chip'+(group.merge?' on':'')+'" data-act="contact-import-merge" '+groupAttr+'>Объединить группу</button>'+
+          '<button class="chip'+(group.reviewed&&!group.merge?' on':'')+'" data-act="contact-import-separate" '+groupAttr+'>Оставить отдельно</button>':'')+
+        '</div>'+rows+(group.merge&&candidates.length?
+          '<label>Вариант имени<select class="input" data-contact-import="pickName" '+groupAttr+'><option value="">Выберите вариант</option>'+
+            candidates.map(function (row) {return '<option>'+esc(row.name)+'</option>';}).join('')+'</select></label>'+
+          '<label>Итоговое имя группы<input class="input" maxlength="300" data-contact-import="name" '+groupAttr+' value="'+esc(group.name)+'"'+(group.target?' disabled':'')+'></label>'+
+          contactImportTargets(candidates.flatMap(function (row) {return row.matches;}),group.target,groupAttr):'')+'</section>';
+    }).join('');
+    var pages=Math.ceil(plan.groups.length/size);
+    return '<div class="row gap8 wrap"><button class="btn" data-act="contact-import-cancel">Отмена</button>'+
+      '<button class="btn" data-act="contact-import-combine">Объединить выбранные</button>'+
+      '<button class="btn main" data-act="contact-import-confirm">Подтвердить импорт</button></div>'+
+      '<p class="small mu">Сверьте похожие имена. Чтобы собрать свою группу, отметьте нужные строки. Исключённые строки останутся в операциях.</p>'+
+      (pages>1?'<div class="row gap8 wrap"><button class="btn" data-act="contact-import-page" data-delta="-1"'+(first===0?' disabled':'')+'>←</button>'+
+        '<span>Страница '+(plan.page+1)+' из '+pages+'</span><button class="btn" data-act="contact-import-page" data-delta="1"'+(plan.page+1===pages?' disabled':'')+'>→</button></div>':'')+
+      (cards||'<p class="mu">Новых имён для импорта нет.</p>');
+  }
+  function contactImportAction(action,button) {
+    if (action==='contact-import-cancel') {contactImport=null;contactPage.error='';return render();}
+    if (action==='contact-import-confirm') return confirmContactImport();
+    if (!contactImport || contactPage.importing) return;
+    var groups=contactImport.groups, group=groups[Number(button.dataset.group)];
+    if (action==='contact-import-page') contactImport.page+=Number(button.dataset.delta);
+    if (action==='contact-import-exclude') {
+      var row=group.rows[Number(button.dataset.row)];
+      row.excluded=!row.excluded;
+      row.selected=false;
+      if (group.target && !group.rows.some(function (item) {return !item.excluded&&item.matches.some(function (c) {return c.id===group.target;});})) group.target='';
+    }
+    if (action==='contact-import-merge' || action==='contact-import-separate') {
+      group.merge=action==='contact-import-merge';group.reviewed=true;
+    }
+    if (action==='contact-import-combine') {
+      var rows=groups.flatMap(function (item) {return item.rows.filter(function (entry) {return entry.selected&&!entry.excluded;});});
+      if (rows.length<2) return toast('Отметьте хотя бы два имени.');
+      rows.forEach(function (entry) {entry.selected=false;});
+      groups.forEach(function (item) {item.rows=item.rows.filter(function (entry) {return !rows.includes(entry);});});
+      contactImport.groups=[{rows:rows,name:rows[0].edited,target:(rows.find(function (entry) {return entry.target;})||{}).target||'',merge:true,reviewed:true}]
+        .concat(groups.filter(function (item) {return item.rows.length;}));
+      contactImport.page=0;
+    }
+    contactPage.error='';
+    render();
+  }
   var contactFields = {name:'Имя или организация',phone:'Телефон',messenger:'Мессенджер',address:'Адрес',apartment:'Квартира',intercom:'Домофон',floor:'Этаж',features:'Особенности'};
   var contactPage = {rows:[],mode:'',query:'',type:'',draft:null,before:null,loading:false,error:''};
   var contactPicker = null;
@@ -3442,8 +3561,8 @@
     var mode=S.mode, user=Remote.user;
     contactPage.loading=true; contactPage.error='';
     try {
-      var rows=await contactRepo().list();
-      if (mode===S.mode && user===Remote.user) {contactPage.rows=rows;contactPage.mode=mode;}
+      var repo=contactRepo(), data=await Promise.all([repo.list(),repo.aliases()]);
+      if (mode===S.mode && user===Remote.user) {contactPage.rows=data[0];contactPage.aliases=data[1];contactPage.mode=mode;}
     } catch (error) {contactPage.error=error.message;}
     finally {
       contactPage.loading=false;
@@ -3481,6 +3600,16 @@
       if (!task.contactCancelled && linked.has(task.ownerType+':'+task.ownerKey)) entries.push({name:task.title,
         label:'Задача',action:'tk-open',attr:'data-id',id:task.id,at:task.createdAt});
     });
+    var aliases=contactPage.aliases||{}, nameKey=KCContacts.nameKey(c.name);
+    var soleName=operationContact(c.name)?.id===c.id;
+    S.records.forEach(function (record) {
+      if (record.deleted || KC.isTransfer(record)) return;
+      var key=KCContacts.nameKey(record.counterparty);
+      var inferred=Object.hasOwn(aliases,key)?aliases[key]===c.id:soleName&&key===nameKey;
+      if (record.contactId===c.id || !record.contactId && inferred) {
+        entries.push({name:record.description||record.article||'Операция',label:'Операция',action:'edit',attr:'data-id',id:record.id,at:record.date});
+      }
+    });
     (c.mentions||[]).forEach(function (row) {
       entries.push({name:row.project,label:'Смета',action:'contact-estimate',attr:'data-p',at:row.at});
     });
@@ -3499,7 +3628,7 @@
         '<input class="input" '+(key==='phone'?'type="tel" autocomplete="tel" ':'')+'maxlength="300" data-contact-field="'+key+'" value="'+esc(d[key])+'">')+'</label>';
     }).join('');
     return '<div class="contact-form"><label>Тип контакта<select class="input" data-contact-field="type">'+Object.entries(contactTypes).filter(function (pair) {
-      return !inline || (contactPicker.type==='supplier' ? pair[0]==='supplier' : pair[0]!=='supplier');
+      return !inline || !contactPicker.type || (contactPicker.type==='supplier' ? pair[0]==='supplier' : pair[0]!=='supplier');
     }).map(function (pair) {
       return '<option value="'+pair[0]+'"'+(d.type===pair[0]?' selected':'')+'>'+pair[1]+'</option>';
     }).join('')+'</select></label>'+fields+'</div><div class="row gap8 wrap">'+
@@ -3511,6 +3640,7 @@
   function viewContacts() {
     var title='<div class="row gap8"><h1 class="h2" style="margin:0">Контакты</h1><button class="iconbtn task-add" data-act="contact-new" aria-label="Новый контакт">'+svg('plus',22)+'</button></div>';
     var error=contactPage.error?'<p class="banner warn" role="alert">'+esc(contactPage.error)+'</p>':'';
+    if (contactImport) return title+error+(contactPage.importing?'<p role="status">Сохраняем импорт…</p>':importReview());
     if (contactPage.draft && !contactPicker) {
       var c=contactPage.before;
       return title+error+'<div><button class="btn" data-act="contact-back">К контактам</button></div><article class="glass contact-sheet">'+
@@ -3518,8 +3648,11 @@
         '<div><small>'+esc(contactTypes[contactPage.draft.type])+'</small><h2>'+esc(c?.name||'Новый контакт')+'</h2></div></header>'+
         contactEditor(c,false)+'</article>';
     }
-    return title+error+'<label class="sr-only" for="contacts-search">Поиск контактов</label><input id="contacts-search" class="input" type="search" placeholder="Поиск по имени или телефону" value="'+esc(contactPage.query)+'">'+
-      '<div class="row gap8 wrap">'+[['','Все'],['client','Клиенты'],['lead','Лиды'],['supplier','Поставщики']].map(function (pair) {
+    var importer=canImportCounterparties()?'<div><button class="btn" data-act="contact-import"'+
+      (contactPage.importing?' disabled':'')+'>'+(contactPage.importing?'Собираем контрагентов…':'Собрать контрагентов из операций')+'</button></div>':'';
+    var report=contactPage.importReport?'<p class="small" role="status">'+esc(contactPage.importReport)+'</p>':'';
+    return title+error+importer+report+'<label class="sr-only" for="contacts-search">Поиск контактов</label><input id="contacts-search" class="input" type="search" placeholder="Поиск по имени или телефону" value="'+esc(contactPage.query)+'">'+
+      '<div class="row gap8 wrap">'+[['','Все'],['client','Клиенты'],['lead','Лиды'],['supplier','Контрагенты']].map(function (pair) {
         return '<button class="chip'+(contactPage.type===pair[0]?' on':'')+'" data-act="contact-filter" data-v="'+pair[0]+'">'+pair[1]+'</button>';
       }).join('')+'</div><div class="list" id="contact-list">'+(contactPage.loading?'<p class="mu">Загружаем контакты…</p>':contactCardList())+'</div>';
   }
@@ -3541,7 +3674,7 @@
       host.addEventListener('cancel',function (event) {event.preventDefault();closeContactPicker();});
       host.showModal();
     }
-    host.innerHTML='<header class="row between gap8"><b>'+ (contactPicker.type==='supplier'?'Поставщики':'Контакты')+
+    host.innerHTML='<header class="row between gap8"><b>'+ (contactPicker.type==='supplier'?'Контрагенты':'Контакты')+
       '</b><button class="iconbtn" data-act="contact-picker-close" aria-label="Закрыть">'+svg('close',18)+'</button></header>'+
       (contactPicker.creating?contactEditor(null,true):
       '<input class="input" type="search" id="contact-picker-search" aria-label="Имя или телефон" value="'+esc(contactPicker.query)+'" placeholder="Имя или телефон">'+
@@ -3572,8 +3705,10 @@
           return estimate;
         });
         try {await contactRepo().mention(c.id,pick.project);}
-        catch (_) {toast('Поставщик привязан. Запись в журнале пока не сохранена.');}
+        catch (_) {toast('Контрагент привязан. Запись в журнале пока не сохранена.');}
       }
+    } else if (pick.source==='operation' && S.form && S.form.type!=='transfer') {
+      setField('f-cp',c.name);S.form.contactId=c.id;
     } else if (c.type==='supplier') throw new Error('Выберите клиента или лида.');
     else if (pick.source==='leadNew' && S.lcard?.isNew) {
       S.lcard.contact=c;
@@ -3590,26 +3725,29 @@
     } else throw new Error('Карточка закрыта.');
     closeContactPicker();
     if (pick.source==='lead') renderLCard();
+    if (pick.source==='operation') renderForm();
     if (pick.source==='project'||pick.source.startsWith('supplier')) renderPCard();
   }
   async function contactAction(action,button) {
+    if (action==='contact-import') return prepareContactImport();
+    if (action.startsWith('contact-import-')) return contactImportAction(action,button);
     if (action==='contact-picker-close') return closeContactPicker();
     if (action==='contact-picker') {
       var source=button.dataset.source, supplier=source.startsWith('supplier'), idx=Number(button.dataset.index);
       var estimate=supplier&&projectEstimates.get(projectEstimateKey()), row=estimate?.items?.[idx];
-      contactPicker={source:source,index:idx,type:supplier?'supplier':'person',
+      contactPicker={source:source,index:idx,type:supplier?'supplier':source==='operation'?'':'person',
         key:supplier?projectEstimateKey():source==='project'?pkey():ldCur()?.id,revision:estimate?.revision,
         project:supplier?pkey():'',original:row?.supplier||'',query:''};
       var sourceInput=source==='supplierDraft'?$('[data-estimate-field="supplier"]'):source==='supplier'?$('[data-estimate-supplier="'+idx+'"]'):
-        $('#'+({lead:'lf-phone',leadNew:'lp-phone',project:'cf-phone'}[source]));
+        $('#'+({lead:'lf-phone',leadNew:'lp-phone',project:'cf-phone',operation:'f-cp'}[source]));
       contactPicker.seed=sourceInput?.value||'';
       renderContactPicker(); $('#contact-picker-search').focus(); return loadContacts();
     }
     if (action==='contact-picker-new') {
       contactPicker.creating=true;
       var seed=contactPicker.query||contactPicker.seed;
-      draftContact(contactPicker.type==='supplier'?'supplier':contactPicker.source==='project'?'client':'lead',
-        contactPicker.type==='supplier'?seed:'',contactPicker.type==='person'?seed:'');
+      draftContact(contactPicker.type==='supplier'?'supplier':contactPicker.source==='project'||contactPicker.source==='operation'&&S.form?.type==='income'?'client':contactPicker.source==='operation'?'supplier':'lead',
+        contactPicker.type==='supplier'||contactPicker.source==='operation'?seed:'',contactPicker.type==='person'?seed:'');
       return renderContactPicker();
     }
     if (action==='contact-link') {
@@ -3965,7 +4103,7 @@
       var to = S.mode === 'test' ? 'prod' : 'test';
       if (to === 'prod' && !confirm('Перейти на РАБОЧУЮ базу? Все записи будут настоящими.')) return;
       closeContactPicker();
-      contactPage.rows=[];contactPage.mode='';contactPage.error='';
+      contactPage.rows=[];contactPage.mode='';contactPage.error='';contactImport=null;
       lsSet('kc.mode', to); load(); render();
       if (Remote.ready) syncNow(); else remoteInit();
       return;
@@ -3973,6 +4111,15 @@
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    var field=e.target.dataset.contactImport;
+    if (field && contactImport) {
+      var group=contactImport.groups[Number(e.target.dataset.group)];
+      var row=group.rows[Number(e.target.dataset.row)];
+      if (field==='pickName') { if (e.target.value) {group.name=e.target.value;group.target='';} return render(); }
+      (row||group)[field]=field==='selected'?e.target.checked:e.target.value;
+      if (field==='target') render();
+      return;
+    }
     if (e.target.dataset.contactField && contactPage.draft) {
       contactPage.draft[e.target.dataset.contactField]=e.target.value;
       return;
@@ -4086,7 +4233,7 @@
     if (t.id === 'summaryfile') { var f3 = t.files[0]; t.value = ''; if (f3) doImportSummary(f3); return; }
     if (t.getAttribute && t.getAttribute('data-map') && S.modal) { var v = t.value; S.modal.map[t.getAttribute('data-map')] = v === '' ? undefined : +v; renderModal(); return; }
     if (t.id === 'hdr' && S.modal) { var n = parseInt(t.value, 10); if (n > 0 && n <= S.modal.table.length) { S.modal.header = n - 1; S.modal.map = KC.detectColumns(S.modal.table[n - 1] || []); renderModal(); } return; }
-    if (t.id === 'f-cp' && S.form) { S.form.counterparty = t.value; autoArticle(); }
+    if (t.id === 'f-cp' && S.form) { setOperationCounterparty(t.value); autoArticle(); }
     if (t.id === 'pc-from' && S.pcard) S.pcard.from = t.value;
     if (t.id === 'pc-to' && S.pcard) S.pcard.to = t.value;
   }

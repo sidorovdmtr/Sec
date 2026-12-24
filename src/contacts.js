@@ -1,8 +1,84 @@
 (function () {
   'use strict';
+  function nameKey(value) {
+    return String(value || '').normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
+  }
+  function comparisonKey(value) {
+    return nameKey(value).replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,' ').trim().split(/\s+/)
+      .filter(word=>!['ооо','ип','ао','пао','зао','оао','нко'].includes(word)).join('');
+  }
+  function similarNames(a,b) {
+    if (!a || !b) return false;
+    if (a===b) return true;
+    if (Math.min(a.length,b.length)<5 || Math.abs(a.length-b.length)>1 || a[0]!==b[0]) return false;
+    if (a.length>b.length) [a,b]=[b,a];
+    let i=0,j=0,different=false;
+    while (i<a.length && j<b.length) {
+      if (a[i]===b[j]) {i++;j++;continue;}
+      if (different) return false;
+      different=true;
+      if (a.length===b.length) i++;
+      j++;
+    }
+    return true;
+  }
+  function counterpartiesPlan(records, existing, aliases) {
+    const rows=new Map();
+    const contacts=existing.map(c=>({id:c.id,name:c.name,key:nameKey(c.name),comparison:comparisonKey(c.name)}));
+    for (const record of records) {
+      if (record.deleted || ['transfer_in','transfer_out'].includes(record.kind)) continue;
+      const key=nameKey(record.counterparty);
+      if (!key || Object.hasOwn(aliases,key)) continue;
+      if (!rows.has(key)) rows.set(key,{key,name:record.counterparty.trim(),count:0,income:false,expense:false});
+      const row=rows.get(key);
+      row.count++;row.income ||= record.amount>0;row.expense ||= record.amount<0;
+    }
+    const groups=[];
+    const byPrefix=new Map();
+    const sorted=Array.from(rows.values()).sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+    for (const row of sorted) {
+      const key=comparisonKey(row.name);
+      const possible=byPrefix.get(key[0])||[];
+      const matches=contacts.filter(c=>c.key===row.key||similarNames(c.comparison,key));
+      const exact=matches.filter(c=>c.key===row.key);
+      Object.assign(row,{edited:row.name,excluded:false,selected:false,target:exact.length===1?exact[0].id:'',matches});
+      const group=possible.find(candidate=>similarNames(candidate.key,key));
+      if (group) group.rows.push(row);
+      else {
+        const created={key,name:row.name,target:row.target,merge:false,rows:[row]};
+        groups.push(created);
+        possible.push(created);
+        byPrefix.set(key[0],possible);
+      }
+    }
+    return groups.sort((a,b)=>Number(b.rows.length>1)-Number(a.rows.length>1)||a.name.localeCompare(b.name,'ru'));
+  }
+  function importDecisions(groups) {
+    return groups.flatMap(group=>{
+      const rows=group.rows.filter(row=>!row.excluded);
+      if (!rows.length) return [];
+      function decision(items,name,target) {
+        const keys=items.map(row=>row.key);
+        if (!target && items.some(row=>row.matches.filter(contact=>contact.key===row.key).length>1)) {
+          throw new Error('Для одноимённых контактов выберите существующую карточку.');
+        }
+        if (!target && (!name.trim() || name.trim().length>300)) throw new Error('Проверьте итоговое имя контакта.');
+        return {name:name.trim(),target,keys,
+          type:items.some(row=>row.income)&&!items.some(row=>row.expense)?'client':'supplier'};
+      }
+      return group.merge ? [decision(rows,group.name,group.target)] :
+        rows.map(row=>decision([row],row.edited,row.target));
+    });
+  }
+  async function counterpartyId(key) {
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('kc-operation-contact-v1:'+key));
+    const hash=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+    return [hash.slice(0,8),hash.slice(8,12),'4'+hash.slice(13,16),'8'+hash.slice(17,20),hash.slice(20,32)].join('-');
+  }
   function createRepository(options) {
     const {fs, db, mode, local} = options;
     const contacts = fs && fs.collection(db,'money_'+mode+'_contacts');
+    const aliasesRef = fs && fs.doc(db,'money_'+mode+'_meta','contact_operation_aliases_v1');
     const jobs = fs && fs.collection(db,'money_'+mode+'_contact_jobs');
     const read = key => local.read(key) || {};
     const contactRef = id => fs.doc(contacts,id);
@@ -25,12 +101,59 @@
           profiling:current?.profiling || '',profileJobId:current?.profileJobId || '',mentions:current?.mentions || [],
           profileRevision:(current?.profileRevision || 0) + (current?.features === row.features ? 0 : 1)};
       }
-      if (!fs) { const data=read('contacts'); data[row.id]=next(data[row.id]); local.write('contacts',data); return data[row.id]; }
+      if (!fs) {
+        const data=read('contacts');
+        data[row.id]=next(data[row.id]);local.write('contacts',data);return data[row.id];
+      }
       return fs.runTransaction(db,async tx => {
-        const ref=contactRef(row.id), result=next((await tx.get(ref)).data());
+        const ref=contactRef(row.id), current=(await tx.get(ref)).data();
+        const result=next(current);
         tx.set(ref,result);
         return result;
       });
+    }
+    async function aliases() {
+      return fs ? ((await fs.getDocFromServer(aliasesRef)).data()?.links || {}) : read('contact_aliases');
+    }
+    async function importCounterparties(decisions,current) {
+      const result={created:0,linked:0,failed:0};
+      for (const decision of decisions) {
+        if (!current()) throw new Error('Импорт остановлен: изменился аккаунт или база.');
+        const id=decision.target||await counterpartyId(nameKey(decision.name));
+        const values={id,name:decision.name,type:decision.type,phone:'',messenger:'',address:'',apartment:'',intercom:'',floor:'',
+          features:'',profiling:'',profileJobId:'',profileRevision:1,mentions:[],revision:1,createdAt:now(),updatedAt:now()};
+        function merge(existing,links) {
+          if (decision.target && !existing) throw new Error('Выбранный контакт недоступен.');
+          if (!decision.target && existing && nameKey(existing.name)!==nameKey(decision.name)) throw new Error('Контакт был переименован.');
+          for (const key of decision.keys) {
+            if (Object.hasOwn(links,key)&&links[key]!==id) throw new Error('Имя уже связано с другой карточкой.');
+          }
+          return {...links,...Object.fromEntries(decision.keys.map(key=>[key,id]))};
+        }
+        try {
+          if (!current()) throw new Error('Изменился аккаунт или база.');
+          let created;
+          if (!fs) {
+            const contacts=read('contacts'), existing=contacts[id];
+            const links=merge(existing,read('contact_aliases'));
+            if (!existing) {contacts[id]=values;local.write('contacts',contacts);}
+            local.write('contact_aliases',links);
+            created=!existing;
+          } else {
+            created=await fs.runTransaction(db,async tx=>{
+              if (!current()) throw new Error('Изменился аккаунт или база.');
+              const ref=contactRef(id), existing=(await tx.get(ref)).data();
+              const oldLinks=(await tx.get(aliasesRef)).data()?.links||{};
+              const links=merge(existing,oldLinks);
+              if (!existing) tx.set(ref,values);
+              tx.set(aliasesRef,{links});
+              return !existing;
+            });
+          }
+          result[created?'created':'linked']++;
+        } catch (_) {result.failed++;}
+      }
+      return result;
     }
     async function mention(id, project) {
       function next(current) {
@@ -96,7 +219,7 @@
         return result.job;
       });
     }
-    return {list:()=>list(contacts,'contacts'), jobs:()=>list(jobs,'contact_jobs'), save, mention, requestProfile, respond};
+    return {list:()=>list(contacts,'contacts'), jobs:()=>list(jobs,'contact_jobs'), save, aliases, importCounterparties, mention, requestProfile, respond};
   }
-  window.KCContacts={createRepository};
+  window.KCContacts={createRepository,nameKey,counterpartiesPlan,importDecisions};
 }());
