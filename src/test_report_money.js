@@ -22,7 +22,10 @@ const {chromium}=require('playwright');
       {project:'',date:'2026-03-06',amount:-3456},
       {project:'Демо Б',date:'2026-03-06',amount:150},
       {project:'Демо Б',date:'2026-03-08',amount:-100},
-      {project:'Демо В',date:'2026-04-01',amount:-100}
+      {project:'Демо В',date:'2026-04-01',amount:-100},
+      {project:'Демо В',date:'2026-04-01',amount:1000},
+      {project:'',date:'2026-04-30',amount:-5500},
+      {project:'',date:'2026-05-01',amount:-3000}
     ].map(row=>KC.newRecord({wallet:'cash',...row}))});KCApp.render();
   });
   await page.locator('[data-act=report-workspace][data-v=reader]').click();
@@ -33,6 +36,9 @@ const {chromium}=require('playwright');
   const line=await detail.locator('.report-article').filter({hasText:'Аренда офиса'}).innerText();
   assert.match(line,/263\s139,54\s₽/);
   assert.match(line,/100\s₽/);
+  assert.match(await breakdown.locator('.report-article').filter({hasText:'Демо В'}).innerText(),/55\s+₽\s+Предварительно/);
+  assert.match(await page.locator('.report-check .pos').innerText(),/0\s+₽/);
+  assert.match(await page.locator('.report-check .banner').innerText(),/нераспределённые/);
   const amounts=await breakdown.innerText();
   assert.match(amounts,/263\s139,54\s₽/);
   assert.match(amounts,/650\s441,17\s₽/);
@@ -42,7 +48,13 @@ const {chromium}=require('playwright');
   const sheets=x.readFile(await file.path()).Sheets;
   const rows=x.utils.sheet_to_json(sheets['По проектам'],{header:1});
   assert.deepEqual(rows[1].slice(4,6),[650441.17,263139.54]);
-  assert.equal(rows[2][6],34.56);
+  assert.equal(rows[2][6],134.56);
+  assert.equal(rows[3][6],55);
+  assert.equal(rows[3][8],'Предварительно');
+  const check=x.utils.sheet_to_json(sheets['Контрольная сверка'],{header:1});
+  assert.deepEqual(check.slice(1).map(row=>row[1]),[263141.54,134.56,55,30,263361.10,263361.10,0]);
+  const monthly=x.utils.sheet_to_json(sheets['Постоянные расходы'],{header:1});
+  assert.deepEqual(monthly.find(r=>r[1]==='Демо Б'),['2026-03','Демо Б',1.5,100,134.56,0]);
   assert.deepEqual(rows[1].slice(1,4),['2025-01-01','2026-03-03',427]);
   assert.deepEqual(rows[2].slice(1,4),['2026-03-05','2026-03-10',6]);
   assert.deepEqual(rows[3].slice(1,4),['2026-04-01','2026-04-01',1]);
@@ -54,9 +66,9 @@ const {chromium}=require('playwright');
   },project);
   const closed=breakdown.locator('.report-article').filter({hasText:'Демо Б'});
   await move('Демо Б');
-  assert.match(await closed.innerText(),/Прямые расходы\s+35,56\s+₽\s+Косвенные расходы\s+0\s+₽/);
+  assert.match(await closed.innerText(),/Прямые расходы\s+35,56\s+₽\s+Косвенные расходы\s+100\s+₽/);
   await move('');
-  assert.match(await closed.innerText(),/Косвенные расходы\s+34,56\s+₽/);
+  assert.match(await closed.innerText(),/Косвенные расходы\s+134,56\s+₽/);
   await page.locator('.nav [data-v=projects]').click();
   await page.locator('[data-act=openproject][data-p="Демо А"]').click();
   const period=page.locator('#project-operation-period');

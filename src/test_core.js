@@ -296,6 +296,35 @@ function alfaScenario() {
   eq('one kopeck distributed once',KC.allocationPeriod([op('C',1),op('A',1),op('B',1),op('',-1)],T,T).projects.filter(x=>x.allocated).map(x=>x.name),['A']);
   eq('no income no invented share',KC.fixedAllocation([op('',-99)],'A',{from:T,to:T}).share,null);
 }
+{
+  const dates=(from,to)=>KC.costMonths(from,to);
+  eq('single day whole month',dates('2026-01-31','2026-01-31'),{first:'2026-01',last:'2026-01',excluded:''});
+  eq('14 days excluded across years',dates('2025-12-31','2026-01-14'),{first:'2025-12',last:'2025-12',excluded:'2026-01'});
+  eq('15 days included',dates('2026-01-31','2026-02-15').last,'2026-02');
+  eq('full middle month leap year',dates('2024-01-31','2024-03-01').last,'2024-02');
+  const op=(project,date,amount)=>({project,date,amount});
+  const rows=[op('A','2026-01-31',300),op('B','2026-01-05',100),op('','2026-01-01',-100),
+    op('A','2026-02-10',100),op('B','2026-02-17',300),op('','2026-02-28',-800)];
+  const cards={A:{status:'done',f:{start:'2026-01-31',due:'2026-02-14'}},B:{status:'done'}};
+  const calc=()=>KC.liveProjects(rows,cards);
+  eq('excluded payment stays in income', [calc().A.result.income,calc().A.result.fixedAllocated,calc().B.result.fixedAllocated],[400,75,825]);
+  cards.A.f.due='2026-02-15';
+  eq('different shares summed month by month', [calc().A.result.fixedAllocated,calc().B.result.fixedAllocated],[275,625]);
+  eq('one receipt month per share',calc().A.result.months.map(m=>m.share),[0.75,0.25]);
+  eq('monthly preview matches closed result',KC.projectResult(rows,'A',{from:cards.A.f.start,to:cards.A.f.due,cards}).alloc.fixedAllocated,275);
+  eq('report reconciliation',KC.allocationPeriod(rows,'2026-01-01','2026-12-31',cards).projects.reduce((n,r)=>n+r.allocated,0),900);
+}
+{
+  const cards={A:{status:'done'},B:{status:'work'}};
+  const rows=[['A',30000],['B',10000],['',-10000],['A',-2000]].map(([project,amount])=>({date:T,project,amount}));
+  rows.push({date:'2026-12-01',amount:-3000},{date:T,amount:-100,deleted:true},{date:T,amount:-200,planned:true},
+    {date:T,amount:-400,kind:'transfer_out'},{date:'2025-01-03',amount:-800});
+  const period=KC.allocationPeriod(rows,'2026-01-01','2026-12-31',cards);
+  eq('check ledger including open projects and undistributed',KC.expenseCheck(rows,cards,period),
+    {direct:2000,closed:7500,open:2500,unallocated:3000,total:15000,actual:15000,difference:0});
+  period.projects[0].allocated--;
+  eq('check detects missing kopeck',KC.expenseCheck(rows,cards,period).difference,1);
+}
 // ---- калькулятор постоянных расходов (правило Дмитрия) ----
 {
   const Rr = (w, a, d, p, art) => R({ wallet: w, amount: a, date: d, project: p, article: art || '' });
@@ -316,9 +345,9 @@ function alfaScenario() {
   eq('alloc share', [res.alloc.ownIncome, res.alloc.allIncome, res.alloc.ordersCount, res.alloc.share], [20000, 80000, 2, 0.25]);
   eq('alloc fixed pool', [res.alloc.fixedTotal, res.alloc.fixedCount, res.alloc.fixedAllocated], [8000, 1, 2000]);
   eq('net result', [res.net, res.netMargin], [20000 - 6000 - 2000, 12000 / 20000]);
-  // свой период: захватывает весь феврали -> доля меняется
+  // В закончил 5 февраля, его февральский платёж не участвует в распределении
   const wide = KC.fixedAllocation(recs, 'A', { from: '2026-01-01', to: '2026-02-28', mode: 'noproject' });
-  eq('custom period', [wide.allIncome, wide.fixedTotal, wide.share], [170000, 13000, 20000 / 170000]);
+  eq('custom period by month', [wide.allIncome, wide.fixedTotal, wide.fixedAllocated, wide.unallocated], [80000,13000,2000,5000]);
   // режим «по статьям»: постоянной отмечена только «Аренда офиса»
   const art = KC.projectResult(recs, 'A', { from: '2026-01-10', to: '2026-01-20', mode: 'articles', fixedArticles: ['Аренда офиса'] });
   eq('articles mode', [art.alloc.fixedTotal, art.alloc.fixedAllocated, art.variable], [8000, 2000, 6000]);

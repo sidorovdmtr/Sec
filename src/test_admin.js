@@ -71,8 +71,8 @@ function ok(name, cond, extra) { if (cond) { pass++; console.log('ok   ' + name)
     P['Закрыт в прошлом году'] = { status: 'done', doneAt: at(ranges.py.from.slice(0, 4) + '-06-20'), updatedAt: at(t), result: res(2000000, 2500000, 100000) };
     P['Возвращён в работу'] = { status: 'work', updatedAt: at(t) };
     const mk = (project, amount) => KC.newRecord({ wallet: 'alfa', amount, date: t, project, article: 'Продажа мебели', source: 'import', extId: 'e' + project + amount });
-    KCApp.commit({ newRecords: [mk('Вечный проект', 99900000000), mk('Возвращён в работу', 100), ...[10000000,-4000000,-1000000].map(amount=>KC.newRecord({
-        amount, wallet:'alfa', date:KC.addDays(t,-1),project:amount===-1000000?'':'Закрыт в этом месяце'
+    KCApp.commit({ newRecords: [Object.assign(mk('Вечный проект', 99900000000),{date:ranges.pm.from}), mk('Возвращён в работу', 10000000), ...[10000000,-4000000,-1000000].map(amount=>KC.newRecord({
+        amount, wallet:'alfa', date:ranges.m.from,project:amount===-1000000?'':'Закрыт в этом месяце'
       }))] });
   }, { ranges, t, isoAtStr: '' });
   await page.click('.nav button[data-v="projects"]');
@@ -87,14 +87,14 @@ function ok(name, cond, extra) { if (cond) { pass++; console.log('ok   ' + name)
   ok('default period is this year, counts closed in year', new RegExp('Закрытых проектов за период: ' + (sameYear ? 2 : 1)).test(b), b);
   ok('open projects not counted', /В работе \(в расчёт не входят\): 2/.test(b) && b.indexOf('Вечный проект') < 0, b);
   await page.click('button[data-act="anper"][data-v="month"]'); b = await block();
-  ok('this month: one project, sums', /Закрытых проектов за период: 1/.test(b) && /Приход\s*100 000 ₽/.test(b) && /Прибыль\s*50 000 ₽/.test(b) && /прямые 40 000 ₽, доля постоянных 10 000 ₽/.test(b), b);
+  ok('this month: one project, sums', /Закрытых проектов за период: 1/.test(b) && /Приход\s*100 000 ₽/.test(b) && /Прибыль\s*55 000 ₽/.test(b) && /прямые 40 000 ₽, доля постоянных 5 000 ₽/.test(b), b);
   await page.evaluate(()=>{
     const row=KCApp.S.records.find(r=>r.amount===-1000000 && !r.project);
     KCApp.commit({patches:[{id:row.id,patch:{project:'Закрыт в этом месяце'}}]});
     KCApp.render();
   });
   b=await block();
-  ok('closed profit stable on reassignment',/прямые 50 000 ₽, доля постоянных 0 ₽/.test(b) && /Прибыль\s*50 000 ₽/.test(b),b);
+  ok('closed project takes full direct expense on reassignment',/прямые 50 000 ₽, доля постоянных 0 ₽/.test(b) && /Прибыль\s*50 000 ₽/.test(b),b);
   await page.click('button[data-act="anper"][data-v="prevmonth"]'); b = await block();
   ok('previous month: other project only', /Закрытых проектов за период: 1/.test(b) && b.indexOf('Закрыт в прошлом месяце') >= 0 && b.indexOf('Закрыт в этом месяце') < 0, b);
   await page.click('button[data-act="anper"][data-v="prevyear"]'); b = await block();

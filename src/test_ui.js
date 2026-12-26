@@ -156,7 +156,7 @@ const ok = (name, cond, info) => { if (cond) pass++; else { fail++; console.log(
   await page.click('#pcard button[data-act="pc-useperiod"]');
   const expect = await page.evaluate(n => {
     const p = KCApp.S.pcard;
-    return KC.projectResult(KCApp.S.records,n,{from:p.from,to:p.to});
+    return KC.projectResult(KCApp.S.records,n,{from:p.from,to:p.to,cards:KCApp.S.meta.projects});
   },projName);
   ok('no income exclusions', await page.locator('#pcard [data-act="pc-inc"]').count()===0);
   ok('actual expense breakdown', await page.locator('#pcard details summary:has-text("Расходы по статьям")').count()===1);

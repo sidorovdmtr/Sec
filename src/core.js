@@ -859,13 +859,27 @@
     var list = Object.keys(by).map(function (k) { return { article: k, sum: by[k] }; }).sort(function (a, b) { return b.sum - a.sum; });
     return { income: inc, variable: exp, byArticle: list, gross: inc - exp, margin: inc > 0 ? (inc - exp) / inc : null, firstPay: first, lastPay: last };
   }
-  // доля постоянных расходов: поступления заказа / поступления всех заказов за период, умножить на все постоянные расходы периода
-  function allocationPeriod(records, from, to) {
+  // Первый месяц всегда полный. Последний, если он другой, включаем с 15-го дня.
+  function costMonths(from,to) {
+    if (!exactProjectDate(from) || !exactProjectDate(to) || from > to) return null;
+    var first=monthKey(from), end=monthKey(to);
+    var excluded=first!==end && Number(to.slice(8))<15;
+    return {first:first,last:excluded?shiftMonth(end,-1):end,excluded:excluded?end:''};
+  }
+  function costDates(card,bounds) {
+    var dates=projectPeriod(card,bounds), saved=card?.result;
+    if (saved && (saved.customPeriod || !dates.valid) && costMonths(saved.from,saved.to))
+      return {from:saved.from,to:saved.to,valid:true};
+    return dates;
+  }
+  function allocateMonth(records, month, eligible) {
+    var from=month+'-01', to=addDays(shiftMonth(month,1)+'-01',-1), excludedIncome=0;
     var projects = new Map(), articles = new Map(), all = 0, generalIncome = 0, pool = 0, count = 0, incomeCount = 0;
     records.forEach(function (r) {
       if (r.deleted || r.planned || r.date < from || r.date > to || isOffReport(r) || !exactProjectDate(r.date)) return;
       var amount = Math.round(r.amount), linked = !!String(r.project || '').trim();
       if (amount > 0 && linked) {
+        if (!eligible(r.project,month)) { excludedIncome+=amount; return; }
         var item = projects.get(r.project) || {name:r.project, income:0};
         item.income += amount;
         projects.set(r.project,item);
@@ -894,18 +908,91 @@
       return a.item.name < b.item.name ? -1 : a.item.name > b.item.name ? 1 : 0;
     });
     ranked.slice(0,left).forEach(function (row) { row.item.allocated++; });
-    return {from:from, to:to, allIncome:all, generalIncome:generalIncome, fixedTotal:pool, fixedCount:count, incomeCount:incomeCount,
+    return {month:month, excludedIncome:excludedIncome, unallocated:all?0:pool, from:from, to:to, allIncome:all, generalIncome:generalIncome, fixedTotal:pool, fixedCount:count, incomeCount:incomeCount,
       projects:shares.sort(function (a,b) {return b.income-a.income;}),
       articles:Array.from(articles.values()).sort(function (a,b) {return b.fixed-a.fixed || b.direct-a.direct;})};
   }
+  // Один общий расчёт на календарный месяц, включая открытые проекты.
+  function monthlyLedger(records,cards,override) {
+    var bounds=projectOperationBounds(records), ranges=new Map(), buckets=new Map(), cache=new Map();
+    bounds.forEach(function (pair,name) {
+      var dates=override && override.name===name ? override : costDates(cards?.[name],pair);
+      ranges.set(name,costMonths(dates.from,dates.to));
+    });
+    records.forEach(function (row) {
+      if (typeof row.date!=='string') return;
+      var key=monthKey(row.date);
+      if (!buckets.has(key)) buckets.set(key,[]);
+      buckets.get(key).push(row);
+    });
+    function eligible(name,month) {
+      var range=ranges.get(name);
+      return range && range.first<=month && month<=range.last;
+    }
+    function period(from,to,forProject) {
+      var range=costMonths(from,to);
+      if (!range) throw new RangeError('Некорректный период расчёта');
+      var last=forProject?range.last:monthKey(to);
+      var projects=new Map(), articles=new Map();
+      var total={from:from,to:to,excluded:forProject?range.excluded:'',months:[],allIncome:0,generalIncome:0,
+        fixedTotal:0,fixedCount:0,incomeCount:0,excludedIncome:0,unallocated:0};
+      for (var month=range.first;month<=last;month=shiftMonth(month,1)) {
+        if (!cache.has(month)) cache.set(month,allocateMonth(buckets.get(month)||[],month,eligible));
+        var m=cache.get(month);
+        total.months.push(m);
+        ['allIncome','generalIncome','fixedTotal','fixedCount','incomeCount','excludedIncome','unallocated'].forEach(function (k) {total[k]+=m[k];});
+        m.projects.forEach(function (item) {
+          var row=projects.get(item.name)||{name:item.name,income:0,allocated:0};
+          row.income+=item.income; row.allocated+=item.allocated;
+          projects.set(row.name,row);
+        });
+        m.articles.forEach(function (line) {
+          var row=articles.get(line.name)||{name:line.name,direct:0,fixed:0};
+          row.direct+=line.direct; row.fixed+=line.fixed;
+          articles.set(row.name,row);
+        });
+        if (month===last) break;
+      }
+      total.projects=Array.from(projects.values()).sort(function (a,b) {return b.allocated-a.allocated;});
+      total.articles=Array.from(articles.values()).sort(function (a,b) {return b.fixed-a.fixed || b.direct-a.direct;});
+      return total;
+    }
+    return {period:period,bounds:bounds};
+  }
+  function allocationPeriod(records,from,to,cards,project) {
+    var override=project?{name:project,from:from,to:to}:null;
+    return monthlyLedger(records,cards,override).period(from,to,!!project);
+  }
+  // Факт из журнала сверяем независимо от помесячного распределения.
+  function expenseCheck(records, cards, period) {
+    var actual=0, closed=0, open=0;
+    records.forEach(function (r) {
+      if (r.deleted || r.planned || isOffReport(r) || !(r.amount<0) ||
+          !(r.date>=period.from && r.date<=period.to)) return;
+      actual-=Math.round(r.amount);
+    });
+    var direct=period.articles.reduce(function (sum,line) {return sum+line.direct;},0);
+    period.projects.forEach(function (row) {
+      if (cards[row.name]?.status==='done') closed+=row.allocated;
+      else open+=row.allocated;
+    });
+    var total=direct+closed+open+period.unallocated;
+    return {direct:direct,closed:closed,open:open,unallocated:period.unallocated,total:total,
+      actual:actual,difference:actual-total};
+  }
   function fixedAllocation(records, project, o) {
-    return allocationFor(allocationPeriod(records,o.from,o.to),project);
+    return allocationFor(allocationPeriod(records,o.from,o.to,o.cards,project),project);
   }
   function allocationFor(period,project) {
     var item = period.projects.find(function (p) {return p.name === project;});
-    return {from:period.from, to:period.to, mode:'noproject', ownIncome:item ? item.income : 0,
+    return {from:period.from, to:period.to, mode:'monthly',excluded:period.excluded,unallocated:period.unallocated,
+      months:period.months.map(function (m) {
+        var entry=m.projects.find(function (p) {return p.name===project;});
+        return {month:m.month,allIncome:m.allIncome,ownIncome:entry?.income||0,fixedTotal:m.fixedTotal,
+          share:m.allIncome?(entry?.share||0):null,fixedAllocated:entry?.allocated||0,unallocated:m.unallocated};
+      }), ownIncome:item ? item.income : 0,
       allIncome:period.allIncome, ordersCount:period.projects.length, incomeCount:period.incomeCount,
-      share:period.allIncome ? (item ? item.share : 0) : null, fixedTotal:period.fixedTotal,
+      share:period.months.length===1 && period.allIncome ? (item ? item.income/period.allIncome : 0) : null, fixedTotal:period.fixedTotal,
       fixedCount:period.fixedCount, fixedAllocated:item ? item.allocated : 0};
   }
   function projectResult(records, project, o) {
@@ -924,21 +1011,16 @@
   function liveProjects(records, projects, only) {
     var keys = only || Object.keys(projects);
     if (!keys.some(function (key) {return projects[key]?.status === 'done';})) return projects;
-    var result = Object.create(null), bounds = projectOperationBounds(records), totals = new Map(), periods = new Map();
-    var relevant = records.filter(function (r) {return !r.deleted && !r.planned && (r.amount > 0 || !r.project);});
+    var result = Object.create(null), ledger=monthlyLedger(records,projects), totals=new Map();
     projectStats(records).list.forEach(function (row) { totals.set(row.project,row); });
     keys.forEach(function (key) {
       var card = projects[key];
       if (!card) return;
       result[key] = card;
       if (card.status !== 'done' || !key) return;
-      var saved = card.result || {}, dates = projectPeriod(card,bounds.get(key));
-      var savedRange = exactProjectDate(saved.from) && exactProjectDate(saved.to) && saved.from <= saved.to;
-      if (savedRange && (saved.customPeriod || !dates.valid)) dates = {from:saved.from,to:saved.to,valid:true};
+      var saved = card.result || {}, dates = costDates(card,ledger.bounds.get(key));
       if (!dates.valid) return;
-      var id = dates.from + '/' + dates.to;
-      if (!periods.has(id)) periods.set(id,allocationPeriod(relevant,dates.from,dates.to));
-      var allocation = allocationFor(periods.get(id),key);
+      var allocation = allocationFor(ledger.period(dates.from,dates.to,true),key);
       var stats = totals.get(key) || {income:0,expense:0};
       var current = financialResult(key,{income:stats.income,variable:stats.expense},allocation);
       result[key] = Object.assign({},card,{result:Object.assign({},allocation,{
@@ -1363,7 +1445,7 @@
     missingFields: missingFields, unfilledCount: unfilledCount, unpairedTransfers: unpairedTransfers, defaultBankState: defaultBankState,
     balances: balances, matchQuery: matchQuery, filterRecords: filterRecords, groupByDay: groupByDay,
     suggestCounterparties: suggestCounterparties, suggestArticles: suggestArticles, suggestProjects: suggestProjects, suggestArticleFor: suggestArticleFor,
-    liveProjects: liveProjects, projectPeriod: projectPeriod, projectOperationBounds: projectOperationBounds, projectStats: projectStats, projectOps: projectOps, projectFinance: projectFinance, allocationPeriod: allocationPeriod, fixedAllocation: fixedAllocation, projectResult: projectResult, expenseArticles: expenseArticles, periodIncomes: periodIncomes, expenseSumsByArticle: expenseSumsByArticle,
+    liveProjects: liveProjects, costMonths: costMonths, projectPeriod: projectPeriod, projectOperationBounds: projectOperationBounds, projectStats: projectStats, projectOps: projectOps, projectFinance: projectFinance, allocationPeriod: allocationPeriod, expenseCheck: expenseCheck, fixedAllocation: fixedAllocation, projectResult: projectResult, expenseArticles: expenseArticles, periodIncomes: periodIncomes, expenseSumsByArticle: expenseSumsByArticle,
     ACTIVITIES: ACTIVITIES, defaultActivity: defaultActivity, activityName: activityName, newArticle: newArticle, findArticle: findArticle, validateArticleDraft: validateArticleDraft, ensureCatalog: ensureCatalog, articleUsage: articleUsage, suggestCatalog: suggestCatalog, renameArticlePatches: renameArticlePatches, sampleCatalog: sampleCatalog, mergeDecisions: mergeDecisions, mergeLog: mergeLog, mergeStatements: mergeStatements, mergeKeys: mergeKeys, hashStr: hashStr, mergeArticles: mergeArticles, mergeProjects: mergeProjects, projectInTrash: projectInTrash, projectsToList: projectsToList, projectsFromList: projectsFromList, LEADS: LEADS, leadFieldLabel: leadFieldLabel, leadStage: leadStage, leadField: leadField, newLead: newLead, leadMissing: leadMissing, leadSetField: leadSetField, leadMove: leadMove, leadToLater: leadToLater, leadToLost: leadToLost, leadBack: leadBack, leadConvert: leadConvert, mergeLeads: mergeLeads, leadsToList: leadsToList, leadsFromList: leadsFromList, leadsBoard: leadsBoard, TASKS: TASKS, taskZone: taskZone, nowLocal: nowLocal, newTask: newTask, scheduleLeadContact: scheduleLeadContact, taskSet: taskSet, taskSetOwner: taskSetOwner, taskMoveZone: taskMoveZone, taskDone: taskDone, taskReopen: taskReopen, taskAlarm: taskAlarm, taskLate: taskLate, mergeTasks: mergeTasks, tasksToList: tasksToList, tasksFromList: tasksFromList, taskOwnerName: taskOwnerName, tasksFor: tasksFor, tasksBoard: tasksBoard, taskPriorityLists: taskPriorityLists, reorderTask: reorderTask, dashList: dashList, dashStage: dashStage, dashZone: dashZone, dashSimilar: dashSimilar, dashPlan: dashPlan, dashApply: dashApply, addWorkDays: addWorkDays, crmDueAuto: crmDueAuto, crmNewCard: crmNewCard, findProjectName: findProjectName, suggestProjectNames: suggestProjectNames, CRM: CRM, crmStageInfo: crmStageInfo, crmFieldLabel: crmFieldLabel, crmStage: crmStage, crmField: crmField, crmMissing: crmMissing, crmSetField: crmSetField, crmMove: crmMove, crmTiming: crmTiming, crmBoard: crmBoard, workDaysBetween: workDaysBetween, reconcile: reconcile, resolveDecision: resolveDecision, stampKeys: stampKeys,
     detectColumns: detectColumns, findHeaderRow: findHeaderRow, rowsFromTable: rowsFromTable, importSummary: importSummary,
     backupObject: backupObject, validateBackup: validateBackup, recordsToTable: recordsToTable, sampleRecords: sampleRecords, sampleStatement: sampleStatement
