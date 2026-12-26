@@ -147,30 +147,20 @@ const ok = (name, cond, info) => { if (cond) pass++; else { fail++; console.log(
   const projName = await firstProj.getAttribute('data-p');
   await firstProj.click();
   ok('project card opens as own window', (await page.locator('#pcard .sheet').count()) === 1 && (await page.evaluate(() => KCApp.S.view)) === 'projects');
-  ok('card shows variable costs block', (await page.locator('#pcard >> text=Переменные расходы (себестоимость)').count()) >= 1);
+  ok('card shows direct costs block', (await page.locator('#pcard >> text=Прямые расходы (себестоимость)').count()) >= 1);
   ok('card shows ops list', (await page.locator('#pcard .op').count()) >= 1);
   await page.click('#pcard button[data-act="pc-done"]');
   ok('asks about period', (await page.locator('#pcard button:has-text("Использовать эти сроки")').count()) === 1 && (await page.locator('#pcard button:has-text("Указать другие")').count()) === 1);
   ok('no word calculator on completion', !/алькулятор/.test(await page.locator('#pcard').innerText()));
   ok('title is project completion', (await page.locator('#pcard >> text=Завершение проекта').count()) >= 1);
   await page.click('#pcard button[data-act="pc-useperiod"]');
-  // шаг выбора состава: поступления с галочками и статьи расходов с отмеченными постоянными
-  const nInc = await page.locator('#pcard button[data-act="pc-inc"]').count();
-  ok('incomes listed with checkboxes', nInc >= 2, nInc);
-  ok('fixed article is checked', (await page.locator('#pcard .row:has-text("Аренда офиса") .cb.on').count()) >= 1);
-  ok('variable article is not checked', (await page.locator('#pcard .row:has-text("Закупка материала") .cb:not(.on)').count()) >= 1);
-  ok('all expense articles listed', (await page.locator('#pcard .row:has-text("Налоги")').count()) >= 1);
-  ok('articles read-only here', (await page.locator('#pcard button[data-act="pc-art"]').count()) === 0);
-  const calcNet = (expectIds) => page.evaluate(([n]) => { const p = KCApp.S.pcard; const ids = Object.keys(p.inc).filter(k => p.inc[k]); const r = KC.projectResult(KCApp.S.records, n, { from: p.from, to: p.to, mode: 'articles', fixedArticles: KC.fixedArticleNames(KCApp.S.meta.articles), incomeIds: ids }); return { net: r.net, alloc: r.alloc.fixedAllocated, share: r.alloc.share, n: ids.length }; }, [projName]);
-  const beforeSel = await calcNet();
-  // ручное исключение: снимаем галочку у поступления другого проекта
-  const other = page.locator('#pcard button[data-act="pc-inc"]:not(:has-text("этот проект")):has-text("Образец")').first();
-  if (await other.count()) {
-    await other.click();
-    const after = await calcNet();
-    ok('manual exclusion changes selection', after.n === beforeSel.n - 1, [beforeSel.n, after.n]);
-  }
-  const expect = await calcNet();
+  const expect = await page.evaluate(n => {
+    const p = KCApp.S.pcard;
+    return KC.projectResult(KCApp.S.records,n,{from:p.from,to:p.to});
+  },projName);
+  ok('no income exclusions', await page.locator('#pcard [data-act="pc-inc"]').count()===0);
+  ok('actual expense breakdown', await page.locator('#pcard details summary:has-text("Расходы по статьям")').count()===1);
+  ok('all project shares', await page.locator('#pcard details summary:has-text("Доли проектов")').count()===1);
   await page.click('#pcard button[data-act="pc-calc2"]');
   const calcText = (await page.locator('#pcard').innerText()).replace(/\u00A0/g, ' ');
   ok('result shows steps', /Доля этого заказа/.test(calcText) && /Постоянные расходы на этот заказ/.test(calcText) && /Чистая прибыль/.test(calcText));
@@ -251,11 +241,11 @@ const ok = (name, cond, info) => { if (cond) pass++; else { fail++; console.log(
   await page.click('button[data-act="art-save"]');
   const renamed = await page.evaluate(() => ({ old: KCApp.S.records.filter(r => r.article === 'Закупка материала').length, nw: KCApp.S.records.filter(r => r.article === 'Закупка материалов').length }));
   ok('rename updates all operations', renamed.old === 0 && renamed.nw === usedBefore, [usedBefore, renamed]);
-  // постоянная статья: переключатель
+  // Статья не определяет распределение
   await page.locator('button[data-act="art-open"]:has-text("Налоги")').first().click();
-  await page.click('button[data-act="art-fixed"]');
+  ok('no fixed switch', await page.locator('[data-act=art-fixed]').count()===0);
   await page.click('button[data-act="art-save"]');
-  ok('fixed flag saved', await page.evaluate(() => KCApp.S.meta.articles.find(a => a.name === 'Налоги').fixed === true));
+  ok('legacy flag unchanged', await page.evaluate(() => KCApp.S.meta.articles.find(a => a.name === 'Налоги').fixed === undefined));
   // архив используемой и удаление неиспользуемой
   await page.locator('button[data-act="art-open"]:has-text("Услуги подрядчиков")').first().click();
   await page.click('button[data-act="art-archive"]');

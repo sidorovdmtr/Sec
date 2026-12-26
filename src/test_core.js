@@ -37,6 +37,18 @@ for (const base of [0, 26313900, 65044100, -65044100]) {
     KC.parseMoney(KC.formatMoney(k)) === k && KC.parseMoney(k/100) === k), true);
 }
 
+{
+  const op = (date,flags={})=>({project:'А',amount:-100,date,...flags});
+  const bounds = KC.projectOperationBounds([op('2026-03-01'),op('2026-02-28',{amount:200}),
+    op('2026-01-01',{deleted:true}),op('2026-03-02',{planned:true}),op('2026-02-30'),
+    op('2026-05-01',{project:'Б'})]);
+  eq('А: income and expense across months',bounds.get('А'),['2026-02-28','2026-03-01']);
+  eq('Б: single expense without card',KC.projectPeriod(undefined,bounds.get('Б')).days,1);
+  eq('no operations or dates',KC.projectPeriod({}).days,null);
+  eq('partial dates use operations',KC.projectPeriod({f:{start:'2025-01-01'}},bounds.get('А')).days,2);
+  eq('reversed dates use operations',KC.projectPeriod({f:{start:'2026-05-01',due:'2026-04-01'}},bounds.get('А')).days,2);
+  eq('card wins including leap day',KC.projectPeriod({f:{start:'2024-02-28',due:'2024-03-01'}},bounds.get('А')).days,3);
+}
 // даты
 eq('dayLabel today', KC.dayLabel('2026-11-12', T), 'Сегодня, 12 ноября');
 eq('dayLabel yest', KC.dayLabel('2026-11-11', T), 'Вчера, 11 ноября');
@@ -273,6 +285,17 @@ function alfaScenario() {
   const second = KC.resolveDecision(ds[1], { recId: rec.id }, [linked]);
   eq('double link guard', [first.patches.length, second.patches.length, second.newRecords.length], [1, 0, 1]);
 }
+{
+  const op=(project,amount,extra={})=>({project,amount,date:T,article:'Транспорт',...extra});
+  const rows=[op('А',300),op('Б',100),op('',700),op('А',-45),op('',-90),op('',-10,{article:''}),
+    op('',-90,{planned:true}),op('',-100,{deleted:true}),op('',-500,{date:'2025-01-01'})];
+  const period=KC.allocationPeriod(rows,T,T);
+  eq('same article, separate direct and shared',period.articles[0],{name:'Транспорт',direct:45,fixed:90});
+  eq('shares by project receipts',period.projects.map(x=>x.allocated),[75,25]);
+  eq('net after both costs',KC.projectResult(rows,'А',{from:T,to:T}).net,180);
+  eq('one kopeck distributed once',KC.allocationPeriod([op('C',1),op('A',1),op('B',1),op('',-1)],T,T).projects.filter(x=>x.allocated).map(x=>x.name),['A']);
+  eq('no income no invented share',KC.fixedAllocation([op('',-99)],'A',{from:T,to:T}).share,null);
+}
 // ---- калькулятор постоянных расходов (правило Дмитрия) ----
 {
   const Rr = (w, a, d, p, art) => R({ wallet: w, amount: a, date: d, project: p, article: art || '' });
@@ -299,9 +322,9 @@ function alfaScenario() {
   // режим «по статьям»: постоянной отмечена только «Аренда офиса»
   const art = KC.projectResult(recs, 'A', { from: '2026-01-10', to: '2026-01-20', mode: 'articles', fixedArticles: ['Аренда офиса'] });
   eq('articles mode', [art.alloc.fixedTotal, art.alloc.fixedAllocated, art.variable], [8000, 2000, 6000]);
-  // статья проекта, отмеченная постоянной, уходит из переменных в общий пул
+  // прежняя отметка статьи не меняет прямые расходы
   const art2 = KC.projectResult(recs, 'A', { from: '2026-01-10', to: '2026-01-20', mode: 'articles', fixedArticles: ['Закупка материала'] });
-  eq('fixed article of project leaves variable', [art2.variable, art2.alloc.fixedTotal], [0, 7000]);
+  eq('project overrides legacy fixed article', [art2.variable, art2.alloc.fixedTotal], [6000, 8000]);
   // нет поступлений в периоде: доли нет, постоянные не распределяются
   const none = KC.fixedAllocation(recs, 'Z', { from: '2026-03-01', to: '2026-03-31', mode: 'noproject' });
   eq('no income -> no share', [none.share, none.fixedAllocated], [null, 0]);
@@ -320,24 +343,45 @@ function alfaScenario() {
   eq('filter no project', KC.filterRecords([a, b], { project: '__none__' }).map(r => r.project), ['']);
 }
 
-// предложение постоянных статей и нераспределённые расходы
+// При смене проекта обновляются все закрытые проекты без записи поверх истории.
 {
-  eq('suggest fixed articles', KC.suggestFixedArticles(['Аренда офиса', 'Зарплата производственного персонала', 'Закупка материала', 'Содержание цеха', 'Услуги подрядчиков', 'Оплата сервисов', 'СММ специалист', 'Интернет']),
-    ['Аренда офиса', 'Зарплата производственного персонала', 'Содержание цеха', 'Оплата сервисов', 'СММ специалист', 'Интернет']);
+  const cards = Object.fromEntries(['A','B'].map(key=>[key,{status:'done',doneAt:T,f:{start:T,due:T},result:{net:1,fixedAllocated:999}}]));
+  const rows = [{amount:300,project:'A'}, {amount:100,project:'B'}, {amount:-100}, {amount:70}]
+    .map(row=>({...row,date:T,article:''}));
+  function totals() {
+    const current=KC.liveProjects(rows,cards);
+    const a=current.A.result,b=current.B.result;
+    return [a.variable,a.fixedAllocated,b.variable,b.fixedAllocated,KC.closedProjectsAnalysis(current).total.net];
+  }
+  eq('general income stays separate',KC.allocationPeriod(rows,T,T).generalIncome,70);
+  eq('unlinked without article',totals(),[0,75,0,25,300]);
+  rows[2].project='A';
+  eq('move from common to A',totals(),[100,0,0,0,300]);
+  rows[2].project='B';
+  eq('move directly to B',totals(),[0,0,100,0,300]);
+  rows[2].project='';
+  eq('return to common',totals(),[0,75,0,25,300]);
+  rows[3].project='B';
+  eq('income changes both shares',totals(),[0,64,0,36,370]);
+  rows[2].deleted=true;
+  eq('delete common expense',totals(),[0,0,0,0,470]);
+  eq('snapshot untouched',cards.A.result,{net:1,fixedAllocated:999});
+}
+{
   const recs = [
     R({ wallet: 'alfa', amount: 10000, date: '2026-01-10', project: 'A' }),
     R({ wallet: 'cash', amount: -3000, date: '2026-01-11', project: '', article: 'Аренда офиса' }),
     R({ wallet: 'cash', amount: -700, date: '2026-01-11', project: '', article: 'Прочее' })
   ];
   const a = KC.fixedAllocation(recs, 'A', { from: '2026-01-10', to: '2026-01-12', mode: 'articles', fixedArticles: ['Аренда офиса'] });
-  eq('unassigned shown', [a.fixedTotal, a.fixedAllocated, a.unassignedTotal, a.unassignedCount], [3000, 3000, 700, 1]);
+  eq('all unlinked expenses', [a.fixedTotal, a.fixedAllocated, a.fixedCount], [3700,3700,2]);
 }
 
 // ---- справочник статей ----
 {
   const cat = KC.sampleCatalog();
-  eq('catalog has fixed', KC.fixedArticleNames(cat).sort(), ['Аренда офиса', 'Аренда цеха', 'Зарплата административного персонала', 'Зарплата производственного персонала', 'Интернет и связь', 'Оплата сервисов', 'СММ специалист', 'Содержание офиса', 'Содержание цеха']);
-  eq('income article never fixed', KC.newArticle({ name: 'X', kind: 'income', fixed: true }).fixed, false);
+  eq('no article classification',cat.some(a=>Object.hasOwn(a,'fixed')),false);
+  eq('ignore legacy fixed flag',Object.hasOwn(KC.newArticle({name:'X',kind:'expense',fixed:true}),'fixed'),false);
   eq('find case-insensitive', KC.findArticle(cat, 'закупка  материала') === null, true); // лишние пробелы не равны
   eq('find exact ci', KC.findArticle(cat, 'закупка материала').name, 'Закупка материала');
   eq('draft empty', KC.validateArticleDraft(cat, { name: '  ' }), ['Введите название статьи']);
@@ -358,7 +402,7 @@ function alfaScenario() {
   eq('activity name', KC.activityName('investing'), 'Инвестиционная');
   eq('activity unknown', KC.activityName('zzz'), 'Не определена');
 }
-// ---- завершение проекта: ручной отбор поступлений ----
+// ---- завершение проекта: старые списки отбора не влияют на долю ----
 {
   const mk = (a, d, p, id) => Object.assign(R({ wallet: 'alfa', amount: a, date: d, project: p }), { id });
   const recs = [mk(10000, '2026-01-10', 'A', 'a1'), mk(10000, '2026-01-20', 'A', 'a2'), mk(60000, '2026-01-15', 'B', 'b1'), mk(5000, '2026-01-16', '', 'n1'),
@@ -368,15 +412,15 @@ function alfaScenario() {
   // по умолчанию: поступления с проектом
   const def = KC.fixedAllocation(recs, 'A', { from: '2026-01-10', to: '2026-01-20', mode: 'articles', fixedArticles: ['Аренда офиса'] });
   eq('default incomes', [def.allIncome, def.share], [80000, 0.25]);
-  // ручной отбор: исключили заказ B -> доля 100%
+  // нельзя исключить другой проект
   const only = KC.fixedAllocation(recs, 'A', { from: '2026-01-10', to: '2026-01-20', mode: 'articles', fixedArticles: ['Аренда офиса'], incomeIds: ['a1', 'a2'] });
-  eq('manual exclusion', [only.allIncome, only.share, only.fixedAllocated], [20000, 1, 8000]);
+  eq('ignore manual exclusion', [only.allIncome, only.share, only.fixedAllocated], [80000, 0.25, 2000]);
   // поступление без проекта включили вручную
   const withNo = KC.fixedAllocation(recs, 'A', { from: '2026-01-10', to: '2026-01-20', mode: 'articles', fixedArticles: ['Аренда офиса'], incomeIds: ['a1', 'a2', 'b1', 'n1'] });
-  eq('include no-project income', [withNo.allIncome, withNo.ordersCount], [85000, 2]);
-  // исключили своё поступление: в результат оно не входит
+  eq('ignore no-project income', [withNo.allIncome, withNo.ordersCount], [80000, 2]);
+  // нельзя исключить своё поступление
   const res = KC.projectResult(recs, 'A', { from: '2026-01-10', to: '2026-01-20', mode: 'articles', fixedArticles: ['Аренда офиса'], incomeIds: ['a1', 'b1'] });
-  eq('own income excluded from result', [res.income, res.alloc.ownIncome], [10000, 10000]);
+  eq('all project income counted', [res.income, res.alloc.ownIncome], [20000, 20000]);
   const sums = KC.expenseSumsByArticle(recs, '2026-01-10', '2026-01-20');
   eq('expense sums', sums, { 'Аренда офиса': 8000 });
 }

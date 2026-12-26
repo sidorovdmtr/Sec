@@ -576,7 +576,7 @@
     var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between"><div class="bold" style="font-size:15px">Финансовый анализ проектов</div><button type="button" class="btn" data-act="anToggle" aria-expanded="' + (open ? 'true' : 'false') + '" style="min-height:36px;padding:0 14px">' + (open ? 'Свернуть' : 'Развернуть') + '</button></div>';
     if (!open) return head + '<div class="tiny mu">Только закрытые проекты. Свёрнуто, чтобы не мешать в работе.</div></div>';
     var p = S.anPeriod, range = p.mode === 'custom' ? { from: p.from, to: p.to } : KC.periodRange(p.mode);
-    var res = KC.closedProjectsAnalysis(S.meta.projects, range.from, range.to), t = res.total;
+    var res = KC.closedProjectsAnalysis(KC.liveProjects(S.records,S.meta.projects), range.from, range.to), t = res.total;
     var openCount = 0; KC.projectStats(S.records).list.forEach(function (m) { var pm = S.meta.projects[m.project || '']; if (m.project && !KC.projectInTrash(pm) && !(pm && pm.status === 'done')) openCount++; });
     var chips = '<div class="wsel" style="flex-wrap:wrap">' + AN_PERIODS.map(function (x) { return '<button type="button" class="chip ' + (p.mode === x[0] ? 'on' : '') + '" data-act="anper" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
     var custom = p.mode === 'custom' ? '<div class="row" style="gap:8px"><input class="input" type="date" id="an-from" value="' + esc(p.from) + '" aria-label="С"><input class="input" type="date" id="an-to" value="' + esc(p.to) + '" aria-label="По"></div>' : '';
@@ -585,7 +585,7 @@
     var sums = '<div style="display:flex;flex-direction:column;gap:6px">' + row('Приход', money(t.income), 'pos') + row('Расход', money(t.expense), 'neg') +
       '<div class="tiny mu" style="text-align:right">прямые ' + money(t.variable) + ', доля постоянных ' + money(t.fixed) + '</div>' + row('Прибыль', money(t.net), t.net < 0 ? 'neg' : 'pos') +
       (t.margin == null ? '' : '<div class="tiny mu" style="text-align:right">рентабельность ' + Math.round(t.margin * 100) + '%</div>') + '</div>';
-    var meta = '<div class="small">Закрытых проектов за период: <b>' + t.count + '</b>. В работе (в расчёт не входят): <b>' + openCount + '</b>.</div><div class="tiny mu">Период: ' + span + ', по дате закрытия проекта. Результат каждого проекта взят на момент закрытия.</div>';
+    var meta = '<div class="small">Закрытых проектов за период: <b>' + t.count + '</b>. В работе (в расчёт не входят): <b>' + openCount + '</b>.</div><div class="tiny mu">Период: ' + span + ', по дате закрытия проекта. Итоги обновляются по текущим операциям.</div>';
     var rows = res.list.length ? '<div class="list">' + res.list.map(function (x) {
       return '<button type="button" class="op glass" data-act="openproject" data-p="' + esc(x.project) + '"><div style="flex:1;min-width:0"><div class="t">' + esc(x.project) + '</div><div class="s num">закрыт ' + ruDateFull(x.doneDate) + ', приход ' + money(x.income) + ', расход ' + money(x.expense) + '</div></div><div class="t num ' + (x.net < 0 ? 'neg' : 'pos') + '">' + money(x.net) + '</div></button>';
     }).join('') + '</div>' : '<div class="small mu">За этот период закрытых проектов нет.</div>';
@@ -662,6 +662,7 @@
     return true;
   }
   function projectFocusList(keys) {
+    var current=KC.liveProjects(S.records,S.meta.projects,keys);
     var today = KC.today();
     var finances = new Map(KC.projectStats(S.records).list.map(function (row) { return [row.project, row]; }));
     var cards = keys.map(function (key) {
@@ -682,7 +683,7 @@
       var reason = note.trim() ? '<span class="small project-focus-reason">' + esc(note) + '</span>' : '';
       var finance = finances.get(key) || { income: 0, expense: 0 };
       var tile = { key: key, closed: card.closed, doneAt: card.project.doneAt,
-        net: card.project.result && card.project.result.net, income: finance.income, expense: finance.expense,
+        net: current[key].result?.net, income: finance.income, expense: finance.expense,
         sum: Number(KC.crmField(card.project, 'sum')), mode: timing.mode, pct: timing.pct, next: KC.crmField(card.project, 'next') };
       return projectCardWithTask(key, crmTileButton(tile, details, reason));
     }).join('') || '<p class="mu">Отмеченных проектов не найдено.</p>') + '</div>';
@@ -789,7 +790,7 @@
   /* ---------- экран: настройки (статьи, данные и копии, выписки) ---------- */
   function artUsageCount(a, use) { return use[a.name.toLowerCase()] || 0; }
   function artRow(a, use) {
-    var pills = '<span class="pill">' + (a.kind === 'income' ? 'приход' : 'расход') + '</span>' + (a.fixed ? '<span class="pill warn">постоянная</span>' : '') + (a.system ? '<span class="pill">системная</span>' : '') + (a.archived ? '<span class="pill">в архиве</span>' : '');
+    var pills = '<span class="pill">' + (a.kind === 'income' ? 'приход' : 'расход') + '</span>' + (a.system ? '<span class="pill">системная</span>' : '') + (a.archived ? '<span class="pill">в архиве</span>' : '');
     return '<button type="button" class="op glass" data-act="art-open" data-id="' + esc(a.id) + '"><div style="flex:1;min-width:0"><div class="t">' + esc(a.name) + '</div><div class="tags">' + pills + '</div></div><div class="s num" style="align-self:center">' + artUsageCount(a, use) + ' оп.</div></button>';
   }
   function settingsArticles() {
@@ -842,7 +843,7 @@
   }
   function openArtSheet(id) {
     var a = id ? S.meta.articles.filter(function (x) { return x.id === id; })[0] : null;
-    S.artSheet = a ? { id: a.id, name: a.name, kind: a.kind, activity: a.activity, fixed: a.fixed, archived: a.archived, system: a.system, errors: [] } : { id: '', name: '', kind: 'expense', activity: 'operating', fixed: false, archived: false, system: false, errors: [] };
+    S.artSheet = a ? { id: a.id, name: a.name, kind: a.kind, activity: a.activity, archived: a.archived, system: a.system, errors: [] } : { id: '', name: '', kind: 'expense', activity: 'operating', archived: false, system: false, errors: [] };
     renderArtSheet();
   }
   function renderArtSheet() {
@@ -854,7 +855,8 @@
     h += '<div class="field"><label for="a-name">Название</label><input id="a-name" class="input" type="text" autocomplete="off" value="' + esc(d.name) + '"' + lock + '></div>';
     h += '<div class="field"><label>Вид статьи</label><div class="seg"><button type="button" class="' + (d.kind === 'expense' ? 'on' : '') + '" data-act="art-kind" data-v="expense"' + (used || d.system ? ' disabled' : '') + '>Расход</button><button type="button" class="' + (d.kind === 'income' ? 'on' : '') + '" data-act="art-kind" data-v="income"' + (used || d.system ? ' disabled' : '') + '>Приход</button></div>' + (used ? '<div class="tiny mu">Вид нельзя менять: по статье есть операции (' + used + ').</div>' : '') + '</div>';
     h += '<div class="field"><label>Вид деятельности</label><div class="wsel">' + KC.ACTIVITIES.map(function (x) { return '<button type="button" class="chip ' + (d.activity === x.id ? 'on' : '') + '" data-act="art-act" data-v="' + x.id + '"' + lock + '>' + esc(x.name) + '</button>'; }).join('') + '</div></div>';
-    if (d.kind === 'expense') h += '<div class="field" style="flex-direction:row;align-items:center;justify-content:space-between"><div><label>Постоянные расходы</label><div class="tiny mu">Распределяются на проекты при завершении по доле поступлений</div></div><button type="button" class="switch ' + (d.fixed ? 'on' : '') + '" data-act="art-fixed" aria-label="Постоянная статья" aria-pressed="' + (d.fixed ? 'true' : 'false') + '"' + lock + '></button></div>';
+    if (d.kind === 'expense') h += '<p class="small mu">Расход с проектом относится к нему напрямую. Расход без проекта распределяется по долям поступлений независимо от статьи.</p>';
+
     h += '</div>';
     if (d.system) h += '<div class="tiny mu">Системная статья: используется для операций из выписок, пока им не назначена нужная статья. Менять её нельзя.</div>';
     h += '<div class="errs" id="aerrs">' + esc(d.errors.join('. ')) + '</div>';
@@ -874,10 +876,10 @@
     if (d.id) {
       var art = cat.filter(function (x) { return x.id === d.id; })[0], oldName = art.name, patches = oldName !== clean ? KC.renameArticlePatches(S.records, oldName, clean) : [];
       var used = artUsageCount(art, KC.articleUsage(S.records));
-      art.name = clean; art.activity = d.activity; if (!used) art.kind = d.kind; art.fixed = art.kind === 'expense' && d.fixed; art.updatedAt = KC.nowISO();
+      art.name = clean; art.activity = d.activity; if (!used) art.kind = d.kind; art.updatedAt = KC.nowISO();
       commit({ patches: patches }, 'catalog', 'Статья «' + clean + '» изменена' + (oldName !== clean ? ' (было «' + oldName + '», обновлено операций: ' + patches.length + ')' : ''));
     } else {
-      cat.push(KC.newArticle({ name: clean, kind: d.kind, activity: d.activity, fixed: d.fixed }));
+      cat.push(KC.newArticle({ name: clean, kind: d.kind, activity: d.activity }));
       addLog('catalog', 'Добавлена статья «' + clean + '»'); persist();
     }
     S.artSheet = null; renderArtSheet(); render(); toast('Статья сохранена');
@@ -886,9 +888,8 @@
     var d = S.artSheet;
     if (a === 'art-close') { S.artSheet = null; return renderArtSheet(); }
     if (a === 'art-save') return saveArticle();
-    if (a === 'art-kind') { d.kind = t.getAttribute('data-v'); if (d.kind === 'income') d.fixed = false; return renderArtSheet(); }
+    if (a === 'art-kind') { d.kind = t.getAttribute('data-v'); return renderArtSheet(); }
     if (a === 'art-act') { d.activity = t.getAttribute('data-v'); return renderArtSheet(); }
-    if (a === 'art-fixed') { d.fixed = !d.fixed; return renderArtSheet(); }
     var art = S.meta.articles.filter(function (x) { return x.id === d.id; })[0]; if (!art) return;
     if (a === 'art-archive' || a === 'art-unarchive') { art.archived = a === 'art-archive'; art.updatedAt = KC.nowISO(); addLog('catalog', 'Статья «' + art.name + '» ' + (art.archived ? 'отправлена в архив' : 'возвращена из архива')); persist(); S.artSheet = null; renderArtSheet(); render(); return; }
     if (a === 'art-delete') { S.meta.articles = S.meta.articles.filter(function (x) { return x.id !== d.id; }); S.meta.deletedArticles.push({ id: d.id, at: KC.nowISO() }); addLog('catalog', 'Удалена статья «' + art.name + '»'); persist(); S.artSheet = null; renderArtSheet(); render(); return toast('Статья удалена'); }
@@ -1073,7 +1074,6 @@
   /* ---------- карточка проекта и завершение проекта ---------- */
   function pct(x) { return x == null ? '—' : (x * 100).toFixed(1).replace('.', ',') + '%'; }
   function pkey() { return S.pcard.project === '__none__' ? '' : S.pcard.project; }
-  function fixedNames() { return KC.fixedArticleNames(S.meta.articles); }
 
   /* ---------- CRM: канбан проектов ---------- */
   var DESK = !!(window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches); // перетаскивание только мышью; на телефоне стадии меняются кнопками в карточке
@@ -1092,13 +1092,17 @@
     var ms = S.pcard.missing || [], i = ms.indexOf(k);
     if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
     if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmField(pn, 'due'); dd.disabled = KC.crmDueAuto(pn); } }
+    if (['start','due','workDays'].includes(k)) {
+      var period = $('#project-operation-period');
+      if (period) period.innerHTML = projectPeriodHtml(key);
+    }
     scheduleProjectSave();
   }
 
   // итог проекта и закрытие (вручную из карточки или автоматически при переходе в «Сдано»)
-  function saveProjectResult(key, res, fixed, incomeCount) {
+  function saveProjectResult(key, res, customPeriod) {
     var old = S.meta.projects[key] || { status: 'work' }, now = KC.nowISO();
-    var n = Object.assign({}, old, { status: 'done', stage: KC.CRM.DONE, doneAt: now, updatedAt: now, result: { from: res.alloc.from, to: res.alloc.to, fixedArticles: fixed, incomeCount: incomeCount, income: res.income, variable: res.variable, ownIncome: res.alloc.ownIncome, allIncome: res.alloc.allIncome, share: res.alloc.share, fixedTotal: res.alloc.fixedTotal, fixedAllocated: res.alloc.fixedAllocated, net: res.net, netMargin: res.netMargin } });
+    var n = Object.assign({}, old, { status: 'done', stage: KC.CRM.DONE, doneAt: now, updatedAt: now, result: { from: res.alloc.from, to: res.alloc.to, customPeriod: !!customPeriod, allocationRule: "project-v1", incomeCount: res.alloc.incomeCount, income: res.income, variable: res.variable, ownIncome: res.alloc.ownIncome, allIncome: res.alloc.allIncome, share: res.alloc.share, fixedTotal: res.alloc.fixedTotal, fixedAllocated: res.alloc.fixedAllocated, net: res.net, netMargin: res.netMargin } });
     n.hist = [{ at: now, t: 'Проект закрыт: чистая прибыль ' + money(res.net) }].concat(old.hist || []).slice(0, 60);
     S.meta.projects[key] = n;
     addLog('project', 'Проект «' + key + '» завершён: чистая прибыль ' + money(res.net) + ', постоянные расходы на заказ ' + money(res.alloc.fixedAllocated), '');
@@ -1107,10 +1111,9 @@
   function autoCloseProject(key) {
     var dates=projectCostPeriod(key), from=dates.from, to=dates.to;
     if (!dates.valid) return {error:'не указан корректный период расчёта'};
-    var ids = KC.periodIncomes(S.records, from, to).filter(function (r) { return r.project; }).map(function (r) { return r.id; });
-    var opts = { from: from, to: to, mode: 'articles', fixedArticles: fixedNames(), incomeIds: ids }, res = KC.projectResult(S.records, key, opts);
+    var opts = { from: from, to: to }, res = KC.projectResult(S.records, key, opts);
     if (res.alloc.share == null) return { error: 'не удалось рассчитать долю постоянных расходов' };
-    return { res: res, fixed: opts.fixedArticles, count: ids.length };
+    return { res: res };
   }
   // перенос проекта на стадию; вперёд только если заполнены обязательные поля всех пройденных стадий (force: без проверки, для прежних проектов).
   // Переход в «Сдано» закрывает проект в «Деньгах» (итог считается автоматически); выход из «Сдано» возвращает проект в работу.
@@ -1126,7 +1129,7 @@
     addLog('project', 'Проект «' + key + '»: стадия «' + KC.crmStageInfo(from).name + '» → «' + KC.crmStageInfo(to).name + '»' + (miss.length ? ' (без проверки полей)' : '') + (wasDone ? ', возвращён в работу' : ''), '');
     if (to === C.DONE) {
       var ac = autoCloseProject(key);
-      if (ac.res) { saveProjectResult(key, ac.res, ac.fixed, ac.count); out.closed = { net: ac.res.net }; } else out.closeError = ac.error;
+      if (ac.res) { saveProjectResult(key, ac.res); out.closed = { net: ac.res.net }; } else out.closeError = ac.error;
     }
     if (deferSave) return out;
     persist();
@@ -1207,7 +1210,7 @@
       (c.next ? '<span class="tiny ' + (late ? 'neg bold' : 'mu') + '">Контакт ' + esc(ruDate(c.next)) + (late ? ' (просрочен)' : '') + '</span>' : '') + '</button>';
   }
   function crmBoardHtml() {
-    var b = KC.crmBoard(S.records, S.meta.projects, { query: S.projQuery, today: KC.today() });
+    var b = KC.crmBoard(S.records, KC.liveProjects(S.records,S.meta.projects), { query: S.projQuery, today: KC.today() });
     var cols = b.groups.map(function (g) {
       return '<section class="kcol" aria-label="' + esc(g.name) + '"><div class="kch"><b>' + esc(g.name) + '</b><span class="pill">' + g.count + '</span></div>' + g.stages.map(function (s) {
         var closedAll = s.cards.filter(function (c) { return c.closed; }), hide = !S.doneAll && closedAll.length > 8, shown = hide ? s.cards.filter(function (c) { return !c.closed; }).concat(closedAll.slice(0, 8)) : s.cards;
@@ -1229,7 +1232,7 @@
     var warn = miss.length ? '<div class="banner warn" role="alert">Чтобы перейти дальше, заполните: <b>' + miss.map(function (k) { return esc(KC.crmFieldLabel(k)); }).join(', ') + '</b>.<br><button type="button" class="linkbtn" data-act="pc-crm-force">Перенести без проверки полей (для старых проектов)</button></div>' : '';
     var shipping = '<button type="button" class="btn" data-act="pc-shipping-toggle">' +
       (tm.mode === 'shipped' ? 'Снять отметку «Отгружено»' : 'Отгружено') + '</button>';
-    var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between wrap gap8"><div class="bold" style="font-size:16px">Стадия: ' + esc(info.name) + '</div><span class="tiny mu">' + tnote + '</span></div>' + seg + (done ? '<div class="small mu">Проект завершён (итог сохранён). Перенос на другую стадию вернёт его в работу, итог пересчитается при следующем закрытии.</div>' : '') + (readOnly ? '' : '<div class="row gap8 wrap">' + prev + next + shipping + '</div>' + warn) + '</div>';
+    var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between wrap gap8"><div class="bold" style="font-size:16px">Стадия: ' + esc(info.name) + '</div><span class="tiny mu">' + tnote + '</span></div>' + seg + (done ? '<div class="small mu">Проект завершён. Итог обновляется при изменении операций.</div>' : '') + (readOnly ? '' : '<div class="row gap8 wrap">' + prev + next + shipping + '</div>' + warn) + '</div>';
     var confirmedYears=Object.keys(reportSettings.years).filter(function (year) {
       return /^(19|20)\d{2}$/.test(year) && Array.isArray(reportSettings.years[year]) && reportSettings.years[year].includes(key);
     });
@@ -1253,6 +1256,7 @@
     var focusEditor = readOnly ? '' : '<div class="glass project-focus-editor">' +
       '<label class="cflabel"><span>Причина особого внимания</span><input class="input" type="text" id="project-focus-note" maxlength="240" value="' +
       esc(focusNote) + '"></label></div>';
+    head += '<section id="project-operation-period" class="glass report-panel">'+projectPeriodHtml(key)+'</section>';
     return head + '<div class="project-field-groups">' + focusEditor + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
   }
 
@@ -1437,29 +1441,27 @@
     S.pcard = { project: name, fromTrash: fromTrash, step: 'view', custom: false, from: '', to: '', inc: {}, missing: [] };
     renderPCard();
   }
-  function incomeIds() { var ids = []; for (var k in S.pcard.inc) if (S.pcard.inc[k]) ids.push(k); return ids; }
-  function calcOpts() { var p = S.pcard; return { from: p.from, to: p.to, mode: 'articles', fixedArticles: fixedNames(), incomeIds: incomeIds() }; }
-  function initIncomes() { var p = S.pcard; p.inc = {}; KC.periodIncomes(S.records, p.from, p.to).forEach(function (r) { p.inc[r.id] = !!r.project; }); }
+  function calcOpts() { var p = S.pcard; return { from: p.from, to: p.to }; }
   function frow(label, val, cls, bold) { return '<div class="row between" style="padding:6px 0;border-top:1px solid var(--div);gap:12px"><span class="' + (bold ? 'bold' : '') + '">' + label + '</span><span class="num ' + (bold ? 'bold ' : '') + (cls || '') + '">' + val + '</span></div>'; }
-  function cb(on) { return '<span class="cb ' + (on ? 'on' : '') + '" role="img" aria-label="' + (on ? 'отмечено' : 'не отмечено') + '">' + (on ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>' : '') + '</span>'; }
   function pcView(key, readOnly) {
-    var fx = fixedNames(), f = KC.projectFinance(S.records, key, fx), pm = S.meta.projects[key], done = pm && pm.status === 'done', ops = KC.projectOps(S.records, key);
+    var f = KC.projectFinance(S.records, key), pm = KC.liveProjects(S.records,S.meta.projects,[key])[key], done = pm && pm.status === 'done', ops = KC.projectOps(S.records, key);
     var h = '<div class="project-card-body"><div class="project-card-summary' + (key ? '' : ' project-card-no-details') + '">';
     if (key) h += '<div class="project-card-details" data-project-scroll>' + crmCardHtml(key, pm, readOnly) + '</div>';
     h += '<div class="project-card-finance" data-project-scroll>';
     h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:2px">Финансовый результат без постоянных расходов</div>' +
-      frow('Поступления (факт)', money(f.income), 'pos') + frow('Переменные расходы (себестоимость)', money(-f.variable), 'neg') +
+      frow('Поступления (факт)', money(f.income), 'pos') + frow('Прямые расходы (себестоимость)', money(-f.variable), 'neg') +
       frow('Прибыль до постоянных расходов', money(f.gross), f.gross < 0 ? 'neg' : '', true) + frow('Рентабельность до постоянных расходов', pct(f.margin)) +
-      (f.fixedOwn ? frow('Расходы по постоянным статьям с этим проектом', money(-f.fixedOwn), 'neg') : '') +
-      '<div class="tiny mu" style="margin-top:6px">Переменные расходы: фактические расходы с этим проектом по статьям, которые не отмечены постоянными. Постоянные расходы распределяются при завершении проекта.</div></div>';
+      '<div class="tiny mu" style="margin-top:6px">Все расходы с этим проектом относятся к нему напрямую. Расходы без проекта распределяются по доле поступлений за период.</div></div>';
     if (f.byArticle.length) h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:6px">Расходы по статьям</div>' + f.byArticle.map(function (x) {
       var w = f.variable ? Math.round(x.sum / f.variable * 100) : 0;
       return '<div style="padding:5px 0"><div class="row between small"><span>' + esc(x.article) + '</span><span class="num bold">' + money(x.sum) + '</span></div><div class="track"><div class="fill" style="width:' + w + '%"></div></div></div>';
     }).join('') + '</div>';
     if (done && pm.result) {
       var r = pm.result;
+      if (r.allocationRule !== 'live') h += '<div class="banner warn">Нет дат и операций для пересчёта. Показан итог на момент закрытия.</div>';
+      else if (r.share == null && r.fixedTotal) h += '<div class="banner warn">За период нет поступлений по проектам. Общие расходы пока не распределены.</div>';
       h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:2px">Итог завершённого проекта</div><div class="tiny mu">Закрыт ' + esc(ruDate(pm.doneAt)) + '. Период расчёта: ' + esc(ruDate(r.from)) + ' — ' + esc(ruDate(r.to)) + '. Доля заказа в поступлениях периода: ' + pct(r.share) + '.</div>' +
-        frow('Поступления', money(r.income), 'pos') + frow('Переменные расходы', money(-r.variable), 'neg') + frow('Постоянные расходы на заказ', money(-r.fixedAllocated), 'neg') +
+        frow('Поступления', money(r.income), 'pos') + frow('Прямые расходы', money(-r.variable), 'neg') + frow('Постоянные расходы на заказ', money(-r.fixedAllocated), 'neg') +
         frow('Чистая прибыль', money(r.net), r.net < 0 ? 'neg' : 'pos', true) + frow('Рентабельность', pct(r.netMargin)) +
         (readOnly ? '' : '<div class="row gap8 wrap" style="margin-top:10px"><button type="button" class="btn" data-act="pc-done">Пересчитать</button><button type="button" class="btn" data-act="pc-reopen">Вернуть в работу</button></div>') + '</div>';
     } else if (key && !readOnly) h += '<button type="button" class="btn main wide" data-act="pc-done">Проект завершён</button>';
@@ -1470,15 +1472,21 @@
     return h + '</div>';
   }
   function projectCostPeriod(key) {
-    var card=S.meta.projects[key], f=KC.projectFinance(S.records,key);
-    var start=KC.crmField(card,'start'), due=KC.crmField(card,'due');
-    var from=KC.validDate(start)?start:f.firstPay, to=KC.validDate(due)?due:f.lastPay;
-    return {from:from,to:to,valid:!!from&&!!to&&from<=to,fromCard:KC.validDate(start)&&KC.validDate(due)};
+    return KC.projectPeriod(S.meta.projects[key], KC.projectOperationBounds(S.records,key).get(key));
+  }
+  function projectPeriodHtml(key) {
+    var dates=projectCostPeriod(key);
+    function display(date) {return date?esc(ruDateFull(date)):'—';}
+    return '<div class="report-form"><div>Первая операция<br><b>'+display(dates.first)+'</b></div>'+
+      '<div>Последняя операция<br><b>'+display(dates.last)+'</b></div></div>'+
+      (dates.valid ? '<div class="small">Срок проекта · '+(dates.fromCard?'по карточке':'по операциям')+
+       '<br><b>'+display(dates.from)+' — '+display(dates.to)+' · '+dates.days+' кал. дн.</b></div>'
+       : '<div class="small mu">Срок пока не определён</div>');
   }
   function pcPeriod(key) {
     var dates=projectCostPeriod(key), p=S.pcard, h='<div class="glass report-panel"><div class="bold">Завершение проекта</div>';
     if (dates.valid) {
-      h+='<div class="small">'+(dates.fromCard?'Даты из карточки проекта':'Период с учётом платежей по проекту')+': <b>'+
+      h+='<div class="small">'+(dates.fromCard?'Даты из карточки проекта':'Период по операциям проекта')+': <b>'+
         esc(ruDateFull(dates.from))+' — '+esc(ruDateFull(dates.to))+'</b></div>';
       if (!p.custom) h+='<div class="row gap8 wrap"><button type="button" class="btn main" data-act="pc-useperiod">Использовать эти сроки</button><button type="button" class="btn" data-act="pc-custom">Указать другие</button></div>';
     } else h+='<div class="small neg">Укажите начало и конец периода расчёта.</div>';
@@ -1489,42 +1497,44 @@
     }
     return h+'<button type="button" class="btn wide" data-act="pc-back">Назад</button></div>';
   }
-  function pcSelect(key) {
-    var p = S.pcard, incs = KC.periodIncomes(S.records, p.from, p.to), h = '', selSum = 0, nSel = 0;
-    incs.forEach(function (r) { if (p.inc[r.id]) { selSum += r.amount; nSel++; } });
-    h += '<div class="glass" style="padding:14px"><div class="bold">Период: ' + esc(ruDate(p.from)) + ' — ' + esc(ruDate(p.to)) + '</div><button type="button" class="chip" style="margin-top:8px" data-act="pc-period">Изменить период</button></div>';
-    h += '<div class="glass" style="padding:12px 14px"><div class="bold">Поступления за период</div><div class="tiny mu" style="margin:2px 0 8px">Все поступления за период. Уберите галочку у тех, которые не нужно учитывать в расчёте доли.</div><div class="row gap8 wrap" style="margin-bottom:6px"><button type="button" class="chip" data-act="pc-incall" data-v="1">Отметить все</button><button type="button" class="chip" data-act="pc-incall" data-v="0">Снять все</button></div>';
-    if (!incs.length) h += '<div class="small mu" style="padding:8px 0">За период поступлений нет</div>';
-    incs.forEach(function (r) {
-      var mine = (r.project || '') === key, pj = r.project ? (mine ? '<span class="pill warn">этот проект</span>' : '<span class="pill">' + esc(r.project) + '</span>') : '<span class="pill">без проекта</span>';
-      h += '<button type="button" class="row gap12" data-act="pc-inc" data-id="' + esc(r.id) + '" style="width:100%;padding:8px 0;border:0;border-top:1px solid var(--div);background:transparent;text-align:left;align-items:center">' + cb(p.inc[r.id]) + '<div style="flex:1;min-width:0"><div class="small bold">' + esc(ruDate(r.date)) + ' · ' + esc(r.counterparty || r.article || 'Поступление') + '</div><div class="tiny mu" style="overflow:hidden;text-overflow:ellipsis">' + esc(r.description || '') + '</div><div style="margin-top:2px">' + pj + '</div></div><div class="num bold pos">' + money(r.amount) + '</div></button>';
+  function allocationHtml(period) {
+    var h = '<div class="small mu">Все фактические расходы без проекта за период распределяются между проектами пропорционально их поступлениям. Переводы и корректировки исключены.</div>';
+    h += frow('Постоянные расходы за период', money(period.fixedTotal), 'neg', true);
+    h += frow('Поступления по проектам', money(period.allIncome), 'pos', true);
+    if (period.generalIncome) h += frow('Приход без проекта · в общем учёте', money(period.generalIncome), 'pos');
+    if (!period.allIncome) h += '<div class="banner warn">Нет поступлений с проектом. Распределение невозможно.</div>';
+    h += '<details><summary>Расходы по статьям · '+period.articles.length+'</summary>';
+    period.articles.forEach(function (line) {
+      h += '<div class="report-article"><b>'+esc(line.name)+'</b>'+
+        frow('Прямые',money(line.direct))+frow('Без проекта',money(line.fixed))+'</div>';
     });
-    h += frow('Выбрано поступлений: ' + nSel + ' из ' + incs.length, money(selSum), 'pos', true) + '</div>';
-    var sums = KC.expenseSumsByArticle(S.records, p.from, p.to), arts = S.meta.articles.filter(function (x) { return x.kind === 'expense' && !x.archived && !x.system; });
-    arts.sort(function (x, y) { return x.fixed !== y.fixed ? (x.fixed ? -1 : 1) : (x.name < y.name ? -1 : 1); });
-    var fxTotal = 0; arts.forEach(function (x) { if (x.fixed) fxTotal += sums[x.name] || 0; });
-    h += '<div class="glass" style="padding:12px 14px"><div class="bold">Постоянные расходы: статьи</div><div class="tiny mu" style="margin:2px 0 8px">Все статьи расходов из справочника. Галочкой отмечены постоянные, справа сумма расходов за период. Проверьте список: изменить его можно только в настройках.</div>';
-    if (!arts.length) h += '<div class="small mu">Справочник статей расходов пуст</div>';
-    arts.forEach(function (x) { h += '<div class="row gap12" style="padding:7px 0;border-top:1px solid var(--div);align-items:center">' + cb(x.fixed) + '<div style="flex:1;min-width:0" class="small">' + esc(x.name) + '</div><div class="num small ' + ((sums[x.name] || 0) ? 'neg' : 'mu') + '">' + money(sums[x.name] || 0) + '</div></div>'; });
-    if (sums['']) h += '<div class="row gap12" style="padding:7px 0;border-top:1px solid var(--div);align-items:center"><span class="cb"></span><div style="flex:1" class="small neg">Без статьи</div><div class="num small neg">' + money(sums['']) + '</div></div>';
-    h += frow('Постоянные расходы за период', money(fxTotal), 'neg', true) + '<button type="button" class="btn wide" style="margin-top:8px" data-act="pc-settings">Изменить статьи в настройках</button></div>';
-    h += '<button type="button" class="btn main wide" data-act="pc-calc2"' + (nSel ? '' : ' disabled') + '>Рассчитать</button>';
-    h += '<button type="button" class="btn wide" data-act="pc-back">Назад</button>';
-    return h;
+    h += '</details><details><summary>Доли проектов · '+period.projects.length+'</summary>';
+    period.projects.forEach(function (item) {
+      h += '<div class="report-article"><b>'+esc(item.name)+'</b>'+
+        frow('Поступления',money(item.income))+frow('Доля · '+pct(item.share),money(item.allocated))+'</div>';
+    });
+    return h+'</details>';
+  }
+  function pcSelect(key) {
+    var p=S.pcard, period=KC.allocationPeriod(S.records,p.from,p.to);
+    return '<div class="glass report-panel"><b>Период: '+esc(ruDateFull(p.from))+' — '+esc(ruDateFull(p.to))+'</b>'+
+      '<button type="button" class="chip" data-act="pc-period">Изменить период</button>'+
+      allocationHtml(period)+'<button type="button" class="btn wide" data-act="pc-settings">Справочник статей</button></div>'+
+      '<button type="button" class="btn main wide" data-act="pc-calc2"'+(period.allIncome?'':' disabled')+'>Рассчитать</button>'+
+      '<button type="button" class="btn wide" data-act="pc-back">Назад</button>';
   }
   function pcCalc(key) {
     var res = KC.projectResult(S.records, key, calcOpts()), a = res.alloc, h = '';
     h += '<div class="glass" style="padding:14px"><div class="bold">Период расчёта: ' + esc(ruDate(a.from)) + ' — ' + esc(ruDate(a.to)) + '</div><button type="button" class="chip" style="margin-top:8px" data-act="pc-back2">Назад к составу расчёта</button></div>';
     h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:2px">Расчёт по шагам</div>' +
       frow('1. Поступления по этому заказу за период', money(a.ownIncome), 'pos') +
-      frow('2. Выбранные поступления за период (заказов: ' + a.ordersCount + ')', money(a.allIncome), 'pos') +
+      frow('2. Поступления по проектам за период (заказов: ' + a.ordersCount + ')', money(a.allIncome), 'pos') +
       frow('3. Доля этого заказа (1 ÷ 2)', pct(a.share)) +
       frow('4. Постоянные расходы за период (операций: ' + a.fixedCount + ')', money(a.fixedTotal), 'neg') +
       frow('5. Постоянные расходы на этот заказ (4 × 3)', money(a.fixedAllocated), 'neg', true) + '</div>';
-    if (a.share == null) h += '<div class="banner warn">Выбранных поступлений по этому заказу за период нет, доля не определяется. Вернитесь к составу расчёта.</div>';
-    if (a.unassignedCount) h += '<div class="banner warn">Не учтены нигде: ' + a.unassignedCount + ' расход(ов) без проекта на ' + money(a.unassignedTotal) + ' за период, их статьи не отмечены постоянными. Назначьте им проект или отметьте статью постоянной в настройках.</div>';
+    if (a.share == null) h += '<div class="banner warn">Поступлений по проектам за период нет, доля не определяется. Вернитесь к составу расчёта.</div>';
     h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:2px">Финансовый итог проекта</div>' +
-      frow('Поступления', money(res.income), 'pos') + frow('Переменные расходы (себестоимость)', money(-res.variable), 'neg') + frow('Постоянные расходы на заказ', money(-a.fixedAllocated), 'neg') +
+      frow('Поступления', money(res.income), 'pos') + frow('Прямые расходы (себестоимость)', money(-res.variable), 'neg') + frow('Постоянные расходы на заказ', money(-a.fixedAllocated), 'neg') +
       frow('Чистая прибыль', money(res.net), res.net < 0 ? 'neg' : 'pos', true) + frow('Рентабельность', pct(res.netMargin)) + '</div>';
     var done = S.meta.projects[key] && S.meta.projects[key].status === 'done';
     h += '<button type="button" class="btn main wide" data-act="pc-save"' + (a.share == null ? ' disabled' : '') + '>' + (done ? 'Сохранить пересчёт' : 'Завершить проект и сохранить итог') + '</button>';
@@ -2472,19 +2482,17 @@
     if (a === 'pc-back') { p.step = 'view'; return renderPCard(); }
     if (a === 'pc-period') { p.step = 'period'; p.custom = true; return renderPCard(); }
     if (a === 'pc-back2') { p.step = 'select'; return renderPCard(); }
-    if (a === 'pc-useperiod') { var dates=projectCostPeriod(key); if (!dates.valid) return; p.from=dates.from; p.to=dates.to; initIncomes(); p.step = 'select'; return renderPCard(); }
+    if (a === 'pc-useperiod') { var dates=projectCostPeriod(key); if (!dates.valid) return; p.from=dates.from; p.to=dates.to; p.step = 'select'; return renderPCard(); }
     if (a === 'pc-custom') { p.custom = true; return renderPCard(); }
     if (a === 'pc-calc') {
       var fr = ($('#pc-from') || {}).value, to = ($('#pc-to') || {}).value;
       if (!KC.validDate(fr) || !KC.validDate(to) || fr > to) return toast('Укажите период: дата начала не позже даты окончания');
-      p.from = fr; p.to = to; initIncomes(); p.step = 'select'; return renderPCard();
+      p.from = fr; p.to = to; p.step = 'select'; return renderPCard();
     }
-    if (a === 'pc-inc') { var id = t.getAttribute('data-id'); p.inc[id] = !p.inc[id]; return renderPCard(); }
-    if (a === 'pc-incall') { var on = t.getAttribute('data-v') === '1'; for (var k in p.inc) p.inc[k] = on; return renderPCard(); }
     if (a === 'pc-calc2') { p.step = 'calc'; return renderPCard(); }
     if (a === 'pc-save') {
       var res = KC.projectResult(S.records, key, calcOpts()); if (res.alloc.share == null) return;
-      saveProjectResult(key, res, fixedNames(), incomeIds().length);
+      saveProjectResult(key, res, p.custom);
       persist(); p.step = 'view'; renderPCard(); render(); return toast('Итог проекта сохранён');
     }
     if (a === 'pc-reopen') { var po = Object.assign({}, S.meta.projects[key], { status: 'work', updatedAt: KC.nowISO() }); delete po.doneAt; delete po.result; S.meta.projects[key] = po; addLog('project', 'Проект «' + key + '» возвращён в работу'); persist(); renderPCard(); render(); return toast('Проект возвращён в работу'); }
@@ -3840,36 +3848,45 @@
       }).join(''):'<p class="mu">У отмеченных проектов нет пустых дат.</p>')+'</section>';
   }
   function reportProjectBreakdown(rows) {
+    // Фильтры ограничивают суммы, но не обрезают срок на границе месяца или года.
+    var bounds=KC.projectOperationBounds(S.records);
     var projects=new Map();
-    var overheadArticles=new Set(fixedNames());
     rows.forEach(function (row) {
       if (!row.project) return;
       var current=projects.get(row.project)||{income:0,direct:0};
       if (row.amount>0) current.income+=row.amount;
-      else if (!overheadArticles.has(row.article)) current.direct-=row.amount;
+      else current.direct-=row.amount;
       projects.set(row.project,current);
     });
+    var live=KC.liveProjects(S.records,S.meta.projects,[...projects.keys()]);
     return [...projects].sort(function (a,b) {return a[0].localeCompare(b[0],'ru');}).map(function (entry) {
-      var project=S.meta.projects[entry[0]];
-      return [entry[0],KC.crmField(project,'start'),KC.crmField(project,'due'),KCReports.calendarDuration(project),
+      var project=live[entry[0]];
+      var period=KC.projectPeriod(project,bounds.get(entry[0]));
+      return [entry[0],period.from,period.to,period.days,
         entry[1].income,entry[1].direct,
-        project?.status==='done'&&Number.isFinite(project.result?.fixedAllocated)?project.result.fixedAllocated:null];
+        project?.status==='done'&&Number.isFinite(project.result?.fixedAllocated)?project.result.fixedAllocated:null,period.valid?(period.fromCard?'По карточке':'По операциям'):''];
     });
   }
   function projectRowInRubles(row) {
-    return row.slice(0,4).concat(row.slice(4).map(function (kop) {return kop===null?null:kop/100;}));
+    return row.slice(0,4).concat(row.slice(4,7).map(function (kop) {return kop===null?null:kop/100;}),row[7]);
   }
-  var reportProjectColumns=['Проект','Начало','Окончание','Календарные дни','Приход, ₽','Прямые расходы, ₽','Косвенные расходы, ₽'];
+  var reportProjectColumns=['Проект','Начало','Окончание','Календарные дни','Приход, ₽','Прямые расходы, ₽','Косвенные расходы, ₽','Источник срока'];
   function renderReportProjectBreakdown(rows) {
     var breakdown=reportProjectBreakdown(rows);
     return '<section class="glass report-panel"><h3>По проектам</h3>'+
-      '<p class="small mu">Приходы и прямые расходы учитывают фильтры. Косвенные расходы берутся из сохранённого расчёта закрытого проекта за весь срок.</p>'+
+      '<p class="small mu">Срок указан за весь проект. Приходы и прямые расходы учитывают фильтры. Косвенные расходы закрытых проектов пересчитываются по текущим операциям за расчётный период.</p>'+
       (breakdown.length?breakdown.map(function (row) {
         var dates=[row[1],row[2]].map(function (date) {return date?ruDateFull(date):'—';});
-        return '<article class="report-article"><b>'+esc(row[0])+'</b><small>'+esc(dates.join(' — '))+(row[3]===null?'':' · '+row[3]+' кал. дн.')+'</small>'+
+        return '<article class="report-article"><b>'+esc(row[0])+'</b><small>'+(row[3]===null?'Срок пока не определён':esc(dates.join(' — '))+' · '+row[3]+' кал. дн. · '+row[7])+'</small>'+
           '<div class="report-form"><div>Приход<br><b>'+money(row[4])+'</b></div><div>Прямые расходы<br><b>'+money(row[5])+'</b></div>'+
-          '<div>Косвенные расходы<br><b>'+(row[6]===null?'—':money(row[6]))+'</b></div></div></article>';
+          '<div>Косвенные расходы<br><b>'+(row[6]===null?'—':money(row[6]))+'</b></div></div>'+'</article>';
       }).join(''):'<p class="mu">По выбранным операциям проектов нет.</p>')+'</section>';
+  }
+  function reportAllocation() {
+    var range=reportRange();
+    return '<details class="glass report-panel"><summary><b>Распределение расходов за период</b></summary>'+
+      '<p class="small mu">'+esc(ruDateFull(range[0]))+' — '+esc(ruDateFull(range[1]))+' · По всей базе за период, без дополнительных фильтров. Доля в карточке рассчитывается за период конкретного проекта.</p>'+
+      allocationHtml(KC.allocationPeriod(S.records,range[0],range[1]))+'</details>';
   }
   function reportReader(rows,projects) {
     var options=reportFacetOptions(rows),filtered=reportReadRows(rows,projects);
@@ -3884,7 +3901,7 @@
       '<button class="btn" data-act="report-reset-filters">Сбросить фильтры</button><span class="small mu">Операций: '+filtered.length+'</span></div></section>'+
       '<section class="glass report-panel"><h3>Движение денег</h3><div class="report-form">'+
       '<div>Приходы<br><b>'+money(totals.income)+'</b></div><div>Расходы<br><b>'+money(totals.expense)+'</b></div>'+
-      '<div>Разница<br><b>'+money(totals.income-totals.expense)+'</b></div></div></section>'+reportGraphics(filtered)+renderReportProjectBreakdown(filtered);
+      '<div>Разница<br><b>'+money(totals.income-totals.expense)+'</b></div></div></section>'+reportGraphics(filtered)+reportAllocation()+renderReportProjectBreakdown(filtered);
   }
   function exportFilteredReport() {
     var range=reportRange(),source=KCReports.yearRows(S.records,...range),projects=reportsProjectData(), rows=reportReadRows(source,projects);

@@ -60,14 +60,7 @@
     return next;
   }
   function projectDateSuggestions(records,projects,selected) {
-    const bounds=new Map();
-    for (const row of records) {
-      if (!row.project||row.deleted||row.planned||KC.isOffReport(row)||!KC.validDate(row.date)) continue;
-      const dates=bounds.get(row.project)||[row.date,row.date];
-      if (row.date<dates[0]) dates[0]=row.date;
-      if (row.date>dates[1]) dates[1]=row.date;
-      bounds.set(row.project,dates);
-    }
+    const bounds=KC.projectOperationBounds(records);
     return selected.flatMap(name=>{
       const project=projects[name];
       if (!project||KC.projectInTrash(project)) return [];
@@ -111,10 +104,8 @@
     if (start&&due&&start>due) throw new Error('Дата окончания раньше начала: '+item.id);
     return next;
   }
-  function calendarDuration(project) {
-    const start=KC.crmField(project,'start'), due=KC.crmField(project,'due');
-    return KC.validDate(start)&&KC.validDate(due)&&start<=due ?
-      (Date.parse(due)-Date.parse(start))/86400000+1 : null;
+  function calendarDuration(project,bounds) {
+    return KC.projectPeriod(project,bounds).days;
   }
   function buildPackage(draft,records,settings,articles,projects={}) {
     const next=structuredClone(settings), original=new Map(records.map(row=>[row.id,row]));
