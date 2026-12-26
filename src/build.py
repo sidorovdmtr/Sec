@@ -1,6 +1,8 @@
-import os, shutil, json
+import os, shutil, json, subprocess
 from pathlib import Path
 H=os.path.dirname(os.path.abspath(__file__))+'/'
+# Не заменяем готовую сборку при ошибках финансовых расчётов.
+subprocess.run(['node', H+'test_core.js'], cwd=H, check=True)
 core=open(H+'core.js',encoding='utf-8').read()
 app=open(H+'app.js',encoding='utf-8').read()
 css=open(H+'style.css',encoding='utf-8').read()

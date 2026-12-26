@@ -17,6 +17,26 @@ eq('fmt', KC.formatMoney(-4820000), '\u2212' + '48\u00A0200\u00A0₽');
 eq('fmt sign', KC.formatMoney(26000000, { sign: true }), '+260\u00A0000\u00A0₽');
 eq('fmt kop', KC.formatMoney(1250), '12,50\u00A0₽');
 
+eq('fmt expense round trip', KC.formatMoney(263139.54 * 100), '263 139,54 ₽');
+eq('fmt income round trip', KC.formatMoney(650441.17 * 100), '650 441,17 ₽');
+
+eq('decimal half kopeck', [1.005, '1.005', -1.005, '-1.0051', '9.999', 1e-8].map(KC.parseMoney),
+  [101, 101, -100, -101, 1000, 0]);
+eq('unsafe money', Number.isNaN(KC.parseMoney('90071992547409.92')), true);
+eq('catalog decimal', [...KC.catalogRows([['Тест', '1,005']], {
+  header:0, headerDepth:0, name:0, prices:[{index:1}]
+}).rows.values()][0].price, 101);
+eq('overhead half kopeck', KC.fixedAllocation([
+  {date:T, project:'A', amount:29}, {date:T, project:'B', amount:71}, {date:T, amount:-50}
+], 'A', {from:T, to:T, mode:'noproject'}).fixedAllocated, 15);
+eq('legacy fractional kopecks', KC.fixedAllocation([
+  {date:T, project:'A', amount:650441.17 * 100}, {date:T, amount:-263139.54 * 100}
+], 'A', {from:T, to:T, mode:'noproject'}).fixedAllocated, 26313954);
+for (const base of [0, 26313900, 65044100, -65044100]) {
+  eq('all kopecks round trip ' + base, Array.from({length:100}, (_,i)=>base+i).every(k =>
+    KC.parseMoney(KC.formatMoney(k)) === k && KC.parseMoney(k/100) === k), true);
+}
+
 // даты
 eq('dayLabel today', KC.dayLabel('2026-11-12', T), 'Сегодня, 12 ноября');
 eq('dayLabel yest', KC.dayLabel('2026-11-11', T), 'Вчера, 11 ноября');

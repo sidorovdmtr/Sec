@@ -16,8 +16,22 @@
   function wallet(id) { for (var i = 0; i < WALLETS.length; i++) if (WALLETS[i].id === id) return WALLETS[i]; return null; }
 
   /* ---------- деньги: храним в копейках (целое число) ---------- */
+  // Разбираем десятичные разряды без умножения дроби на 100.
+  // При точной половине сохраняем правило Math.round (к большему числу).
+  function decimalKopecks(s) {
+    var negative = s[0] === '-', parts = s.replace(/^[+-]/, '').split('.');
+    var fraction = (parts[1] || '') + '00';
+    var amount = Number(parts[0] + fraction.slice(0, 2));
+    var remainder = fraction.slice(2);
+    if (remainder[0] > '5' || (remainder[0] === '5' && (!negative || /[1-9]/.test(remainder.slice(1))))) amount++;
+    return Number.isSafeInteger(amount) ? (negative ? -amount : amount) : NaN;
+  }
   function parseMoney(v) {
-    if (typeof v === 'number') return isFinite(v) ? Math.round(v * 100) : NaN;
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v) || Math.abs(v) > Number.MAX_SAFE_INTEGER / 100) return NaN;
+      if (Math.abs(v) < 0.005) return 0;
+      return decimalKopecks(String(v));
+    }
     if (v == null) return NaN;
     var s = String(v).replace(/[\s\u00A0\u202F]/g, '').replace(/[₽рР]|руб\.?/g, '').replace('\u2212', '-');
     // разделители: «1,215.00» (запятая тысяч, как в выписках Альфы), «1.215,00», «1215,50», «1215.50»
@@ -28,11 +42,12 @@
       if (/^[+-]?\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, ''); else s = s.replace(',', '.');
     } else if (lastD >= 0 && /^[+-]?\d{1,3}(\.\d{3}){2,}$/.test(s)) s = s.replace(/\./g, '');
     if (!/^[+-]?\d+(\.\d+)?$/.test(s)) return NaN;
-    return Math.round(parseFloat(s) * 100);
+    return decimalKopecks(s);
   }
   function group(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0'); }
   function formatMoney(k, o) {
     o = o || {};
+    k = Math.round(k);
     var neg = k < 0, abs = Math.abs(k), rub = Math.floor(abs / 100), kop = abs % 100;
     var s = group(rub) + (kop ? ',' + (kop < 10 ? '0' + kop : kop) : '') + '\u00A0₽';
     if (o.sign) return (neg ? '\u2212' : (k > 0 ? '+' : '')) + s;
@@ -823,6 +838,16 @@
     return { income: inc, variable: exp, byArticle: list, gross: inc - exp, margin: inc > 0 ? (inc - exp) / inc : null, firstPay: first, lastPay: last, fixedOwn: own };
   }
   // доля постоянных расходов: поступления заказа / поступления всех заказов за период, умножить на все постоянные расходы периода
+  // Округляем только итоговую долю в копейках, даже если произведение больше MAX_SAFE_INTEGER.
+  function allocatedKopecks(pool, own, all) {
+    // Старые суммы могут содержать дробный хвост после пересчёта рублей.
+    pool = Math.round(pool);
+    own = Math.round(own);
+    all = Math.round(all);
+    if (!all) return 0;
+    var denominator = BigInt(all);
+    return Number((BigInt(pool) * BigInt(own) + denominator / 2n) / denominator);
+  }
   function fixedAllocation(records, project, o) {
     var from = o.from, to = o.to, mode = o.mode === 'articles' ? 'articles' : 'noproject', fa = o.fixedArticles || [];
     var own = 0, all = 0, pool = 0, poolCount = 0, orders = {}, unas = 0, unasCount = 0, sel = null;
@@ -841,7 +866,7 @@
     });
     var share = all > 0 ? own / all : null;
     return { from: from, to: to, mode: mode, ownIncome: own, allIncome: all, ordersCount: Object.keys(orders).length, share: share,
-      fixedTotal: pool, fixedCount: poolCount, unassignedTotal: unas, unassignedCount: unasCount, fixedAllocated: share == null ? 0 : Math.round(pool * share) };
+      fixedTotal: pool, fixedCount: poolCount, unassignedTotal: unas, unassignedCount: unasCount, fixedAllocated: allocatedKopecks(pool, own, all) };
   }
   function projectResult(records, project, o) {
     var fa = o.mode === 'articles' ? (o.fixedArticles || []) : [];
@@ -1239,7 +1264,7 @@
         var raw = cell(row, column.index);
         if (!raw || /^[-–—]$/.test(raw)) return;
         var normalized = raw.replace(/\s/g, '').replace(',', '.');
-        var price = /^\d+(?:\.\d+)?$/.test(normalized) ? Math.round(Number(normalized) * 100) : NaN;
+        var price = /^\d+(?:\.\d+)?$/.test(normalized) ? decimalKopecks(normalized) : NaN;
         if (!name || !Number.isSafeInteger(price) || price <= 0) {
           issues.push('Строка ' + number + ': ' + (!name ? 'нет названия' : 'проверьте цену ') + (name ? raw : ''));
           return;

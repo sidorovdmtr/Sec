@@ -1203,7 +1203,7 @@
     return '<button type="button" class="kcard glass" data-act="openproject" data-p="' + esc(c.key) + '" data-key="' + esc(c.key) + '"' + (DESK ? ' draggable="true"' : '') + '>' +
       '<span class="kt">' + esc(c.key) + '</span>' + (reason || '') + bar + (details || '<span class="tiny mu">' + note + '</span>') +
       '<span class="tiny num">приход ' + money(c.income) + ' · расход ' + money(c.expense) + '</span>' +
-      (c.sum ? '<span class="tiny mu num">договор ' + money(c.sum * 100) + '</span>' : '') +
+      (c.sum ? '<span class="tiny mu num">договор ' + money(KC.parseMoney(c.sum)) + '</span>' : '') +
       (c.next ? '<span class="tiny ' + (late ? 'neg bold' : 'mu') + '">Контакт ' + esc(ruDate(c.next)) + (late ? ' (просрочен)' : '') + '</span>' : '') + '</button>';
   }
   function crmBoardHtml() {
@@ -1289,7 +1289,7 @@
     if (r.ok) { render(); toast('Стадия: ' + KC.LEADS.STAGES[to - 1].name); }
   }
   function ldTile(c) {
-    var price = c.priceFrom || c.priceTo ? 'цена ' + (c.priceFrom ? 'от ' + money(c.priceFrom * 100) : '') + (c.priceTo ? ' до ' + money(c.priceTo * 100) : '') : '';
+    var price = c.priceFrom || c.priceTo ? 'цена ' + (c.priceFrom ? 'от ' + money(KC.parseMoney(c.priceFrom)) : '') + (c.priceTo ? ' до ' + money(KC.parseMoney(c.priceTo)) : '') : '';
     var who = [c.client, c.phone].filter(Boolean).map(esc).join(' · ');
     return '<button type="button" class="kcard glass" data-act="ld-open" data-id="' + esc(c.id) + '" data-lead="' + esc(c.id) + '"' + (DESK ? ' draggable="true"' : '') + '>' +
       '<span class="kt">' + esc(c.name) + '</span>' + (who ? '<span class="tiny mu">' + who + '</span>' : '') + (c.source ? '<span class="tiny mu">Источник: ' + esc(c.source) + '</span>' : '') + (price ? '<span class="tiny num">' + price + '</span>' : '') +
@@ -3852,9 +3852,12 @@
     return [...projects].sort(function (a,b) {return a[0].localeCompare(b[0],'ru');}).map(function (entry) {
       var project=S.meta.projects[entry[0]];
       return [entry[0],KC.crmField(project,'start'),KC.crmField(project,'due'),KCReports.calendarDuration(project),
-        entry[1].income/100,entry[1].direct/100,
-        project?.status==='done'&&Number.isFinite(project.result?.fixedAllocated)?project.result.fixedAllocated/100:null];
+        entry[1].income,entry[1].direct,
+        project?.status==='done'&&Number.isFinite(project.result?.fixedAllocated)?project.result.fixedAllocated:null];
     });
+  }
+  function projectRowInRubles(row) {
+    return row.slice(0,4).concat(row.slice(4).map(function (kop) {return kop===null?null:kop/100;}));
   }
   var reportProjectColumns=['Проект','Начало','Окончание','Календарные дни','Приход, ₽','Прямые расходы, ₽','Косвенные расходы, ₽'];
   function renderReportProjectBreakdown(rows) {
@@ -3864,8 +3867,8 @@
       (breakdown.length?breakdown.map(function (row) {
         var dates=[row[1],row[2]].map(function (date) {return date?ruDateFull(date):'—';});
         return '<article class="report-article"><b>'+esc(row[0])+'</b><small>'+esc(dates.join(' — '))+(row[3]===null?'':' · '+row[3]+' кал. дн.')+'</small>'+
-          '<div class="report-form"><div>Приход<br><b>'+money(row[4]*100)+'</b></div><div>Прямые расходы<br><b>'+money(row[5]*100)+'</b></div>'+
-          '<div>Косвенные расходы<br><b>'+(row[6]===null?'—':money(row[6]*100))+'</b></div></div></article>';
+          '<div class="report-form"><div>Приход<br><b>'+money(row[4])+'</b></div><div>Прямые расходы<br><b>'+money(row[5])+'</b></div>'+
+          '<div>Косвенные расходы<br><b>'+(row[6]===null?'—':money(row[6]))+'</b></div></div></article>';
       }).join(''):'<p class="mu">По выбранным операциям проектов нет.</p>')+'</section>';
   }
   function reportReader(rows,projects) {
@@ -3895,7 +3898,7 @@
     var totals=[['Статья','Приход, ₽','Расход, ₽','Разница, ₽']];
     reportAggregate(rows,'article').forEach(function (value,key) {totals.push([key,value.income/100,value.expense/100,(value.income-value.expense)/100]);});
     return exportExcel('Финансовый отчёт '+range[0]+' — '+range[1],[
-      {name:'Операции',rows:KC.recordsToTable(rows)},{name:'По статьям',rows:totals},{name:'По проектам',rows:[reportProjectColumns].concat(reportProjectBreakdown(rows))},{name:'Фильтры',rows:meta}
+      {name:'Операции',rows:KC.recordsToTable(rows)},{name:'По статьям',rows:totals},{name:'По проектам',rows:[reportProjectColumns].concat(reportProjectBreakdown(rows).map(projectRowInRubles))},{name:'Фильтры',rows:meta}
     ]);
   }
   function viewReports() {
