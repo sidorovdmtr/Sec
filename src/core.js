@@ -400,10 +400,11 @@
   }
   function crmWorkDays(pm) { var raw = crmField(pm, 'workDays').trim(), n = parseInt(raw, 10); return n > 0 && String(n) === raw ? n : 0; }
   // дата сдачи рассчитывается, когда указаны начало изготовления и срок в рабочих днях; иначе её вводят руками
-  function crmDueAuto(pm) { return !!addWorkDays(crmField(pm, 'start'), crmWorkDays(pm)); }
+  function crmDueAuto(pm) { return crmField(pm,'dueFromOperations')!=='yes' && !!addWorkDays(crmField(pm, 'start'), crmWorkDays(pm)); }
   function crmSetField(pm, key, val, now) {
     var o = Object.assign({ status: 'work' }, pm); o.f = Object.assign({}, o.f); o.f[key] = val; o.updatedAt = now;
-    if (key === 'start' || key === 'workDays') { var due = addWorkDays(crmField(o, 'start'), crmWorkDays(o)); if (due) o.f.due = due; }
+    if (key === 'due') delete o.f.dueFromOperations;
+    if ((key === 'start' || key === 'workDays') && o.f.dueFromOperations!=='yes') { var due = addWorkDays(crmField(o, 'start'), crmWorkDays(o)); if (due) o.f.due = due; }
     return o;
   }
   // единая карточка: у каждого проекта из операций есть карточка на первой стадии

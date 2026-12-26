@@ -59,7 +59,64 @@
     }
     return next;
   }
-  function buildPackage(draft,records,settings,articles) {
+  function projectDateSuggestions(records,projects,selected) {
+    const bounds=new Map();
+    for (const row of records) {
+      if (!row.project||row.deleted||row.planned||KC.isOffReport(row)||!KC.validDate(row.date)) continue;
+      const dates=bounds.get(row.project)||[row.date,row.date];
+      if (row.date<dates[0]) dates[0]=row.date;
+      if (row.date>dates[1]) dates[1]=row.date;
+      bounds.set(row.project,dates);
+    }
+    return selected.flatMap(name=>{
+      const project=projects[name];
+      if (!project||KC.projectInTrash(project)) return [];
+      const start=KC.crmField(project,'start'), due=KC.crmField(project,'due');
+      if (start&&due) return [];
+      const [first,last]=bounds.get(name)||['',''];
+      return [{name,start,due,first,last,
+        proposedStart:start||(due&&first>due?'':first),
+        proposedDue:due||(start&&last&&last<start?'':last)}];
+    });
+  }
+  function projectDateRows(draft,projects) {
+    const values=new Map();
+    for (const item of draft.filter(entry=>entry.kind==='project-date')) {
+      const current=projects[item.name];
+      if (!current||KC.projectInTrash(current)) throw new Error('Проект недоступен: '+item.name);
+      const before={},after={};
+      for (const [field,value] of Object.entries(item.fields)) {
+        const date=KC.crmField(current,field);
+        if (date===value) continue;
+        if (date) throw new Error('В проекте уже заполнена дата: '+item.name+'. Проверьте черновик.');
+        if (!KC.validDate(value)) throw new Error('Проверьте даты проекта «'+item.name+'».');
+        before[field]='';after[field]=value;
+      }
+      const start=after.start||KC.crmField(current,'start'), due=after.due||KC.crmField(current,'due');
+      if (start&&due&&start>due) throw new Error('Дата окончания раньше начала: '+item.name);
+      if (after.due) {
+        before.dueFromOperations=KC.crmField(current,'dueFromOperations');
+        after.dueFromOperations='yes';
+      }
+      if (Object.keys(after).length) values.set(item.name,{kind:'project',id:item.name,date:'',before,after});
+    }
+    return [...values.values()];
+  }
+  function updateProjectDates(project,item,at) {
+    if (!project||KC.projectInTrash(project)||Object.keys(item.before).some(field=>!equal(KC.crmField(project,field),item.before[field]))) {
+      throw new Error('Даты проекта изменились: '+item.id+'. Повторите предпросмотр.');
+    }
+    const next={...project,f:{...project.f,...item.after},updatedAt:at};
+    const start=KC.crmField(next,'start'), due=KC.crmField(next,'due');
+    if (start&&due&&start>due) throw new Error('Дата окончания раньше начала: '+item.id);
+    return next;
+  }
+  function calendarDuration(project) {
+    const start=KC.crmField(project,'start'), due=KC.crmField(project,'due');
+    return KC.validDate(start)&&KC.validDate(due)&&start<=due ?
+      (Date.parse(due)-Date.parse(start))/86400000+1 : null;
+  }
+  function buildPackage(draft,records,settings,articles,projects={}) {
     const next=structuredClone(settings), original=new Map(records.map(row=>[row.id,row]));
     const work=new Map(records.map(row=>[row.id,row])), changes=new Map();
     function patch(row,fields) {
@@ -111,19 +168,20 @@
       return keys.length?[{id,date:row.date,base:row.updatedAt||'',before:Object.fromEntries(keys.map(field=>[field,row[field]??''])),
         after:Object.fromEntries(keys.map(field=>[field,fields[field]]))}]:[];
     });
-    return {rows,config:configDiff(settings,next)};
+    return {rows:rows.concat(projectDateRows(draft,projects)),config:configDiff(settings,next)};
   }
-  function rollbackPackage(entries,records,settings) {
+  function rollbackPackage(entries,records,settings,projects={}) {
     const rows=new Map(records.map(row=>[row.id,row])), operations=new Map(), config=new Map();
     entries.forEach(entry=>{
       for (const row of entry.rows) {
-        const value=operations.get(row.id)||{id:row.id,date:row.date,before:{},after:{}};
+        const id=JSON.stringify([row.kind||'operation',row.id]);
+        const value=operations.get(id)||{id:row.id,...(row.kind?{kind:row.kind}:{}),date:row.date,before:{},after:{}};
         for (const field of Object.keys(row.after)) {
           if (Object.hasOwn(value.after,field)&&!equal(value.after[field],row.after[field])) throw new Error('Между сохранениями это поле менялось вне редактора.');
           if (!Object.hasOwn(value.before,field)) value.before[field]=row.after[field];
           value.after[field]=row.before[field];
         }
-        operations.set(row.id,value);
+        operations.set(id,value);
       }
       for (const setting of entry.config) {
         const id=JSON.stringify([setting.section,setting.id]), previous=config.get(id);
@@ -133,6 +191,11 @@
     });
     const good=[], conflicts=[];
     for (const item of operations.values()) {
+      if (item.kind==='project') {
+        try {updateProjectDates(projects[item.id],item,'');good.push(item);}
+        catch (_) {conflicts.push(item);}
+        continue;
+      }
       const row=rows.get(item.id);
       if (!row||row.deleted||!Object.keys(item.before).every(field=>equal(row[field]??'',item.before[field]))) conflicts.push(item);
       else good.push({...item,base:row.updatedAt||''});
@@ -144,5 +207,5 @@
     }
     return {rows:good,config:settingsToRestore,conflicts};
   }
-  window.KCReports={nameAfter,articleFor,unclassified,yearRows,canonicalChanges,lockedChanges,projectHints,buildPackage,applyConfig,rollbackPackage,equal};
+  window.KCReports={nameAfter,articleFor,unclassified,yearRows,canonicalChanges,lockedChanges,projectHints,buildPackage,applyConfig,rollbackPackage,equal,projectDateSuggestions,updateProjectDates,calendarDuration};
 }());
