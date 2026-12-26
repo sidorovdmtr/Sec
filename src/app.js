@@ -3847,8 +3847,8 @@
         return '<button class="chip'+(report.tab===pair[0]?' on':'')+'" data-act="report-tab" data-v="'+pair[0]+'">'+pair[1]+'</button>';
       }).join('')+'</div>':'');
     if (report.workspace==='reader') return head+reportReader(rows,projects);
-    head+=reportDraftPanel();
-    if (report.tab==='rules') return head+'<div><button class="btn" data-act="report-names">Сверить названия за всё время</button></div>'+
+    head+='<div><button class="btn main" data-act="report-names">Объединить контрагентов</button></div>'+reportDraftPanel();
+    if (report.tab==='rules') return head+
       reportLockControls()+reportQueuePanel()+reportHistoryPanel();
     if (report.tab==='projects') {
       var stats=new Map(KC.projectStats(rows).list.map(function (row) {return [row.project,row];}));
@@ -3947,7 +3947,7 @@
         var mode=S.mode,user=Remote.user;
         var data=await Promise.all([reportSource(),contactRepo().list()]);
         if (S.mode!==mode||Remote.user!==user||!canUseReports()) return;
-        var draft=reportDraft(), stored=draft.groups||[], protectedNames=new Set(Object.keys(reportSettings.reviewed).filter(function (key) {return reportSettings.reviewed[key]===true;}));
+        var draft=reportDraft(), stored=draft.groups||[], protectedNames=new Set();
         draft.items.filter(function (item) {return item.kind==='names';}).forEach(function (item) {item.entries.forEach(function (entry) {protectedNames.add(entry[0]);});});
         var groups=stored.map(function (group) {
           return Object.assign({},group,{rows:group.rows.filter(function (row) {return !protectedNames.has(row.key);})});
@@ -4012,7 +4012,7 @@
       if (!entries.length) throw new Error('Нет имён для сохранения.');
       stageReportItem({kind:'names',label:'Сверка имён · '+[...new Set(entries.map(function (entry) {return entry[1];}))].slice(0,4).join(', '),entries:entries});
       plan.groups=plan.groups.filter(function (group) {return !groups.includes(group);});
-      plan.page=Math.min(plan.page,Math.max(0,Math.ceil(plan.groups.length/20)-1));
+      plan.page=0;
       saveReportReview();
       if (!plan.groups.length) contactImport=null;
       report.error='';
@@ -4078,9 +4078,13 @@
       }).join('')+'</select></label>';
   }
   function importReview() {
-    var plan=contactImport, size=20, first=plan.page*size;
-    var cards=plan.groups.slice(first,first+size).map(function (group,offset) {
-      var index=first+offset, groupAttr='data-group="'+index+'"';
+    var plan=contactImport, size=20, first=plan.page*size, isReport=plan.purpose==='reports';
+    var query=KCContacts.nameKey(plan.query);
+    var displayed=plan.groups.map(function (group,index) {return {group:group,index:index};}).filter(function (entry) {
+      return !query || entry.group.rows.some(function (row) {return row.key.includes(query)||KCContacts.nameKey(row.edited).includes(query);});
+    });
+    var cards=displayed.slice(first,first+size).map(function (entry) {
+      var index=entry.index, group=entry.group, groupAttr='data-group="'+index+'"';
       var candidates=group.rows.filter(function (row) {return !row.excluded;});
       var duplicate=candidates.length>1;
       var rows=group.rows.map(function (row,i) {
@@ -4102,9 +4106,13 @@
           contactImportTargets(candidates.flatMap(function (row) {return row.matches;}),group.target,groupAttr):'')+
         (plan.purpose==='reports'?'<button class="btn" data-act="contact-import-stage" '+groupAttr+'>В черновик</button>':'')+'</section>';
     }).join('');
-    var pages=Math.ceil(plan.groups.length/size);
-    return '<div class="row gap8 wrap"><button class="btn" data-act="contact-import-cancel">Отмена</button>'+
-      '<button class="btn" data-act="contact-import-combine">Объединить выбранные</button>'+
+    var pages=Math.ceil(displayed.length/size);
+    var selected=plan.groups.reduce(function (sum,group) {
+      return sum+group.rows.filter(function (row) {return row.selected&&!row.excluded;}).length;
+    },0);
+    return (isReport?'<h2>Объединение контрагентов</h2><p class="small mu">Выберите варианты названия и итоговое имя. После сохранения черновика замена применяется к операциям за все годы.</p>'+
+      '<label>Поиск по названию<input class="input" type="search" id="report-merge-search" value="'+esc(plan.query||'')+'"></label>':'')+'<div class="row gap8 wrap"><button class="btn" data-act="contact-import-cancel">Отмена</button>'+
+      '<button class="btn" data-act="contact-import-combine">Объединить выбранные'+(isReport?'<span id="report-merge-count"> · '+selected+'</span>':'')+'</button>'+
       '<button class="btn main" data-act="contact-import-confirm">'+(plan.purpose==='reports'?'Проверенные группы в черновик':'Подтвердить импорт')+'</button></div>'+
       '<p class="small mu">Сверьте похожие имена. Чтобы собрать свою группу, отметьте нужные строки. Исключённые строки останутся без изменений.</p>'+
       (pages>1?'<div class="row gap8 wrap"><button class="btn" data-act="contact-import-page" data-delta="-1"'+(first===0?' disabled':'')+'>←</button>'+
@@ -4139,6 +4147,7 @@
       contactImport.page=0;
     }
     contactPage.error='';
+    if (action==='contact-import-combine' && contactImport.purpose==='reports') contactImport.query='';
     saveReportReview();
     render();
   }
@@ -4711,6 +4720,14 @@
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    if (e.target.id==='report-merge-search' && contactImport?.purpose==='reports') {
+      contactImport.query=e.target.value;contactImport.page=0;
+      var cursor=e.target.selectionStart;
+      render();
+      var search=$('#report-merge-search');
+      search?.focus();search?.setSelectionRange(cursor,cursor);
+      return;
+    }
     var facet=e.target.dataset.reportFacet;
     if (facet) {reportFilters[facet]=e.target.value;return render();}
     var reportField=e.target.dataset.reportField;
@@ -4733,6 +4750,10 @@
       var row=group.rows[Number(e.target.dataset.row)];
       if (field==='pickName') { if (e.target.value) {group.name=e.target.value;group.target='';} saveReportReview();return render(); }
       (row||group)[field]=field==='selected'?e.target.checked:e.target.value;
+      var count=$('#report-merge-count');
+      if (field==='selected' && count) count.textContent=' · '+contactImport.groups.reduce(function (sum,item) {
+        return sum+item.rows.filter(function (entry) {return entry.selected&&!entry.excluded;}).length;
+      },0);
       saveReportReview();
       if (field==='target') render();
       return;
