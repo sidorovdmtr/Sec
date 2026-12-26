@@ -370,3 +370,18 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .contact-import-group,.contact-import-row{display:grid;gap:8px;padding:12px}
 .contact-import-row{border-block-end:1px solid var(--div);overflow-wrap:anywhere}
 .contact-import-group label:not(.row){display:grid;gap:4px}
+.report-panel{display:grid;gap:12px;padding:14px}
+.report-panel h3{margin:0}
+.report-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px}
+.report-form label,.report-op,.report-article{display:grid;gap:4px;text-align:start;overflow-wrap:anywhere}
+.report-projects{max-height:420px;overflow:auto}
+.report-article{padding:7px 0;border-bottom:1px solid var(--div)}
+.report-charts{display:grid;gap:12px}
+.report-chart-row{display:grid;gap:5px;padding-block:6px;border-bottom:1px solid var(--div)}
+.report-chart-value{display:grid;grid-template-columns:minmax(58px,1fr) minmax(30px,2fr) auto;align-items:center;gap:8px;font-size:12px;overflow-wrap:anywhere}
+.report-chart-track{display:block;background:var(--track);height:8px;border-radius:5px;overflow:hidden}
+.report-chart-track i{display:block;height:100%;border-radius:5px}
+.report-chart-track .income{background:var(--pos)}
+.report-chart-track .expense{background:var(--neg)}
+@media(min-width:1000px){.report-charts{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
+.project-year{display:inline-block;align-self:start;padding:3px 7px;border-radius:6px;background:var(--pillbg);color:var(--pilltx)}

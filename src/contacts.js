@@ -5,7 +5,9 @@
   }
   function comparisonKey(value) {
     return nameKey(value).replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,' ').trim().split(/\s+/)
-      .filter(word=>!['ооо','ип','ао','пао','зао','оао','нко'].includes(word)).join('');
+      .filter(word=>!['ооо','ип','ао','пао','зао','оао','нко'].includes(word)).join('')
+      .replace(/[а-я]/g,letter=>({а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ж:'zh',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',н:'n',о:'o',
+        п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'kh',ц:'ts',ч:'ch',ш:'sh',щ:'sch',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya'})[letter]);
   }
   function similarNames(a,b) {
     if (!a || !b) return false;

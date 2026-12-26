@@ -236,6 +236,27 @@ service cloud.firestore {
         || (profileQueue() && owner() && validResponse());
     }
 
+    match /kubcrafter_report_settings/{mode} {
+      allow get: if mode in ['test','prod'] && allowed();
+      allow create, update: if mode in ['test','prod'] && owner()
+        && request.resource.data.keys().hasOnly(['names','locks','years','reviewed'])
+        && request.resource.data.names is map
+        && request.resource.data.locks is map
+        && request.resource.data.years is map
+        && (!('reviewed' in request.resource.data) || request.resource.data.reviewed is map);
+
+      match /journal/{id} {
+        allow get, list: if mode in ['test','prod'] && owner();
+        allow create: if mode in ['test','prod'] && owner()
+          && request.resource.data.keys().hasOnly(['id','at','author','label','rows','config','rollbackOf'])
+          && request.resource.data.id == id
+          && request.resource.data.author == request.auth.token.email
+          && request.resource.data.at is string && request.resource.data.label is string
+          && request.resource.data.rows is list && request.resource.data.rows.size() <= 80
+          && request.resource.data.config is list && request.resource.data.rollbackOf is list;
+      }
+    }
+
     match /money_test_catalog/{id} { allow read: if allowed(); allow create, update: if owner(); }
     match /money_prod_catalog/{id} { allow read: if allowed(); allow create, update: if owner(); }
 

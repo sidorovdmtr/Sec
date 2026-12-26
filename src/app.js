@@ -10,7 +10,7 @@
   // Хранилище. Большие данные (записи, журнал, решения, настройки базы) лежат в IndexedDB: в localStorage на iPhone около 5 МБ на сайт,
   // а рабочая и тестовая базы вместе не помещались. Если IndexedDB недоступен, работаем через localStorage, как раньше.
   var mem = {}, storageOk = true, idbOn = false, idbDb = null, idbQueue = {}, idbTimer = null;
-  function isBig(k) { return /^kc\.(test|prod)\.(records|log|decisions|meta|contacts|contact_jobs)$/.test(k); }
+  function isBig(k) { return /^kc\.(test|prod)\.(records|log|decisions|meta|contacts|contact_jobs|report_rules|report_journal|report_draft\.[^.]+)$/.test(k); }
   function lsGet(k) {
     if (idbOn && isBig(k)) return k in mem ? mem[k] : null;
     try { var v = localStorage.getItem(k); return v == null ? (k in mem ? mem[k] : null) : v; } catch (e) { return k in mem ? mem[k] : null; }
@@ -119,8 +119,17 @@
     var now = KC.nowISO();
     madeCards = [];
     var ensureCard = function (name) { if (name && !S.meta.projects[name]) { S.meta.projects[name] = KC.crmNewCard(now, 'Карточка создана из операции'); madeCards.push(name); } };
-    (ch.newRecords || []).forEach(function (r) { S.records.push(r); S.meta.dirty[r.id] = 1; ensureCard(r.project); });
-    (ch.patches || []).forEach(function (p) { var r = byId(p.id); if (r) { Object.assign(r, p.patch, { updatedAt: now }); S.meta.dirty[r.id] = 1; if (p.patch.project) ensureCard(p.patch.project); } });
+    function applyStatementRule(record) {
+      if (record.deleted || KC.isTransfer(record)) return;
+      record.counterparty=KCReports.nameAfter(record.counterparty,reportSettings.names);
+      if (!KCReports.unclassified(record.article)) return;
+      var article=KCReports.articleFor(record,reportSettings,S.meta.articles);
+      if (article) {record.article=article.name;record.autofill='';}
+    }
+    (ch.newRecords || []).forEach(function (r) {
+      if (action==='reconcile') applyStatementRule(r);
+      S.records.push(r); S.meta.dirty[r.id] = 1; ensureCard(r.project); });
+    (ch.patches || []).forEach(function (p) { var r = byId(p.id); if (r) { Object.assign(r, p.patch, { updatedAt: now }); if (action==='reconcile') applyStatementRule(r); S.meta.dirty[r.id] = 1; if (p.patch.project) ensureCard(p.patch.project); } });
     if (action) addLog(action, summary, recId);
     persist();
   }
@@ -140,6 +149,8 @@
       if (contactPicker) closeContactPicker();
       contactPage.rows=[];contactPage.draft=null;contactPage.before=null;contactPage.mode='';contactImport=null;
       clearTimeout(Remote.timer);
+      if (reportWatch) reportWatch();
+      reportWatch=null;reportSettings=emptyReportSettings();report.preview=null;report.operation='';report.history=[];report.historyScope='';
       if (estimateWatch) estimateWatch.stop();
       estimateWatch = null;
       projectEstimates.clear();
@@ -147,8 +158,9 @@
       Catalog = null;
     }
     if (allowed && !wasReady) {
-      setSync('online', 'Облако: подключено'); syncNow();
+      setSync('online', 'Облако: подключено'); syncNow(); watchReports();
       if (S.view==='contacts') loadContacts();
+      if (S.view==='reports' && canUseReports()) refreshReportHistory();
     }
     render();
   }
@@ -397,6 +409,7 @@
 
   /* ---------- вспомогательное ---------- */
   var ICON = {
+    reports: '<path d="M4 3v17h17M8 16v-4m5 4V8m5 8V5"/>',
     contacts: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="9" r="2"/><path d="M7 16a5 5 0 0 1 10 0"/>',
     robot: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3m-2 0h4M1 12v4m22-4v4M9 12h.01m6 0h.01M9 16h6"/>',
     estimateMail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
@@ -955,8 +968,9 @@
   }
   function autoArticle() {
     var f = S.form; if (f.type === 'transfer') return;
-    if (f.article && !f.artSuggested) return;
-    var a = KC.suggestArticleFor(S.records, f.counterparty, formKind()), ca = a ? KC.findArticle(S.meta.articles, a) : null;
+    if (!KCReports.unclassified(f.article) && !f.artSuggested) return;
+    var locked=KCReports.articleFor({counterparty:f.counterparty,amount:formKind()},reportSettings,S.meta.articles);
+    var a = locked?.name || KC.suggestArticleFor(S.records,f.counterparty,formKind()), ca = a ? KC.findArticle(S.meta.articles,a) : null;
     a = ca && !ca.archived && !ca.system && (ca.kind === 'expense') === (formKind() < 0) ? ca.name : null;
     if (a) { f.article = a; f.artSuggested = true; var inp = $('#f-art'); if (inp) inp.value = a; refreshArt(); }
     else if (f.artSuggested) { f.article = ''; f.artSuggested = false; var i2 = $('#f-art'); if (i2) i2.value = ''; refreshArt(); }
@@ -1031,7 +1045,7 @@
     var pj = f.project.trim(), canon = pj ? KC.findProjectName(S.records, S.meta.projects, pj) : null, canonNote = canon && canon !== pj ? canon : '';
     if (canonNote) pj = canonNote;
     var contactId=f.contactId||operationContact(f.counterparty)?.id||'';
-    var fields = { contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: f.counterparty.trim(), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
+    var fields = { contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: KCReports.nameAfter(f.counterparty.trim(),reportSettings.names), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
     if (f.editId) {
       var rec = byId(f.editId), patch = { contactId:contactId, counterparty: fields.counterparty, article: fields.article, project: fields.project, description: fields.description, planned: fields.planned, autofill: fields.autofill };
       if (!f.locked) { patch.amount = signed; patch.wallet = f.wallet; patch.date = f.date; if (rec.wallet !== f.wallet) patch.bankState = KC.defaultBankState(f.wallet, rec.source); }
@@ -1216,11 +1230,22 @@
     var shipping = '<button type="button" class="btn" data-act="pc-shipping-toggle">' +
       (tm.mode === 'shipped' ? 'Снять отметку «Отгружено»' : 'Отгружено') + '</button>';
     var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between wrap gap8"><div class="bold" style="font-size:16px">Стадия: ' + esc(info.name) + '</div><span class="tiny mu">' + tnote + '</span></div>' + seg + (done ? '<div class="small mu">Проект завершён (итог сохранён). Перенос на другую стадию вернёт его в работу, итог пересчитается при следующем закрытии.</div>' : '') + (readOnly ? '' : '<div class="row gap8 wrap">' + prev + next + shipping + '</div>' + warn) + '</div>';
+    var confirmedYears=Object.keys(reportSettings.years).filter(function (year) {
+      return /^(19|20)\d{2}$/.test(year) && Array.isArray(reportSettings.years[year]) && reportSettings.years[year].includes(key);
+    });
+    ['start','due'].forEach(function (field) {
+      var date=KC.crmField(pm,field);
+      if (KC.validDate(date) && !confirmedYears.includes(date.slice(0,4))) confirmedYears.push(date.slice(0,4));
+    });
+    confirmedYears.sort();
     var secs = C.FIELDS.map(function (sec) {
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
-        var picker=k==='phone' && !readOnly;
-        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '" type="' + fd[2] + '" value="' + esc(KC.crmField(pm, k)) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + ' autocomplete="off"></label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
+        var picker=k==='phone' && !readOnly, value=KC.crmField(pm,k);
+        var yearHint=(k==='start'||k==='due') && !value && confirmedYears.length;
+        var hint=yearHint ? '<small class="project-year" id="cf-'+k+'-year">'+
+          esc(confirmedYears.join(', '))+' · год проекта</small>' : '';
+        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '" type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
       }).join('') + '</div></div>';
     }).join('');
     var hist = (pm.hist || []).slice(0, 8).map(function (x) { return '<div class="small"><span class="mu">' + esc(ruDate(x.at)) + '</span> ' + esc(x.t) + '</div>'; }).join('');
@@ -3426,6 +3451,575 @@
     catalogRefresh(state);
   }
 
+  function emptyReportSettings() {return {names:{},locks:{},years:{},reviewed:{}};}
+  var reportSettings=emptyReportSettings(), reportWatch=null;
+  var report={year:'2026',period:'all',page:0,workspace:'editor',tab:'rules',filter:'all',query:'',lockName:'',kind:'expense',article:'',error:'',notice:'',busy:false};
+  function canUseReports() {return !CFG.firebase || teamOwner()&&Remote.ready;}
+  function reportRef() {return Remote.fs.doc(Remote.db,'kubcrafter_report_settings',S.mode);}
+  function normalizeReports(value) {return Object.assign(emptyReportSettings(),value||{});}
+  function watchReports() {
+    if (reportWatch) reportWatch();
+    reportWatch=null;
+    var mode=S.mode;
+    reportSettings=normalizeReports(jparse(lsGet(pref()+'report_rules'),{}));
+    if (!CFG.firebase || !Remote.ready) return;
+    var user=Remote.user;
+    reportWatch=Remote.fs.onSnapshot(reportRef(),function (snap) {
+      if (mode!==S.mode || user!==Remote.user || snap.metadata.fromCache) return;
+      reportSettings=normalizeReports(snap.data());
+      lsSet(pref()+'report_rules',JSON.stringify(reportSettings));idbFlush();
+      if (S.view==='reports' && !document.activeElement?.matches('#main input,#main select')) render();
+    },function () {
+      report.error='Не удалось загрузить правила отчёта из Firestore.';
+      if (S.view==='reports') render();
+    });
+  }
+  function reportDraftKey() {return pref()+'report_draft.'+(Remote.user?.uid||'local');}
+  function reportDraft() {return jparse(lsGet(reportDraftKey()),{items:[],groups:[]});}
+  function storeReportDraft(value) {
+    if (!lsSet(reportDraftKey(),JSON.stringify(value))) throw new Error('Не удалось сохранить черновик на устройстве.');
+    idbFlush();
+  }
+  function stageReportItem(item) {
+    var draft=reportDraft();
+    item.id=KC.uid();
+    if (item.kind==='lock'||item.kind==='unlock') {
+      draft.items=draft.items.filter(function (previous) {return !(['lock','unlock'].includes(previous.kind)&&previous.name===item.name&&previous.direction===item.direction);});
+    }
+    if (item.kind==='projects') draft.items=draft.items.filter(function (previous) {return previous.kind!=='projects'||previous.year!==item.year;});
+    if (item.kind==='operation') draft.items=draft.items.filter(function (previous) {return previous.kind!=='operation'||previous.record!==item.record;});
+    if (item.kind==='review') draft.items=draft.items.filter(function (previous) {return previous.kind!=='review'||previous.name!==item.name;});
+    draft.items.push(item);storeReportDraft(draft);
+    report.notice='Правки добавлены в черновик.';
+  }
+  function reportJournalRef() {return Remote.fs.collection(reportRef(),'journal');}
+  function refreshReportHistory() {
+    return loadReportJournal().then(function () {if (S.view==='reports') render();},function () {
+      if (S.view==='reports') {report.error='Не удалось открыть журнал редактора.';render();}
+    });
+  }
+  async function loadReportJournal() {
+    var scope=reportDraftKey();
+    var rows=CFG.firebase ?
+      (await Remote.fs.getDocsFromServer(Remote.fs.query(reportJournalRef(),Remote.fs.orderBy('at','desc'),Remote.fs.limit(report.historyLimit||30))))
+        .docs.map(function (row) {return row.data();}) :
+      jparse(lsGet(pref()+'report_journal'),[]);
+    if (scope!==reportDraftKey()||!canUseReports()) return;
+    report.history=rows;
+    report.historyScope=scope;
+  }
+  async function freshlyReadReportSettings() {
+    return CFG.firebase ? normalizeReports((await Remote.fs.getDocFromServer(reportRef())).data()) : reportSettings;
+  }
+  async function prepareReportPreview() {
+    var draft=reportDraft(), scope=reportDraftKey();
+    if (!draft.items.length) return toast('В черновике нет правок.');
+    var source=await Promise.all([reportSource(),freshlyReadReportSettings()]);
+    if (scope!==reportDraftKey()||!canUseReports()) throw new Error('База или аккаунт изменились.');
+    var plan=KCReports.buildPackage(draft.items,source[0],source[1],S.meta.articles);
+    report.preview=Object.assign(plan,{id:KC.uid(),scope:scope,page:0,label:'Сохранение правок',items:draft.items.map(function (item) {return item.id;})});
+  }
+  async function previewReportRollback(id,after) {
+    await loadReportJournal();
+    var scope=reportDraftKey(), history=report.history||[], index=history.findIndex(function (entry) {return entry.id===id;});
+    if (index<0 || (after&&index===0)) throw new Error('В журнале нет изменений для отката.');
+    var selected=after?history.slice(0,index):[history[index]];
+    var source=await Promise.all([reportSource(),freshlyReadReportSettings()]);
+    if (scope!==reportDraftKey()||!canUseReports()) throw new Error('База или аккаунт изменились.');
+    var plan=KCReports.rollbackPackage(selected,source[0],source[1]);
+    report.preview=Object.assign(plan,{id:KC.uid(),scope:scope,page:0,label:after?'Откат до выбранного сохранения':'Откат пакета',
+      rollbackOf:selected.map(function (row) {return row.id;})});
+  }
+  async function saveReportPackage() {
+    var plan=report.preview, valid=function () {return plan.scope===reportDraftKey()&&canUseReports();};
+    var batchSize=80;
+    var parts=Math.max(1,Math.ceil(plan.rows.length/batchSize)), done=0;
+    for (var index=0;index<parts;index++) {
+      if (!valid()) throw new Error('База или аккаунт изменились.');
+      var rows=plan.rows.slice(index*batchSize,(index+1)*batchSize);
+      var config=index===parts-1?plan.config:[];
+      if (!rows.length&&!config.length) continue;
+      var journal={id:plan.id+'_'+index,at:KC.nowISO(),author:Remote.user?.email||'Локальный редактор',
+        label:plan.label+(parts>1?' '+(index+1)+'/'+parts:''),rows:rows,config:config,rollbackOf:plan.rollbackOf||[]};
+      function assertRows(latest) {
+        latest.forEach(function (value,i) {
+          var row=rows[i];
+          if (!value||value.deleted||KC.isTransfer(value)||value.updatedAt!==row.base ||
+            (CFG.firebase&&S.meta.dirty[row.id]) || Object.keys(row.before).some(function (field) {
+              return !KCReports.equal(value[field]??'',row.before[field]);
+            })) throw new Error('Операция изменилась или ещё синхронизируется. Повторите предпросмотр.');
+        });
+      }
+      var accepted;
+      try {
+        if (CFG.firebase) {
+          var fs=Remote.fs,collection=col('records'), settingsRef=reportRef(), journalRef=fs.doc(reportJournalRef(),journal.id);
+          accepted=await fs.runTransaction(Remote.db,async function (tx) {
+            var prior=await tx.get(journalRef);
+            var settings=normalizeReports((await tx.get(settingsRef)).data());
+            var refs=rows.map(function (row) {return fs.doc(collection,row.id);});
+            var latest=(await Promise.all(refs.map(function (ref) {return tx.get(ref);}))).map(function (snapshot) {return snapshot.data();});
+            if (!valid()) throw new Error('База или аккаунт изменились.');
+            if (prior.exists()) return {settings:settings,rows:latest.filter(Boolean)};
+            KCReports.applyConfig(settings,plan.config);
+            assertRows(latest);
+            var next=KCReports.applyConfig(settings,config);
+            var updated=latest.map(function (row,i) {
+              var patch=Object.assign({},rows[i].after,{updatedAt:journal.at});
+              tx.update(refs[i],patch);
+              return Object.assign({},row,patch);
+            });
+            if (config.length) tx.set(settingsRef,next);
+            tx.set(journalRef,journal);
+            return {settings:next,rows:updated};
+          });
+        } else {
+          var snapshots=rows.map(function (row) {return byId(row.id);});
+          assertRows(snapshots);
+          var history=jparse(lsGet(pref()+'report_journal'),[]);
+          var saved=KCReports.applyConfig(reportSettings,config);
+          lsSet(pref()+'report_journal',JSON.stringify([journal].concat(history)));
+          accepted={settings:saved,rows:snapshots.map(function (row,i) {return Object.assign({},row,rows[i].after,{updatedAt:journal.at});})};
+        }
+      } catch (error) {
+        throw new Error((done?'Уже сохранено операций: '+done+'. ':'')+error.message);
+      }
+      if (!valid()) throw new Error('База или аккаунт изменились.');
+      reportSettings=accepted.settings;
+      lsSet(pref()+'report_rules',JSON.stringify(reportSettings));
+      accepted.rows.forEach(function (row) {
+        if (CFG.firebase&&S.meta.dirty[row.id]) return;
+        var local=byId(row.id);if (local) Object.assign(local,row);else S.records.push(row);
+      });
+      done+=rows.length;persist(true);
+    }
+    if (plan.items) {
+      var draft=reportDraft();
+      draft.items=draft.items.filter(function (item) {return !plan.items.includes(item.id);});
+      storeReportDraft(draft);
+    }
+    report.notice='Сохранено операций: '+done+'. Изменения записаны в журнал.';
+    report.preview=null;
+    await loadReportJournal();
+  }
+  function reportChangeLabel(field) {
+    return ({counterparty:'Контрагент',article:'Статья',project:'Проект',contactId:'Контакт',
+      names:'Имя контрагента',locks:'Закрепление статьи',years:'Проекты года',reviewed:'Отметка обработки'})[field]||field;
+  }
+  function reportChangeValue(field,value) {
+    if (field==='locks') return S.meta.articles.find(function (article) {return article.id===value;})?.name||value||'—';
+    if (field==='reviewed') return value?'Сохранено':'К обработке';
+    if (Array.isArray(value)) return value.join(', ')||'—';
+    return value||'—';
+  }
+  function renderReportPreview() {
+    var plan=report.preview, first=plan.page*25, total=plan.rows.length+plan.config.length;
+    var lines=plan.rows.map(function (row) {
+      return '<div class="report-article"><b>'+esc(ruDate(row.date))+' · '+esc(byId(row.id)?.counterparty||row.before.counterparty||'Операция')+'</b>'+
+        Object.keys(row.after).map(function (field) {
+          return '<small>'+esc(reportChangeLabel(field))+': '+esc(reportChangeValue(field,row.before[field]))+' → '+esc(reportChangeValue(field,row.after[field]))+'</small>';
+        }).join('')+'</div>';
+    }).concat(plan.config.map(function (entry) {
+      var name=entry.section==='locks'?JSON.parse(entry.id)[0]:entry.id;
+      return '<div class="report-article"><b>'+esc(reportChangeLabel(entry.section)+' · '+name)+'</b><small>'+
+        esc(reportChangeValue(entry.section,entry.before))+' → '+esc(reportChangeValue(entry.section,entry.after))+'</small></div>';
+    }));
+    return '<section class="glass report-panel"><h3>'+esc(plan.label)+'</h3><span>Операций: '+plan.rows.length+' · правил и отметок: '+plan.config.length+'</span>'+
+      (plan.conflicts?.length?'<div class="banner warn">Будет пропущено из-за последующих изменений: '+plan.conflicts.length+'. Ничего из этого списка не перезапишется.</div><details><summary>Посмотреть пропущенные записи</summary>'+
+        plan.conflicts.map(function (item) {return '<p>'+esc(item.date?ruDate(item.date)+' · '+(byId(item.id)?.counterparty||'Операция'):reportChangeLabel(item.section)+' · '+item.id)+'</p>';}).join('')+'</details>':'')+
+      '<div class="row gap8 wrap"><button class="btn" data-act="report-preview-close">Назад</button>'+
+      (plan.readOnly?'':'<button class="btn main" data-act="report-package-save"'+(total===0&&!plan.items?' disabled':'')+'>'+
+        (plan.rollbackOf?'Подтвердить откат':'Сохранить в базу')+'</button>')+'</div>'+
+      (total>25?'<div class="row gap8"><button class="btn" data-act="report-preview-page" data-delta="-1"'+(first===0?' disabled':'')+'>←</button>'+
+      '<span>'+String(first+1)+'–'+Math.min(first+25,total)+' из '+total+'</span><button class="btn" data-act="report-preview-page" data-delta="1"'+(first+25>=total?' disabled':'')+'>→</button></div>':'')+
+      lines.slice(first,first+25).join('')+'</section>';
+  }
+  function reportDraftPanel() {
+    var items=reportDraft().items;
+    return '<section class="glass report-panel"><div class="row between gap8 wrap"><h3>В черновике · '+items.length+'</h3>'+
+      '<button class="btn main" data-act="report-preview"'+(items.length?'':' disabled')+'>Проверить и сохранить</button></div>'+
+      (items.length?'<details><summary>Правки в черновике</summary>'+items.map(function (item) {
+        return '<div class="row between gap8 wrap"><span>'+esc(item.label)+'</span><button class="btn" data-act="report-draft-remove" data-id="'+esc(item.id)+'">Убрать</button></div>';
+      }).join('')+'</details>':'')+'</section>';
+  }
+  function reportHistoryPanel() {
+    var items=report.historyScope===reportDraftKey()?report.history||[]:[];
+    return '<section class="glass report-panel"><div class="row between gap8 wrap"><h3>История изменений</h3>'+
+      '<button class="btn" data-act="report-history">Обновить журнал</button></div>'+
+      (items.length?items.map(function (item,index) {return '<div class="report-article"><b>'+
+        esc(new Date(item.at).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}))+' · '+esc(item.label)+'</b>'+
+        '<small>'+esc(item.author)+' · операций: '+item.rows.length+' · правил: '+item.config.length+'</small>'+
+        '<div class="row gap8 wrap"><button class="btn" data-act="report-history-details" data-id="'+esc(item.id)+'">Посмотреть</button>'+
+        '<button class="btn" data-act="report-rollback" data-id="'+esc(item.id)+'">Откатить пакет</button>'+
+        (index?'<button class="btn" data-act="report-rollback-after" data-id="'+esc(item.id)+'">Вернуться к этой дате</button>':'')+'</div></div>';}).join('')+
+        (items.length>=(report.historyLimit||30)?'<button class="btn" data-act="report-history-more">Показать более ранние</button>':'') :
+        '<p class="mu">Сохранений пока нет.</p>')+'</section>';
+  }
+  function reportRange() {
+    var p=report.period, start=1,end=12, year=report.year;
+    if (p[0]==='m') start=end=Number(p.slice(1));
+    if (p[0]==='q') {end=Number(p.slice(1))*3;start=end-2;}
+    if (p[0]==='h') {end=Number(p.slice(1))*6;start=end-5;}
+    return [year+'-'+String(start).padStart(2,'0')+'-01',year+'-'+String(end).padStart(2,'0')+'-'+
+      String(new Date(Date.UTC(Number(year),end,0)).getUTCDate()).padStart(2,'0')];
+  }
+  function reportYearRange() {return [report.year+'-01-01',report.year+'-12-31'];}
+  async function reportSource(range) {
+    if (!CFG.firebase) return S.records.filter(function (row) {return !range || row.date>=range[0]&&row.date<=range[1];});
+    if (!canUseReports()) throw new Error('Для сверки нужен доступ владельца.');
+    var user=Remote.user, mode=S.mode;
+    var fs=Remote.fs, collection=col('records');
+    var query=range ? fs.query(collection,fs.where('date','>=',range[0]),fs.where('date','<=',range[1])) : collection;
+    var snapshot=await fs.getDocsFromServer(query);
+    if (mode!==S.mode||user!==Remote.user) throw new Error('База или аккаунт изменились.');
+    var pending=new Map(S.records.filter(function (row) {return S.meta.dirty[row.id] && (!range || row.date>=range[0]&&row.date<=range[1]);}).map(function (row) {return [row.id,row];}));
+    snapshot.forEach(function (item) {var row=item.data();if (!pending.has(row.id)) pending.set(row.id,row);});
+    return Array.from(pending.values());
+  }
+  function reportOptions(values,selected) {
+    return values.map(function (pair) {return '<option value="'+esc(pair[0])+'"'+(pair[0]===selected?' selected':'')+'>'+esc(pair[1])+'</option>';}).join('');
+  }
+  function reportsProjectData() {
+    var rows=KCReports.yearRows(S.records,...reportYearRange()), all=new Set(Object.keys(S.meta.projects).filter(function (name) {return !KC.projectInTrash(S.meta.projects[name]);}));
+    rows.forEach(function (row) {if (row.project && !KC.projectInTrash(S.meta.projects[row.project])) all.add(row.project);});
+    var active=new Set(rows.map(function (row) {return row.project;})), dated=new Set();
+    all.forEach(function (name) {
+      var card=S.meta.projects[name];
+      if ([KC.crmField(card,'start'),KC.crmField(card,'due')].some(function (date) {
+        return date.slice(0,4)===report.year && KC.validDate(date);
+      })) dated.add(name);
+      if ([card?.doneAt,card?.hist?.at(-1)?.at].some(function (date) {
+        return typeof date==='string'&&date.slice(0,4)===report.year;
+      })) active.add(name);
+    });
+    var names=[...all].sort(function (a,b) {return a.localeCompare(b,'ru');});
+    var stored=reportSettings.years[report.year]||names.filter(function (name) {return active.has(name);});
+    return {names:names,dated:dated,selected:names.filter(function (name) {return dated.has(name)||stored.includes(name);})};
+  }
+  function reportLockControls() {
+    var rows=KCReports.yearRows(S.records,...reportYearRange()), names=new Map();
+    rows.forEach(function (r) {
+      var cp=KCReports.nameAfter(r.counterparty,reportSettings.names);
+      if (cp) names.set(KCContacts.nameKey(cp),cp);
+    });
+    Object.keys(reportSettings.locks).forEach(function (entry) {
+      var name=JSON.parse(entry)[0];
+      if (!names.has(name)) names.set(name,name);
+    });
+    var selected=reportLock();
+    var articles=S.meta.articles.filter(function (a) {return !a.archived&&!a.system&&a.kind===report.kind;});
+    return '<section class="glass report-panel"><h3>Правила статей</h3><div class="report-form">'+
+      '<label>Контрагент<select class="input" data-report-field="lockName">'+reportOptions([['','Выберите контрагента']].concat([...names].sort(function (a,b) {return a[1].localeCompare(b[1],'ru');})),report.lockName)+'</select></label>'+
+      '<label>Вид операции<select class="input" data-report-field="kind">'+reportOptions([['expense','Расход'],['income','Приход']],report.kind)+'</select></label>'+
+      '<label>Статья<select class="input" data-report-field="article">'+reportOptions([['','Выберите статью']].concat(articles.map(function (a) {return [a.id,a.name];})),report.article||selected)+'</select></label>'+
+      '</div><div class="row gap8 wrap"><button class="btn main" data-act="report-lock">🔒 Закрепить статью</button>'+
+      (selected?'<button class="btn" data-act="report-unlock">Снять закрепление</button>':'')+'</div>'+
+      '<label class="row gap8"><input type="checkbox" id="report-replace"'+(report.replace?' checked':'')+'>Заменить также уже назначенные статьи в '+esc(report.year)+' году</label>'+
+      '<p class="small mu">Закрепление действует для новых операций и выписок. Исторический пересчёт применяется к выбранному году.</p></section>';
+  }
+  function reportLock() {return reportSettings.locks[JSON.stringify([report.lockName,report.kind])]||'';}
+  function reportOperationList(rows, projects) {
+    var q=KCContacts.nameKey(report.query), filtered=rows.filter(function (row) {
+      return (report.filter==='all'||report.filter==='article'&&KCReports.unclassified(row.article)||report.filter==='project'&&!row.project||
+        report.filter==='counterparty'&&!row.counterparty) && (!q || KCContacts.nameKey([row.counterparty,row.description,row.article,row.project].join(' ')).includes(q));
+    }).sort(function (a,b) {return b.date.localeCompare(a.date)||String(b.createdAt||'').localeCompare(a.createdAt||'');});
+    var size=30,start=report.page*size;
+    return '<div class="row gap8 wrap"><input type="search" class="input" data-report-field="query" aria-label="Поиск операций" placeholder="Поиск операций" value="'+esc(report.query)+'">'+
+      '<select class="input" data-report-field="filter" aria-label="Фильтр операций">'+reportOptions([['all','Все операции'],['article','Без статьи'],['project','Без проекта'],['counterparty','Без контрагента']],report.filter)+'</select></div>'+
+      '<div class="row gap8 wrap"><button class="btn" data-act="report-page" data-delta="-1"'+(start===0?' disabled':'')+'>←</button><span>Операций: '+filtered.length+
+      '</span><button class="btn" data-act="report-page" data-delta="1"'+(start+size>=filtered.length?' disabled':'')+'>→</button></div>'+
+      '<div class="list">'+filtered.slice(start,start+size).map(function (row) {
+        var hints=row.project?[]:KCReports.projectHints(row,projects.selected,rows).slice(0,3);
+        return '<article class="glass report-panel"><button class="btn report-op" data-act="report-operation-open" data-id="'+esc(row.id)+'">'+
+          '<b>'+esc(ruDate(row.date))+' · '+esc(money(row.amount,{sign:true}))+'</b><span>'+esc(row.counterparty||'Контрагент не указан')+'</span>'+
+          '<small>'+esc(row.article||'Без статьи')+' · '+esc(row.project||'Без проекта')+'</small><small>'+esc(row.description||'')+'</small></button>'+
+          (hints.length?'<div class="small mu">Возможные проекты: '+hints.map(esc).join(', ')+'</div>':'')+'</article>';
+      }).join('')+'</div>';
+  }
+  var reportFilters={status:'actual',direction:'',wallet:'',counterparty:'',article:'',project:''};
+  var reportFacetLabels={status:'Статус',direction:'Вид операции',wallet:'Счёт',counterparty:'Контрагент',article:'Статья',project:'Проект'};
+  function reportFacetOptions(rows) {
+    function values(field,empty,format) {
+      var available=new Set(rows.map(function (row) {return row[field]||'';}));
+      if (reportFilters[field].startsWith('value:')) available.add(reportFilters[field].slice(6));
+      return [['','Все']].concat(available.has('')?[[ 'missing',empty ]]:[],[...available].filter(Boolean).sort(function (a,b) {
+        return a.localeCompare(b,'ru');
+      }).map(function (value) {return ['value:'+value,format?format(value):value];}));
+    }
+    var projectOptions=values('project','Без проекта');
+    projectOptions.push(['selected','Отмеченные проекты года']);
+    return {status:[['actual','Фактические'],['planned','Плановые'],['all','Все']],
+      direction:[['','Все'],['income','Приходы'],['expense','Расходы']],wallet:values('wallet','Без счёта',wname),
+      counterparty:values('counterparty','Без контрагента'),article:values('article','Без статьи'),project:projectOptions};
+  }
+  function reportReadRows(rows,projects) {
+    var selected=new Set(projects.selected);
+    return rows.filter(function (row) {
+      if (KC.isOffReport(row)) return false;
+      if (reportFilters.status==='actual'&&row.planned || reportFilters.status==='planned'&&!row.planned) return false;
+      if (reportFilters.direction&&(row.amount<0?'expense':'income')!==reportFilters.direction) return false;
+      return ['wallet','counterparty','article','project'].every(function (field) {
+        var filter=reportFilters[field];
+        if (!filter) return true;
+        if (field==='project'&&filter==='selected') return selected.has(row.project);
+        return filter==='missing' ? !row[field] : row[field]===filter.slice(6);
+      });
+    });
+  }
+  function reportAggregate(rows,field) {
+    var groups=new Map();
+    rows.forEach(function (row) {
+      var key=field==='month'?row.date.slice(0,7):row[field]||'Без статьи';
+      var bucket=groups.get(key)||{income:0,expense:0};
+      if (row.amount>0) bucket.income+=row.amount;else bucket.expense-=row.amount;
+      groups.set(key,bucket);
+    });
+    return groups;
+  }
+  function reportGraphics(rows) {
+    if (!rows.length) return '<p class="mu">По выбранным фильтрам операций нет.</p>';
+    var months=[...reportAggregate(rows,'month')].sort(function (a,b) {return a[0].localeCompare(b[0]);});
+    var peak=Math.max(1,...months.flatMap(function (entry) {return [entry[1].income,entry[1].expense];}));
+    var expenses=[...reportAggregate(rows,'article')].filter(function (entry) {return entry[1].expense>0;})
+      .sort(function (a,b) {return b[1].expense-a[1].expense;}).slice(0,6);
+    function bar(label,value,max,kind) {
+      return '<div class="report-chart-value"><span>'+label+'</span><span class="report-chart-track" aria-hidden="true"><i class="'+kind+'" style="width:'+
+        (value/max*100).toFixed(2)+'%"></i></span><b>'+money(value)+'</b></div>';
+    }
+    return '<div class="report-charts"><section class="glass report-panel"><h3>Приходы и расходы по месяцам</h3>'+
+      months.map(function (entry) {return '<div class="report-chart-row"><b>'+esc(KC.monthLabel(entry[0]))+'</b>'+
+        bar('Приход',entry[1].income,peak,'income')+bar('Расход',entry[1].expense,peak,'expense')+'</div>';}).join('')+'</section>'+
+      (expenses.length?'<section class="glass report-panel"><h3>Крупнейшие статьи расходов</h3>'+
+        expenses.map(function (entry) {return bar(esc(entry[0]),entry[1].expense,expenses[0][1].expense,'expense');}).join('')+'</section>':'')+'</div>';
+  }
+  function reportReader(rows,projects) {
+    var options=reportFacetOptions(rows),filtered=reportReadRows(rows,projects);
+    var totals=filtered.reduce(function (acc,row) {
+      if (row.amount>0) acc.income+=row.amount;else acc.expense-=row.amount;
+      return acc;
+    },{income:0,expense:0});
+    return '<section class="glass report-panel"><div class="report-form">'+Object.entries(options).map(function (entry) {
+      return '<label>'+reportFacetLabels[entry[0]]+'<select class="input" data-report-facet="'+entry[0]+'">'+
+        reportOptions(entry[1],reportFilters[entry[0]])+'</select></label>';
+    }).join('')+'</div><div class="row gap8 wrap"><button class="btn main" data-act="report-export"'+(filtered.length?'':' disabled')+'>Скачать Excel</button>'+
+      '<button class="btn" data-act="report-reset-filters">Сбросить фильтры</button><span class="small mu">Операций: '+filtered.length+'</span></div></section>'+
+      '<section class="glass report-panel"><h3>Движение денег</h3><div class="report-form">'+
+      '<div>Приходы<br><b>'+money(totals.income)+'</b></div><div>Расходы<br><b>'+money(totals.expense)+'</b></div>'+
+      '<div>Разница<br><b>'+money(totals.income-totals.expense)+'</b></div></div></section>'+reportGraphics(filtered);
+  }
+  function exportFilteredReport() {
+    var range=reportRange(),source=KCReports.yearRows(S.records,...range),projects=reportsProjectData(), rows=reportReadRows(source,projects);
+    if (!rows.length) return;
+    var options=reportFacetOptions(source);
+    var meta=[['Параметр','Значение'],['Начало периода',range[0]],['Конец периода',range[1]],['Количество операций',rows.length]];
+    Object.keys(reportFilters).forEach(function (name) {
+      var selected=options[name].find(function (entry) {return entry[0]===reportFilters[name];});
+      meta.push([reportFacetLabels[name],selected?selected[1]:reportFilters[name]]);
+    });
+    var totals=[['Статья','Приход, ₽','Расход, ₽','Разница, ₽']];
+    reportAggregate(rows,'article').forEach(function (value,key) {totals.push([key,value.income/100,value.expense/100,(value.income-value.expense)/100]);});
+    return exportExcel('Финансовый отчёт '+range[0]+' — '+range[1],[
+      {name:'Операции',rows:KC.recordsToTable(rows)},{name:'По статьям',rows:totals},{name:'Фильтры',rows:meta}
+    ]);
+  }
+  function viewReports() {
+    var title='<h1 class="h2">Отчёты</h1>';
+    if (!canUseReports()) return title+'<p class="mu">Отчёты доступны владельцу.</p>';
+    var messages=(report.error?'<div class="banner warn" role="alert">'+esc(report.error)+'</div>':'')+
+      (report.notice?'<div class="banner info" role="status">'+esc(report.notice)+'</div>':'');
+    if (report.busy) return title+messages+'<p role="status">Обрабатываем данные…</p>';
+    if (report.preview) return title+messages+renderReportPreview();
+    if (report.operation) return title+messages+reportOperationEditor();
+    if (contactImport?.purpose==='reports') return title+messages+reportDraftPanel()+importReview()+reportHistoryPanel();
+    var months=Array.from({length:12},function (_,n) {return ['m'+(n+1),new Date(2026,n,1).toLocaleString('ru-RU',{month:'long'})];});
+    var years=new Set(['2026',report.year,KC.today().slice(0,4)]);
+    S.records.forEach(function (r) {if (r.date) years.add(r.date.slice(0,4));});
+    var rows=KCReports.yearRows(S.records,...reportRange()), projects=reportsProjectData();
+    var tabs=[['rules','Контрагенты и статьи'],['projects','Проекты'],['operations','Операции']];
+    var views='<div class="wsel" role="group" aria-label="Раздел отчётов">'+
+      [['editor','Редактор базы'],['reader','Отчёты']].map(function (pair) {
+        return '<button class="chip'+(report.workspace===pair[0]?' on':'')+'" data-act="report-workspace" data-v="'+pair[0]+'">'+pair[1]+'</button>';
+      }).join('')+'</div>';
+    var head=title+messages+views+'<div class="row gap8 wrap"><label>Год<select class="input" data-report-field="year">'+
+      reportOptions([...years].sort().reverse().map(function (x) {return [x,x];}),report.year)+'</select></label><label>Период<select class="input" data-report-field="period">'+
+      reportOptions([['all','Весь год'],['h1','I полугодие'],['h2','II полугодие'],['q1','I квартал'],['q2','II квартал'],['q3','III квартал'],['q4','IV квартал']].concat(months),report.period)+'</select></label></div>'+
+      (report.workspace==='editor'?'<div class="row gap8 wrap">'+tabs.map(function (pair) {
+        return '<button class="chip'+(report.tab===pair[0]?' on':'')+'" data-act="report-tab" data-v="'+pair[0]+'">'+pair[1]+'</button>';
+      }).join('')+'</div>':'');
+    if (report.workspace==='reader') return head+reportReader(rows,projects);
+    head+=reportDraftPanel();
+    if (report.tab==='rules') return head+'<div><button class="btn" data-act="report-names">Сверить названия за всё время</button></div>'+
+      reportLockControls()+reportQueuePanel()+reportHistoryPanel();
+    if (report.tab==='projects') {
+      var stats=new Map(KC.projectStats(rows).list.map(function (row) {return [row.project,row];}));
+      var draftSelection=reportDraft().items.find(function (item) {return item.kind==='projects'&&item.year===report.year;});
+      var checked=draftSelection?draftSelection.projects:projects.selected;
+      return head+'<section class="glass report-panel"><h3>Проекты '+esc(report.year)+' года</h3>'+
+        '<div class="list report-projects">'+projects.names.map(function (name) {
+          var total=stats.get(name);
+          return '<label class="row gap8"><input type="checkbox" data-report-project value="'+esc(name)+'"'+(projects.dated.has(name)||checked.includes(name)?' checked':'')+(projects.dated.has(name)?' disabled':'')+'><span>'+esc(name)+
+            (projects.dated.has(name)?'<small class="mu"> · По дате в карточке</small>':'')+
+            (total?'<small class="mu"> · Приход '+money(total.income)+' · Расход '+money(total.expense)+'</small>':'')+'</span></label>';
+        }).join('')+'</div><button class="btn main" data-act="report-projects-save">Добавить состав в черновик</button></section>'+reportHistoryPanel();
+    }
+    return head+reportOperationList(rows,projects)+reportHistoryPanel();
+  }
+  function reportQueuePanel() {
+    var draft=reportDraft(), pending=new Set(), byName=new Map();
+    draft.items.forEach(function (item) {
+      if (item.kind==='names') item.entries.forEach(function (entry) {pending.add(entry[0]);pending.add(KCContacts.nameKey(entry[1]));});
+      if (item.name) pending.add(item.name);
+    });
+    S.records.forEach(function (row) {
+      if (row.deleted||KC.isTransfer(row)) return;
+      var name=KCReports.nameAfter(row.counterparty,reportSettings.names), key=KCContacts.nameKey(name);
+      if (!key) return;
+      var item=byName.get(key)||{key:key,name:name,count:0};
+      item.count++;byName.set(key,item);
+    });
+    var counts={todo:0,draft:0,saved:0};
+    var view=report.queue||'todo', query=KCContacts.nameKey(report.queueSearch), start=(report.queuePage||0)*25;
+    var filtered=[...byName.values()].sort(function (a,b) {return a.name.localeCompare(b.name,'ru');}).filter(function (item) {
+      var state=pending.has(item.key)?'draft':reportSettings.reviewed[item.key]===true?'saved':'todo';
+      counts[state]++;
+      return state===view&&(!query||item.key.includes(query));
+    });
+    return '<section class="glass report-panel"><h3>Контрагенты</h3><div class="row gap8 wrap">'+
+      [['todo','К обработке'],['draft','В черновике'],['saved','Сохранено']].map(function (entry) {
+        return '<button class="chip'+(view===entry[0]?' on':'')+'" data-act="report-queue" data-v="'+entry[0]+'">'+entry[1]+' · '+counts[entry[0]]+'</button>';
+      }).join('')+'</div><input class="input" type="search" data-report-field="queueSearch" aria-label="Поиск контрагентов" placeholder="Поиск по имени" value="'+esc(report.queueSearch||'')+'">'+
+      (filtered.length>25?'<div class="row gap8"><button class="btn" data-act="report-queue-page" data-delta="-1"'+(start===0?' disabled':'')+'>←</button>'+
+      '<span>'+String(start+1)+'–'+Math.min(start+25,filtered.length)+' из '+filtered.length+'</span><button class="btn" data-act="report-queue-page" data-delta="1"'+(start+25>=filtered.length?' disabled':'')+'>→</button></div>':'')+
+      (filtered.slice(start,start+25).map(function (item) {
+        return '<div class="report-article row between gap8 wrap"><span><b>'+esc(item.name)+'</b> · '+item.count+' оп.</span><div class="row gap8 wrap">'+
+          '<button class="btn" data-act="report-select-counterparty" data-v="'+esc(item.key)+'">Настроить статью</button>'+
+          (view==='todo'?'<button class="btn" data-act="report-reviewed" data-v="'+esc(item.key)+'">Отметить проверенным</button>':'')+'</div></div>';
+      }).join('')||'<p class="mu">Контрагентов для этого фильтра нет.</p>')+'</section>';
+  }
+  function reportOperationEditor() {
+    var row=byId(report.operation);
+    if (!row) return '';
+    var draft=reportDraft().items.find(function (item) {return item.kind==='operation'&&item.record===row.id;});
+    var fields=draft?.fields||row;
+    var articles=S.meta.articles.filter(function (article) {return !article.archived&&(article.kind==='expense')===(row.amount<0);});
+    return '<section class="glass report-panel"><h3>Операция '+esc(ruDate(row.date))+' · '+esc(money(row.amount,{sign:true}))+'</h3>'+
+      '<label>Контрагент<input class="input" id="report-operation-name" value="'+esc(fields.counterparty||'')+'"></label>'+
+      '<label>Статья<select class="input" id="report-operation-article">'+reportOptions([['','Без статьи']].concat(articles.map(function (article) {return [article.name,article.name];})),fields.article||'')+'</select></label>'+
+      '<label>Проект<select class="input" id="report-operation-project">'+reportOptions([['','Без проекта']].concat(reportsProjectData().names.map(function (name) {return [name,name];})),fields.project||'')+'</select></label>'+
+      '<div class="row gap8 wrap"><button class="btn main" data-act="report-operation-stage">В черновик</button><button class="btn" data-act="report-operation-close">Назад</button></div></section>';
+  }
+  async function reportAction(action,button) {
+    if (!canUseReports() || report.busy) return;
+    if (action==='report-workspace') {report.workspace=button.dataset.v;return render();}
+    if (action==='report-export') return exportFilteredReport();
+    if (action==='report-reset-filters') {
+      Object.keys(reportFilters).forEach(function (key) {reportFilters[key]=key==='status'?'actual':'';});
+      return render();
+    }
+    if (action==='report-tab') {report.tab=button.dataset.v;report.page=0;return render();}
+    if (action==='report-page') {report.page+=Number(button.dataset.delta);return render();}
+    if (action==='report-queue') {report.queue=button.dataset.v;report.queuePage=0;return render();}
+    if (action==='report-queue-page') {report.queuePage=(report.queuePage||0)+Number(button.dataset.delta);return render();}
+    if (action==='report-select-counterparty') {
+      report.lockName=button.dataset.v;report.article='';render();
+      $('[data-report-field="lockName"]')?.scrollIntoView({block:'center'});
+      return;
+    }
+    if (action==='report-preview-close') {report.preview=null;report.error='';return render();}
+    if (action==='report-preview-page') {report.preview.page+=Number(button.dataset.delta);return render();}
+    if (action==='report-operation-open') {report.operation=button.dataset.id;return render();}
+    if (action==='report-operation-close') {report.operation='';return render();}
+    if (action==='report-history-details') {
+      var entry=(report.history||[]).find(function (row) {return row.id===button.dataset.id;});
+      if (entry) report.preview=Object.assign({},entry,{page:0,readOnly:true});
+      return render();
+    }
+    var article=$('[data-report-field="article"]')?.value;
+    var selected=[...document.querySelectorAll('[data-report-project]:checked:not(:disabled)')].map(function (box) {return box.value;});
+    var operation=report.operation?{
+      counterparty:$('#report-operation-name')?.value.trim()||'',
+      article:$('#report-operation-article')?.value||'',
+      project:$('#report-operation-project')?.value||''
+    }:null;
+    report.busy=true;report.error='';report.notice='';render();
+    try {
+      if (action==='report-names') {
+        var mode=S.mode,user=Remote.user;
+        var data=await Promise.all([reportSource(),contactRepo().list()]);
+        if (S.mode!==mode||Remote.user!==user||!canUseReports()) return;
+        var draft=reportDraft(), stored=draft.groups||[], protectedNames=new Set(Object.keys(reportSettings.reviewed).filter(function (key) {return reportSettings.reviewed[key]===true;}));
+        draft.items.filter(function (item) {return item.kind==='names';}).forEach(function (item) {item.entries.forEach(function (entry) {protectedNames.add(entry[0]);});});
+        var groups=stored.map(function (group) {
+          return Object.assign({},group,{rows:group.rows.filter(function (row) {return !protectedNames.has(row.key);})});
+        }).filter(function (group) {return group.rows.length;});
+        var present=new Set(groups.flatMap(function (group) {return group.rows.map(function (row) {return row.key;});}));
+        var candidates=data[0].filter(function (row) {var key=KCContacts.nameKey(row.counterparty);return !protectedNames.has(key)&&!present.has(key);});
+        groups=groups.concat(KCContacts.counterpartiesPlan(candidates,data[1],{})).sort(function (a,b) {
+          return a.rows[0].name.localeCompare(b.rows[0].name,'ru');
+        });
+        contactImport={purpose:'reports',user:user,mode:mode,page:0,existing:data[1],groups:groups};
+        saveReportReview();
+      } else if (action==='report-preview') await prepareReportPreview();
+      else if (action==='report-package-save'&&report.preview&&!report.preview.readOnly) await saveReportPackage();
+      else if (action==='report-rollback'||action==='report-rollback-after') await previewReportRollback(button.dataset.id,action==='report-rollback-after');
+      else if (action==='report-history'||action==='report-history-more') {
+        if (action==='report-history-more') report.historyLimit=(report.historyLimit||30)+30;
+        await loadReportJournal();
+      } else if (action==='report-draft-remove') {
+        var draft=reportDraft();draft.items=draft.items.filter(function (item) {return item.id!==button.dataset.id;});storeReportDraft(draft);
+      } else if (action==='report-projects-save') {
+        stageReportItem({kind:'projects',label:'Состав проектов · '+report.year,year:report.year,projects:selected});
+      } else if (action==='report-reviewed') {
+        stageReportItem({kind:'review',label:'Проверено · '+button.dataset.v,name:button.dataset.v});
+        report.queuePage=0;
+      } else if (action==='report-lock'||action==='report-unlock') {
+        if (!report.lockName||action==='report-lock'&&!article) throw new Error('Выберите контрагента и статью.');
+        var label=(action==='report-lock'?'Закрепить статью':'Снять закрепление')+' · '+report.lockName;
+        if (article&&action==='report-lock') label+=' → '+(S.meta.articles.find(function (item) {return item.id===article;})?.name||'');
+        stageReportItem({kind:action==='report-lock'?'lock':'unlock',label:label,name:report.lockName,direction:report.kind,
+          article:article,year:report.year,replace:!!report.replace});
+        report.queuePage=0;
+      } else if (action==='report-operation-stage'&&operation&&report.operation) {
+        var row=byId(report.operation);
+        if (!row) throw new Error('Операция недоступна.');
+        if (row.contactId && KCContacts.nameKey(operation.counterparty)!==KCContacts.nameKey(row.counterparty)) operation.contactId='';
+        stageReportItem({kind:'operation',label:'Операция · '+ruDate(row.date)+' · '+(row.counterparty||'Без контрагента'),
+          record:row.id,base:row.updatedAt||'',fields:operation});
+        report.operation='';
+      }
+    } catch (error) {report.error=error.message;}
+    finally {report.busy=false;render();}
+  }
+  function saveReportReview() {
+    if (contactImport?.purpose!=='reports') return;
+    var draft=reportDraft();draft.groups=contactImport.groups;storeReportDraft(draft);
+  }
+  function stageReportNames(index) {
+    var plan=contactImport;
+    if (!plan || plan.purpose!=='reports') return;
+    try {
+      if (S.mode!==plan.mode||Remote.user!==plan.user||!canUseReports()) throw new Error('База или аккаунт изменились.');
+      var groups=index===null?plan.groups.filter(function (group) {return group.reviewed;}):[plan.groups[index]];
+      if (!groups.length) throw new Error('Сначала проверьте нужные группы и добавьте их в черновик.');
+      if (groups.some(function (group) {return !group.reviewed&&group.rows.filter(function (row) {return !row.excluded;}).length>1;})) {
+        throw new Error('Подтвердите объединение или оставьте имена отдельно.');
+      }
+      var entries=[];
+      KCContacts.importDecisions(groups).forEach(function (item) {
+        var name=item.target ? plan.existing.find(function (c) {return c.id===item.target;})?.name : item.name;
+        if (name) item.keys.forEach(function (key) {entries.push([key,name]);});
+      });
+      if (!entries.length) throw new Error('Нет имён для сохранения.');
+      stageReportItem({kind:'names',label:'Сверка имён · '+[...new Set(entries.map(function (entry) {return entry[1];}))].slice(0,4).join(', '),entries:entries});
+      plan.groups=plan.groups.filter(function (group) {return !groups.includes(group);});
+      plan.page=Math.min(plan.page,Math.max(0,Math.ceil(plan.groups.length/20)-1));
+      saveReportReview();
+      if (!plan.groups.length) contactImport=null;
+      report.error='';
+    } catch (error) {report.error=error.message;}
+    render();
+  }
+
   var contactTypes = {client:'Клиент',lead:'Лид',supplier:'Контрагент'};
   function operationContact(name) {
     var key=KCContacts.nameKey(name);
@@ -3505,20 +4099,24 @@
           '<label>Вариант имени<select class="input" data-contact-import="pickName" '+groupAttr+'><option value="">Выберите вариант</option>'+
             candidates.map(function (row) {return '<option>'+esc(row.name)+'</option>';}).join('')+'</select></label>'+
           '<label>Итоговое имя группы<input class="input" maxlength="300" data-contact-import="name" '+groupAttr+' value="'+esc(group.name)+'"'+(group.target?' disabled':'')+'></label>'+
-          contactImportTargets(candidates.flatMap(function (row) {return row.matches;}),group.target,groupAttr):'')+'</section>';
+          contactImportTargets(candidates.flatMap(function (row) {return row.matches;}),group.target,groupAttr):'')+
+        (plan.purpose==='reports'?'<button class="btn" data-act="contact-import-stage" '+groupAttr+'>В черновик</button>':'')+'</section>';
     }).join('');
     var pages=Math.ceil(plan.groups.length/size);
     return '<div class="row gap8 wrap"><button class="btn" data-act="contact-import-cancel">Отмена</button>'+
       '<button class="btn" data-act="contact-import-combine">Объединить выбранные</button>'+
-      '<button class="btn main" data-act="contact-import-confirm">Подтвердить импорт</button></div>'+
-      '<p class="small mu">Сверьте похожие имена. Чтобы собрать свою группу, отметьте нужные строки. Исключённые строки останутся в операциях.</p>'+
+      '<button class="btn main" data-act="contact-import-confirm">'+(plan.purpose==='reports'?'Проверенные группы в черновик':'Подтвердить импорт')+'</button></div>'+
+      '<p class="small mu">Сверьте похожие имена. Чтобы собрать свою группу, отметьте нужные строки. Исключённые строки останутся без изменений.</p>'+
       (pages>1?'<div class="row gap8 wrap"><button class="btn" data-act="contact-import-page" data-delta="-1"'+(first===0?' disabled':'')+'>←</button>'+
         '<span>Страница '+(plan.page+1)+' из '+pages+'</span><button class="btn" data-act="contact-import-page" data-delta="1"'+(plan.page+1===pages?' disabled':'')+'>→</button></div>':'')+
       (cards||'<p class="mu">Новых имён для импорта нет.</p>');
   }
   function contactImportAction(action,button) {
-    if (action==='contact-import-cancel') {contactImport=null;contactPage.error='';return render();}
-    if (action==='contact-import-confirm') return confirmContactImport();
+    if (action==='contact-import-cancel') {
+      saveReportReview();contactImport=null;contactPage.error='';report.error='';return render();
+    }
+    if (action==='contact-import-confirm') return contactImport?.purpose==='reports' ? stageReportNames(null) : confirmContactImport();
+    if (action==='contact-import-stage'&&contactImport?.purpose==='reports') return stageReportNames(Number(button.dataset.group));
     if (!contactImport || contactPage.importing) return;
     var groups=contactImport.groups, group=groups[Number(button.dataset.group)];
     if (action==='contact-import-page') contactImport.page+=Number(button.dataset.delta);
@@ -3541,6 +4139,7 @@
       contactImport.page=0;
     }
     contactPage.error='';
+    saveReportReview();
     render();
   }
   var contactFields = {name:'Имя или организация',phone:'Телефон',messenger:'Мессенджер',address:'Адрес',apartment:'Квартира',intercom:'Домофон',floor:'Этаж',features:'Особенности'};
@@ -3958,7 +4557,7 @@
   }
 
   /* ---------- общий рендер и события ---------- */
-  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['contacts', 'Контакты', 'contacts'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['settings', 'Настройки', 'gear']];
+  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['contacts', 'Контакты', 'contacts'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['reports', 'Отчёты', 'reports'], ['settings', 'Настройки', 'gear']];
   function render(refreshCatalog) {
     document.documentElement.setAttribute('data-theme', S.theme);
     if (teamEnabled && !Remote.ready) {
@@ -3978,8 +4577,8 @@
       queueMicrotask(function () { if (S.view === 'agents') loadAgentTasks(); });
     }
     if (refreshCatalog !== true && S.view === 'catalog' && $('#main [data-catalog-page]')) return;
-    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'contacts' ? viewContacts() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
-    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return !['publications','agents'].includes(n[0]) || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
+    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'contacts' ? viewContacts() : S.view === 'reports' ? viewReports() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
+    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return n[0]==='reports' ? canUseReports() : !['publications','agents'].includes(n[0]) || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;
     var navBefore = $('.nav'), navLeft = navBefore ? navBefore.scrollLeft : 0, navTop = navBefore ? navBefore.scrollTop : 0;
@@ -4004,6 +4603,7 @@
     var a = t.getAttribute('data-act');
     if (teamEnabled && a.indexOf('team-') === 0) return teamClick(a, t);
     if (teamEnabled && !Remote.ready && a !== 'signin') return;
+    if (a.indexOf('report-') === 0) return reportAction(a,t);
     if (a.indexOf('contact-') === 0) return contactAction(a,t);
     if (a.indexOf('agent-') === 0) return agentAction(a, t);
     if (a.indexOf('catalog-') === 0) return catalogAction(a, t);
@@ -4029,7 +4629,7 @@
       S.modal = null; renderModal(); return applyStatement(m.wallet, rows, m.name);
     }
     e.preventDefault && t.tagName === 'A' && e.preventDefault();
-    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign(publicationUrl()); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'contacts') { render(); return loadContacts(); } if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
+    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign(publicationUrl()); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'contacts') { render(); return loadContacts(); } if (nv === 'reports') { render(); return refreshReportHistory(); } if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
     if (a === 'calendar-day') {
       calendarDay = t.getAttribute('data-date');
       render();
@@ -4103,20 +4703,37 @@
       var to = S.mode === 'test' ? 'prod' : 'test';
       if (to === 'prod' && !confirm('Перейти на РАБОЧУЮ базу? Все записи будут настоящими.')) return;
       closeContactPicker();
-      contactPage.rows=[];contactPage.mode='';contactPage.error='';contactImport=null;
-      lsSet('kc.mode', to); load(); render();
+      contactPage.rows=[];contactPage.mode='';contactPage.error='';contactImport=null;report.preview=null;report.operation='';report.history=[];report.historyScope='';
+      lsSet('kc.mode', to); load(); watchReports(); render();
       if (Remote.ready) syncNow(); else remoteInit();
       return;
     }
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    var facet=e.target.dataset.reportFacet;
+    if (facet) {reportFilters[facet]=e.target.value;return render();}
+    var reportField=e.target.dataset.reportField;
+    if (reportField) {
+      report[reportField]=e.target.value;
+      if (reportField==='article') return;
+      if (reportField==='lockName'||reportField==='kind') report.article='';
+      if (['year','period','filter','query'].includes(reportField)) report.page=0;
+      render();
+      if (reportField==='queueSearch') {report.queuePage=0;}
+      if (reportField==='query'||reportField==='queueSearch') {
+        var search=$('[data-report-field="'+reportField+'"]');search?.focus();search?.setSelectionRange(report[reportField].length,report[reportField].length);
+      }
+      return;
+    }
+    if (e.target.id==='report-replace') {report.replace=e.target.checked;return;}
     var field=e.target.dataset.contactImport;
     if (field && contactImport) {
       var group=contactImport.groups[Number(e.target.dataset.group)];
       var row=group.rows[Number(e.target.dataset.row)];
-      if (field==='pickName') { if (e.target.value) {group.name=e.target.value;group.target='';} return render(); }
+      if (field==='pickName') { if (e.target.value) {group.name=e.target.value;group.target='';} saveReportReview();return render(); }
       (row||group)[field]=field==='selected'?e.target.checked:e.target.value;
+      saveReportReview();
       if (field==='target') render();
       return;
     }
@@ -4247,11 +4864,13 @@
 
   function init() {
     var view = new URLSearchParams(location.search).get('view');
-    if (['ops','projects','leads','contacts','tasks','agents','calendar','catalog','settings'].includes(view)) S.view = view;
+    if (['ops','projects','leads','contacts','tasks','agents','calendar','catalog','reports','settings'].includes(view)) S.view = view;
     storageInit().then(start);
   }
   function start() {
     load();
+    watchReports();
+    if (!CFG.firebase && S.view==='reports') refreshReportHistory();
     if (!CFG.firebase && S.view==='contacts') loadContacts();
     document.addEventListener('click', onClick);
     document.addEventListener('submit', onProjectSubmit);

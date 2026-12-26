@@ -1,0 +1,148 @@
+(function () {
+  'use strict';
+  const key = value => KCContacts.nameKey(value);
+  function nameAfter(value, names) {
+    const seen=new Set();
+    while (value && Object.hasOwn(names,key(value)) && !seen.has(key(value))) {
+      const current=key(value), next=names[current];
+      if (key(next)===current) return next;
+      seen.add(current);value=next;
+    }
+    return value;
+  }
+  function articleFor(record, settings, articles) {
+    const name=key(nameAfter(record.counterparty,settings.names));
+    const direction=record.amount<0?'expense':'income';
+    const id=settings.locks[JSON.stringify([name,direction])];
+    return articles.find(article=>article.id===id && article.kind===direction && !article.system && !article.archived);
+  }
+  function unclassified(article) {
+    return !article || /^нераспредел[её]нные (расходы|приходы|доходы)$/.test(key(article));
+  }
+  function yearRows(records, from, to) {
+    return records.filter(record=>!record.deleted && !KC.isTransfer(record) && record.date>=from && record.date<=to);
+  }
+  function canonicalChanges(records, names) {
+    return records.filter(r=>!r.deleted&&!KC.isTransfer(r)&&r.counterparty)
+      .map(row=>({row,value:nameAfter(row.counterparty,names)})).filter(item=>item.value!==item.row.counterparty)
+      .map(item=>({row:item.row,patch:{counterparty:item.value}}));
+  }
+  function lockedChanges(records, settings, articles, selection, replace) {
+    return records.filter(row=>row.amount!==0 && key(nameAfter(row.counterparty,settings.names))===selection.key &&
+      (row.amount<0?'expense':'income')===selection.direction && (replace||unclassified(row.article)))
+      .map(row=>({row,article:articleFor(row,settings,articles)})).filter(item=>item.article&&item.article.name!==item.row.article)
+      .map(item=>({row:item.row,patch:{article:item.article.name}}));
+  }
+  function projectHints(row, candidates, records) {
+    const text=key([row.order,row.docNo,row.description].filter(Boolean).join(' '));
+    const related=records.filter(other=>other.id!==row.id && other.date?.slice(0,7)===row.date?.slice(0,7) &&
+      key(other.counterparty)===key(row.counterparty) && row.counterparty);
+    const names=new Set(related.map(item=>item.project));
+    return candidates.filter(name=>key(name).length>=4&&text.includes(key(name))||names.has(name));
+  }
+  const sections=['names','locks','years','reviewed'];
+  const equal=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+  function configDiff(before,after) {
+    return sections.flatMap(section=>[...new Set([...Object.keys(before[section]||{}),...Object.keys(after[section]||{})])]
+      .filter(id=>!equal(before[section]?.[id],after[section]?.[id]))
+      .map(id=>({section,id,before:before[section]?.[id]??null,after:after[section]?.[id]??null})));
+  }
+  function applyConfig(settings,changes) {
+    const next=structuredClone(settings);
+    for (const change of changes) {
+      if (!sections.includes(change.section)) throw new Error('Неизвестный параметр редактора.');
+      const map=next[change.section] ||= {};
+      const current=Object.hasOwn(map,change.id)?map[change.id]:null;
+      if (!equal(current,change.before)) throw new Error('Настройки изменились. Обновите предпросмотр.');
+      if (change.after===null) delete map[change.id];
+      else Object.defineProperty(map,change.id,{value:change.after,writable:true,enumerable:true,configurable:true});
+    }
+    return next;
+  }
+  function buildPackage(draft,records,settings,articles) {
+    const next=structuredClone(settings), original=new Map(records.map(row=>[row.id,row]));
+    const work=new Map(records.map(row=>[row.id,row])), changes=new Map();
+    function patch(row,fields) {
+      const current=work.get(row.id);
+      work.set(row.id,{...current,...fields});
+      changes.set(row.id,{...changes.get(row.id),...fields});
+    }
+    for (const item of draft) {
+      if (item.kind==='names') {
+        const aliases=Object.fromEntries(item.entries);
+        const targets=new Set(item.entries.map(entry=>key(entry[1])));
+        for (const entry of item.entries) {
+          if (targets.has(entry[0])&&key(entry[1])!==entry[0]) throw new Error('Одно имя выбрано итоговым и исходным в разных группах.');
+        }
+        next.names={...next.names,...aliases};
+        targets.forEach(name=>{delete next.names[name];});
+        for (const [lock,article] of Object.entries(next.locks)) {
+          const [name,direction]=JSON.parse(lock), moved=JSON.stringify([key(nameAfter(name,next.names)),direction]);
+          if (moved===lock) continue;
+          if (next.locks[moved]&&next.locks[moved]!==article) throw new Error('У объединяемых имён разные закреплённые статьи.');
+          next.locks[moved]=article;delete next.locks[lock];
+        }
+        canonicalChanges([...work.values()],aliases).forEach(entry=>patch(entry.row,entry.patch));
+        for (const [name,canonical] of item.entries) {
+          Object.defineProperty(next.reviewed,name,{value:true,writable:true,enumerable:true,configurable:true});
+          Object.defineProperty(next.reviewed,key(canonical),{value:true,writable:true,enumerable:true,configurable:true});
+        }
+      } else if (item.kind==='lock'||item.kind==='unlock') {
+        const name=key(nameAfter(item.name,next.names)), lock=JSON.stringify([name,item.direction]);
+        if (item.kind==='unlock') {delete next.locks[lock];continue;}
+        if (!articles.some(a=>a.id===item.article && a.kind===item.direction&&!a.archived&&!a.system)) throw new Error('Закрепляемая статья недоступна.');
+        next.locks[lock]=item.article;
+        Object.defineProperty(next.reviewed,name,{value:true,writable:true,enumerable:true,configurable:true});
+        const rows=yearRows([...work.values()],item.year+'-01-01',item.year+'-12-31');
+        lockedChanges(rows,next,articles,{key:name,direction:item.direction},item.replace).forEach(entry=>patch(entry.row,entry.patch));
+      } else if (item.kind==='projects') next.years[item.year]=item.projects;
+      else if (item.kind==='review') Object.defineProperty(next.reviewed,item.name,{value:true,writable:true,enumerable:true,configurable:true});
+      else if (item.kind==='operation') {
+        const row=work.get(item.record);
+        if (!row || row.deleted || KC.isTransfer(row)) throw new Error('Операция из черновика недоступна.');
+        if (original.get(row.id).updatedAt!==item.base &&
+            !Object.keys(item.fields).every(field=>equal(row[field],item.fields[field]))) throw new Error('Операция из черновика изменилась. Уберите её из правок и откройте заново.');
+        patch(row,item.fields);
+      }
+    }
+    const rows=[...changes].flatMap(([id,fields])=>{
+      const row=original.get(id);
+      const keys=Object.keys(fields).filter(field=>!equal(row[field],fields[field]));
+      return keys.length?[{id,date:row.date,base:row.updatedAt||'',before:Object.fromEntries(keys.map(field=>[field,row[field]??''])),
+        after:Object.fromEntries(keys.map(field=>[field,fields[field]]))}]:[];
+    });
+    return {rows,config:configDiff(settings,next)};
+  }
+  function rollbackPackage(entries,records,settings) {
+    const rows=new Map(records.map(row=>[row.id,row])), operations=new Map(), config=new Map();
+    entries.forEach(entry=>{
+      for (const row of entry.rows) {
+        const value=operations.get(row.id)||{id:row.id,date:row.date,before:{},after:{}};
+        for (const field of Object.keys(row.after)) {
+          if (Object.hasOwn(value.after,field)&&!equal(value.after[field],row.after[field])) throw new Error('Между сохранениями это поле менялось вне редактора.');
+          if (!Object.hasOwn(value.before,field)) value.before[field]=row.after[field];
+          value.after[field]=row.before[field];
+        }
+        operations.set(row.id,value);
+      }
+      for (const setting of entry.config) {
+        const id=JSON.stringify([setting.section,setting.id]), previous=config.get(id);
+        if (previous&&!equal(previous.after,setting.after)) throw new Error('Между сохранениями правило изменилось.');
+        config.set(id,{...setting,before:previous?previous.before:setting.after,after:setting.before});
+      }
+    });
+    const good=[], conflicts=[];
+    for (const item of operations.values()) {
+      const row=rows.get(item.id);
+      if (!row||row.deleted||!Object.keys(item.before).every(field=>equal(row[field]??'',item.before[field]))) conflicts.push(item);
+      else good.push({...item,base:row.updatedAt||''});
+    }
+    const settingsToRestore=[];
+    for (const item of config.values()) {
+      if (!equal(settings[item.section]?.[item.id],item.before)) conflicts.push(item);
+      else if (!equal(item.before,item.after)) settingsToRestore.push(item);
+    }
+    return {rows:good,config:settingsToRestore,conflicts};
+  }
+  window.KCReports={nameAfter,articleFor,unclassified,yearRows,canonicalChanges,lockedChanges,projectHints,buildPackage,applyConfig,rollbackPackage,equal};
+}());
