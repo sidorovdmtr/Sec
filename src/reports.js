@@ -107,6 +107,47 @@
   function calendarDuration(project,bounds) {
     return KC.projectPeriod(project,bounds).days;
   }
+  // Решения по годам сосуществуют с прежними списками years[YYYY].
+  const policyId=name=>'policy:'+name;
+  function reportingYears(records,cards,years) {
+    const bounds=KC.projectOperationBounds(records), legacy=new Map();
+    for (const [year,names] of Object.entries(years)) {
+      if (!/^\d{4}$/.test(year)||!Array.isArray(names)) continue;
+      for (const name of new Set(names)) {
+        if (!legacy.has(name)) legacy.set(name,[]);
+        legacy.get(name).push(year);
+      }
+    }
+    const result=new Map();
+    for (const name of new Set([...Object.keys(cards),...bounds.keys()])) {
+      const dates=KC.projectPeriod(cards[name],bounds.get(name));
+      const span=[dates.first,dates.last,dates.from,dates.to].filter(Boolean).sort();
+      if (!span.length) continue;
+      const prior=legacy.get(name)||[], explicit=years[policyId(name)]||'';
+      const choice=explicit||(prior.length===1?prior[0]:'');
+      const first=span[0].slice(0,4), last=span.at(-1).slice(0,4);
+      const options=new Set([...prior,first,last]);
+      if (choice && choice!=='split') options.add(choice);
+      let longYears=0;
+      for (let y=Number(first);y<=Number(last);y++) {
+        const year=String(y);
+        options.add(year);
+        const start=dates.from>year+'-01-01'?dates.from:year+'-01-01';
+        const end=dates.to<year+'-12-31'?dates.to:year+'-12-31';
+        if (end>=start && KC.diffDays(end,start)+1>90) longYears++;
+      }
+      result.set(name,{name,dates,first,last,years:[...options].sort(),choice,explicit,
+        crossing:options.size>1||!!explicit,recommendSplit:longYears>=2});
+    }
+    return result;
+  }
+  function annualRows(records,year,policies) {
+    return records.filter(row=>{
+      if (!row.project||row.deleted||KC.isOffReport(row)||!KC.validDate(row.date)) return false;
+      const choice=policies.get(row.project)?.choice;
+      return (choice && choice!=='split'?choice:row.date.slice(0,4))===year;
+    });
+  }
   function buildPackage(draft,records,settings,articles,projects={}) {
     const next=structuredClone(settings), original=new Map(records.map(row=>[row.id,row]));
     const work=new Map(records.map(row=>[row.id,row])), changes=new Map();
@@ -143,6 +184,11 @@
         Object.defineProperty(next.reviewed,name,{value:true,writable:true,enumerable:true,configurable:true});
         const rows=yearRows([...work.values()],item.year+'-01-01',item.year+'-12-31');
         lockedChanges(rows,next,articles,{key:name,direction:item.direction},item.replace).forEach(entry=>patch(entry.row,entry.patch));
+      } else if (item.kind==='year-policy') {
+        const id=policyId(item.name);
+        if ((settings.years[id]||'')!==item.base) throw new Error('Решение по году изменилось. Обновите черновик для проекта «'+item.name+'».');
+        if (item.value!=='split'&&!/^\d{4}$/.test(item.value)) throw new Error('Укажите год или разделение.');
+        next.years[id]=item.value;
       } else if (item.kind==='projects') next.years[item.year]=item.projects;
       else if (item.kind==='review') Object.defineProperty(next.reviewed,item.name,{value:true,writable:true,enumerable:true,configurable:true});
       else if (item.kind==='operation') {
@@ -198,5 +244,5 @@
     }
     return {rows:good,config:settingsToRestore,conflicts};
   }
-  window.KCReports={nameAfter,articleFor,unclassified,yearRows,canonicalChanges,lockedChanges,projectHints,buildPackage,applyConfig,rollbackPackage,equal,projectDateSuggestions,updateProjectDates,calendarDuration};
+  window.KCReports={reportingYears,annualRows,policyId,nameAfter,articleFor,unclassified,yearRows,canonicalChanges,lockedChanges,projectHints,buildPackage,applyConfig,rollbackPackage,equal,projectDateSuggestions,updateProjectDates,calendarDuration};
 }());

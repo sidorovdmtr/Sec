@@ -36,7 +36,7 @@ const {chromium}=require('playwright');
   const line=await detail.locator('.report-article').filter({hasText:'Аренда офиса'}).innerText();
   assert.match(line,/263\s139,54\s₽/);
   assert.match(line,/100\s₽/);
-  assert.match(await breakdown.locator('.report-article').filter({hasText:'Демо В'}).innerText(),/55\s+₽\s+Предварительно/);
+  assert.match(await breakdown.locator('.report-article').filter({hasText:'Демо В'}).innerText(),/55\s+₽\s+Прибыль\s+−46\s+₽\s+Предварительно/);
   assert.match(await page.locator('.report-check .pos').innerText(),/0\s+₽/);
   assert.match(await page.locator('.report-check .banner').innerText(),/нераспределённые/);
   const amounts=await breakdown.innerText();
