@@ -27,11 +27,52 @@
       .map(row=>({row,value:nameAfter(row.counterparty,names)})).filter(item=>item.value!==item.row.counterparty)
       .map(item=>({row:item.row,patch:{counterparty:item.value}}));
   }
-  function lockedChanges(records, settings, articles, selection, replace) {
-    return records.filter(row=>row.amount!==0 && key(nameAfter(row.counterparty,settings.names))===selection.key &&
-      (row.amount<0?'expense':'income')===selection.direction && (replace||unclassified(row.article)))
-      .map(row=>({row,article:articleFor(row,settings,articles)})).filter(item=>item.article&&item.article.name!==item.row.article)
-      .map(item=>({row:item.row,patch:{article:item.article.name}}));
+  function lockedChanges(records, settings, articles, selection) {
+    return records.flatMap(row=>{
+      if (row.deleted||KC.isTransfer(row)||!row.amount||!unclassified(row.article)) return [];
+      const name=key(nameAfter(row.counterparty,settings.names));
+      if (!name||selection && !selection.has(JSON.stringify([name,row.amount<0?'expense':'income']))) return [];
+      const article=articleFor(row,settings,articles);
+      return article ? [{row,patch:{article:article.name}}] : [];
+    });
+  }
+  function projectMatches(records,name,card,settings,pending) {
+    const linked=records.filter(r=>r.project===name&&!r.deleted&&!KC.isTransfer(r)&&KC.validDate(r.date));
+    const period=KC.projectPeriod(card,KC.projectOperationBounds(linked).get(name));
+    const party=r=>key(nameAfter(r.counterparty,settings.names));
+    const parties=new Map(), dates=new Set(), orders=new Set();
+    for (const r of linked) {
+      const cp=party(r);
+      if (cp) {
+        if (!parties.has(cp)) parties.set(cp,[]);
+        parties.get(cp).push(r);
+      }
+      dates.add(r.date);
+      if (key(r.order)) orders.add(key(r.order));
+    }
+    const normalize=s=>key(s).replace(/[^а-яёa-z0-9]+/gi,' ').trim();
+    const title=normalize(name);
+    for (const number of name.match(/\d{3,}/g)||[]) orders.add(number);
+    const nearby=new Set();
+    for (const date of dates) for (let d=-5;d<=5;d++) nearby.add(Date.parse(date)+d*86400000);
+    return records.flatMap(row=>{
+      if (row.project||row.deleted||KC.isTransfer(row)||!row.amount||pending.has(row.id)||!KC.validDate(row.date)) return [];
+      const reasons=[];
+      let score=0;
+      function add(label,points) { reasons.push(label);score+=points; }
+      const text=' '+normalize([row.order,row.docNo,row.description,row.comment,row.purpose].join(' '))+' ';
+      if (title.length>=3&&text.includes(' '+title+' ')) add('Название проекта',5);
+      if (orders.has(key(row.order))||[...orders].some(n=>n.length>=3&&text.includes(' '+normalize(n)+' '))) add('Номер заказа',5);
+      const similar=parties.get(party(row));
+      if (!score&&!similar) return [];
+      if (period.valid&&row.date>=period.from&&row.date<=period.to) add('В период проекта',1);
+      if (similar) {
+        add('Тот же контрагент',2);
+        if (similar.some(r=>r.amount===row.amount||r.amount*row.amount>0&&!unclassified(row.article)&&r.article===row.article)) add('Похожая операция',2);
+      }
+      if (nearby.has(Date.parse(row.date))) add('До 5 дней от платежа',2);
+      return score>=3?[{row,reasons,score}]:[];
+    }).sort((a,b)=>b.score-a.score||b.row.date.localeCompare(a.row.date));
   }
   function projectHints(row, candidates, records) {
     const text=key([row.order,row.docNo,row.description].filter(Boolean).join(' '));
@@ -156,6 +197,7 @@
       work.set(row.id,{...current,...fields});
       changes.set(row.id,{...changes.get(row.id),...fields});
     }
+    const fill=new Set(), all=draft.some(item=>item.kind==='fill');
     for (const item of draft) {
       if (item.kind==='names') {
         const aliases=Object.fromEntries(item.entries);
@@ -182,8 +224,12 @@
         if (!articles.some(a=>a.id===item.article && a.kind===item.direction&&!a.archived&&!a.system)) throw new Error('Закрепляемая статья недоступна.');
         next.locks[lock]=item.article;
         Object.defineProperty(next.reviewed,name,{value:true,writable:true,enumerable:true,configurable:true});
-        const rows=yearRows([...work.values()],item.year+'-01-01',item.year+'-12-31');
-        lockedChanges(rows,next,articles,{key:name,direction:item.direction},item.replace).forEach(entry=>patch(entry.row,entry.patch));
+        fill.add(lock);
+      } else if (item.kind==='match') {
+        const row=work.get(item.record);
+        if (!row||row.deleted||row.project||KC.isTransfer(row)||row.updatedAt!==item.base||KC.projectInTrash(projects[item.project]))
+          throw new Error('Операция или проект изменились. Повторите подбор.');
+        patch(row,{project:item.project});
       } else if (item.kind==='year-policy') {
         const id=policyId(item.name);
         if ((settings.years[id]||'')!==item.base) throw new Error('Решение по году изменилось. Обновите черновик для проекта «'+item.name+'».');
@@ -199,6 +245,7 @@
         patch(row,item.fields);
       }
     }
+    if (all||fill.size) lockedChanges([...work.values()],next,articles,all?null:fill).forEach(entry=>patch(entry.row,entry.patch));
     const rows=[...changes].flatMap(([id,fields])=>{
       const row=original.get(id);
       const keys=Object.keys(fields).filter(field=>!equal(row[field],fields[field]));
@@ -244,5 +291,5 @@
     }
     return {rows:good,config:settingsToRestore,conflicts};
   }
-  window.KCReports={reportingYears,annualRows,policyId,nameAfter,articleFor,unclassified,yearRows,canonicalChanges,lockedChanges,projectHints,buildPackage,applyConfig,rollbackPackage,equal,projectDateSuggestions,updateProjectDates,calendarDuration};
+  window.KCReports={projectMatches,reportingYears,annualRows,policyId,nameAfter,articleFor,unclassified,yearRows,canonicalChanges,lockedChanges,projectHints,buildPackage,applyConfig,rollbackPackage,equal,projectDateSuggestions,updateProjectDates,calendarDuration};
 }());

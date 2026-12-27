@@ -150,7 +150,7 @@
       contactPage.rows=[];contactPage.draft=null;contactPage.before=null;contactPage.mode='';contactImport=null;
       clearTimeout(Remote.timer);
       if (reportWatch) reportWatch();
-      reportWatch=null;reportSettings=emptyReportSettings();report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
+      reportWatch=null;report.lockNames.clear();report.matchProject='';report.savedList=null;reportSettings=emptyReportSettings();report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
       if (estimateWatch) estimateWatch.stop();
       estimateWatch = null;
       projectEstimates.clear();
@@ -931,7 +931,7 @@
       h += '<div class="field"><label for="f-amount">Сумма</label><input id="f-amount" class="input big ' + (f.type === 'expense' ? 'neg' : 'pos') + '" type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0" value="' + esc(f.amount) + '"' + lock + '></div>' +
         '<div class="field"><label>Со счёта</label>' + walletBtns(f.wallet, 'wallet') + '</div>' +
         '<div class="field"><label for="f-cp">Контрагент</label><input id="f-cp" class="input" type="text" enterkeyhint="next" autocomplete="off" value="' + esc(f.counterparty) + '"><div class="sug" id="sug-f-cp"></div>' + contactPickButton('operation',null,f.contactId || operationContact(f.counterparty)?.id) + '</div>' +
-        '<div class="field"><label for="f-art">Статья</label><input id="f-art" class="input ' + (f.artSuggested ? 'suggested' : '') + '" type="text" enterkeyhint="next" autocomplete="off" placeholder="Выберите из списка" value="' + esc(f.article) + '"><div class="sug" id="sug-f-art"></div><div class="tiny" id="arthint" style="color:var(--warntx)">' + (!S.meta.articles.filter(function (x) { return !x.system && !x.archived; }).length ? 'Справочник статей пуст: добавьте статьи в Настройках. ' : '') + (f.artSuggested ? 'Подставлена по истории контрагента. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '') + '</div></div>' +
+        '<div class="field"><label for="f-art">Статья</label><input id="f-art" class="input ' + (f.artSuggested ? 'suggested' : '') + '" type="text" enterkeyhint="next" autocomplete="off" placeholder="Выберите из списка" value="' + esc(f.article) + '"><div class="sug" id="sug-f-art"></div><div class="tiny" id="arthint" style="color:var(--warntx)">' + (!S.meta.articles.filter(function (x) { return !x.system && !x.archived; }).length ? 'Справочник статей пуст: добавьте статьи в Настройках. ' : '') + (f.artSuggested ? 'Предложена по контрагенту. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '') + '</div></div>' +
         '<div class="field"><label for="f-proj">Проект</label><input id="f-proj" class="input" type="text" enterkeyhint="next" autocomplete="off" placeholder="Поиск по буквам" value="' + esc(f.project) + '"><div class="sug" id="sug-f-proj"></div></div>' +
         '<div class="field"><label for="f-desc">Описание</label><input id="f-desc" class="input" type="text" enterkeyhint="done" autocomplete="off" placeholder="Что оплатили" value="' + esc(f.description) + '"></div>' +
         '<div class="field"><label for="f-date">Когда</label><input id="f-date" class="input" type="date" value="' + esc(f.date) + '"' + lock + '></div>';
@@ -979,7 +979,7 @@
   function refreshArt() {
     var f = S.form, inp = $('#f-art'), hint = $('#arthint'); if (!inp) return;
     inp.classList.toggle('suggested', f.artSuggested);
-    if (hint) hint.innerHTML = f.artSuggested ? 'Подставлена по истории контрагента. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '';
+    if (hint) hint.innerHTML = f.artSuggested ? 'Предложена по контрагенту. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '';
   }
   function nextFocus(id) {
     var f = S.form, order = f.type === 'transfer' ? ['f-amount', 'f-desc'] : ORDER, i = order.indexOf(id);
@@ -1043,6 +1043,10 @@
     var signed = (isNaN(amt) ? 0 : Math.abs(amt)) * (f.type === 'expense' ? -1 : 1);
     errs = KC.validate({ wallet: f.wallet, amount: signed, date: f.date });
     if (errs.length) { f.errors = errs; return renderErrs(); }
+    if (f.artSuggested && KCReports.articleFor({counterparty:f.counterparty,amount:signed},reportSettings,S.meta.articles)?.name===f.article) {
+      if (!confirm('Применить закреплённую статью «'+f.article+'»?')) return;
+      f.artSuggested=false;
+    }
     var pj = f.project.trim(), canon = pj ? KC.findProjectName(S.records, S.meta.projects, pj) : null, canonNote = canon && canon !== pj ? canon : '';
     if (canonNote) pj = canonNote;
     var contactId=f.contactId||operationContact(f.counterparty)?.id||'';
@@ -3491,7 +3495,7 @@
 
   function emptyReportSettings() {return {names:{},locks:{},years:{},reviewed:{}};}
   var reportSettings=emptyReportSettings(), reportWatch=null;
-  var report={year:'2026',period:'all',page:0,workspace:'editor',tab:'rules',filter:'all',query:'',lockName:'',kind:'expense',article:'',error:'',notice:'',busy:false};
+  var report={year:'2026',period:'all',page:0,workspace:'editor',tab:'rules',filter:'all',query:'',lockNames:new Set(),matchProject:'',kind:'expense',article:'',error:'',notice:'',busy:false};
   function canUseReports() {return !CFG.firebase || teamOwner()&&Remote.ready;}
   function reportRef() {return Remote.fs.doc(Remote.db,'kubcrafter_report_settings',S.mode);}
   function normalizeReports(value) {return Object.assign(emptyReportSettings(),value||{});}
@@ -3518,17 +3522,22 @@
     if (!lsSet(reportDraftKey(),JSON.stringify(value))) throw new Error('Не удалось сохранить черновик на устройстве.');
     idbFlush();
   }
-  function stageReportItem(item) {
+  function stageReportItem(item) {stageReportItems([item]);}
+  function stageReportItems(items) {
     var draft=reportDraft();
-    item.id=KC.uid();
-    if (item.kind==='lock'||item.kind==='unlock') {
-      draft.items=draft.items.filter(function (previous) {return !(['lock','unlock'].includes(previous.kind)&&previous.name===item.name&&previous.direction===item.direction);});
+    for (const item of items) {
+      if (item.kind==='fill') draft.items=draft.items.filter(previous=>previous.kind!=='fill');
+      item.id=KC.uid();
+      if (item.kind==='lock'||item.kind==='unlock') {
+        draft.items=draft.items.filter(function (previous) {return !(['lock','unlock'].includes(previous.kind)&&previous.name===item.name&&previous.direction===item.direction);});
+      }
+      if (item.kind==='year-policy') draft.items=draft.items.filter(previous=>previous.kind!=='year-policy'||previous.name!==item.name);
+      if (item.kind==='projects') draft.items=draft.items.filter(function (previous) {return previous.kind!=='projects'||previous.year!==item.year;});
+      if (item.kind==='operation') draft.items=draft.items.filter(function (previous) {return !['operation','match'].includes(previous.kind)||previous.record!==item.record;});
+      if (item.kind==='review') draft.items=draft.items.filter(function (previous) {return previous.kind!=='review'||previous.name!==item.name;});
+      draft.items.push(item);
     }
-    if (item.kind==='year-policy') draft.items=draft.items.filter(previous=>previous.kind!=='year-policy'||previous.name!==item.name);
-    if (item.kind==='projects') draft.items=draft.items.filter(function (previous) {return previous.kind!=='projects'||previous.year!==item.year;});
-    if (item.kind==='operation') draft.items=draft.items.filter(function (previous) {return previous.kind!=='operation'||previous.record!==item.record;});
-    if (item.kind==='review') draft.items=draft.items.filter(function (previous) {return previous.kind!=='review'||previous.name!==item.name;});
-    draft.items.push(item);storeReportDraft(draft);
+    storeReportDraft(draft);
     report.notice='Правки добавлены в черновик.';
   }
   function reportJournalRef() {return Remote.fs.collection(reportRef(),'journal');}
@@ -3556,6 +3565,9 @@
     var source=await Promise.all([reportSource(),freshlyReadReportSettings()]);
     if (scope!==reportDraftKey()||!canUseReports()) throw new Error('База или аккаунт изменились.');
     var plan=KCReports.buildPackage(draft.items,source[0],source[1],S.meta.articles,S.meta.projects);
+    if (draft.items.some(item=>['lock','fill'].includes(item.kind))) {
+      plan.rulesBase={names:source[1].names,locks:source[1].locks};
+    }
     report.preview=Object.assign(plan,{id:KC.uid(),scope:scope,page:0,label:'Сохранение правок',items:draft.items.map(function (item) {return item.id;})});
   }
   async function previewReportRollback(id,after) {
@@ -3617,6 +3629,9 @@
               cloudProjects[pair[0]]=pair[1];
             });
             if (stateRef) tx.set(stateRef,{projects:KC.projectsToList(cloudProjects)},{merge:true});
+            if (plan.rulesBase && Object.entries(plan.rulesBase).some(([field,base])=>
+              Object.keys({...base,...settings[field]}).some(id=>base[id]!==settings[field][id])))
+              throw new Error('Правила контрагентов изменились. Повторите предпросмотр.');
             KCReports.applyConfig(settings,plan.config);
             assertRows(latest);
             var next=KCReports.applyConfig(settings,config);
@@ -3657,6 +3672,8 @@
       storeReportDraft(draft);
     }
     report.notice='Сохранено операций: '+done+'.'+(projectsDone?' Обновлено проектов: '+projectsDone+'.':'')+' Изменения записаны в журнал.';
+    report.savedList=plan.rows.some(r=>r.after.article&&r.kind!=='project')&&!plan.rollbackOf ?
+      {...plan,readOnly:true,page:0,label:'Сохранённые изменения'} : null;
     report.preview=null;
     await loadReportJournal();
   }
@@ -3675,7 +3692,7 @@
   function renderReportPreview() {
     var plan=report.preview, first=plan.page*25, total=plan.rows.length+plan.config.length;
     var lines=plan.rows.map(function (row) {
-      return '<div class="report-article"><b>'+esc(row.kind==='project'?row.id:ruDate(row.date)+' · '+(byId(row.id)?.counterparty||row.before.counterparty||'Операция'))+'</b>'+
+      return '<div class="report-article"><b>'+esc(row.kind==='project'?row.id:ruDateFull(row.date)+' · '+(byId(row.id)?.counterparty||row.before.counterparty||'Операция'))+'</b>'+
         Object.keys(row.after).filter(function (field) {return field!=='dueFromOperations';}).map(function (field) {
           return '<small>'+esc(reportChangeLabel(field))+': '+esc(reportChangeValue(field,row.before[field]))+' → '+esc(reportChangeValue(field,row.after[field]))+'</small>';
         }).join('')+'</div>';
@@ -3787,27 +3804,47 @@
 
   }
   function reportLockControls() {
-    var rows=KCReports.yearRows(S.records,...reportYearRange()), names=new Map();
-    rows.forEach(function (r) {
-      var cp=KCReports.nameAfter(r.counterparty,reportSettings.names);
+    const names=new Map(), articles=S.meta.articles.filter(a=>!a.archived&&!a.system&&a.kind===report.kind);
+    for (const r of S.records) {
+      if (r.deleted||KC.isTransfer(r)) continue;
+      const cp=KCReports.nameAfter(r.counterparty,reportSettings.names);
       if (cp) names.set(KCContacts.nameKey(cp),cp);
-    });
-    Object.keys(reportSettings.locks).forEach(function (entry) {
-      var name=JSON.parse(entry)[0];
-      if (!names.has(name)) names.set(name,name);
-    });
-    var selected=reportLock();
-    var articles=S.meta.articles.filter(function (a) {return !a.archived&&!a.system&&a.kind===report.kind;});
+    }
+    for (const id of Object.keys(reportSettings.locks)) {
+      const [name,direction]=JSON.parse(id);
+      if (direction===report.kind&&!names.has(name)) names.set(name,name);
+    }
+    const list=[...names].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([name,label])=>{
+      const lock=reportSettings.locks[JSON.stringify([name,report.kind])];
+      const current=S.meta.articles.find(a=>a.id===lock);
+      return '<label class="row gap8"><input type="checkbox" data-lock-name value="'+esc(name)+'"'+
+        (report.lockNames.has(name)?' checked':'')+'>'+esc(label)+(current?' · 🔒 '+esc(current.name):'')+'</label>';
+    }).join('');
     return '<section class="glass report-panel"><h3>Правила статей</h3><div class="report-form">'+
-      '<label>Контрагент<select class="input" data-report-field="lockName">'+reportOptions([['','Выберите контрагента']].concat([...names].sort(function (a,b) {return a[1].localeCompare(b[1],'ru');})),report.lockName)+'</select></label>'+
       '<label>Вид операции<select class="input" data-report-field="kind">'+reportOptions([['expense','Расход'],['income','Приход']],report.kind)+'</select></label>'+
-      '<label>Статья<select class="input" data-report-field="article">'+reportOptions([['','Выберите статью']].concat(articles.map(function (a) {return [a.id,a.name];})),report.article||selected)+'</select></label>'+
-      '</div><div class="row gap8 wrap"><button class="btn main" data-act="report-lock">🔒 Закрепить статью</button>'+
-      (selected?'<button class="btn" data-act="report-unlock">Снять закрепление</button>':'')+'</div>'+
-      '<label class="row gap8"><input type="checkbox" id="report-replace"'+(report.replace?' checked':'')+'>Заменить также уже назначенные статьи в '+esc(report.year)+' году</label>'+
-      '<p class="small mu">Закрепление действует для новых операций и выписок. Исторический пересчёт применяется к выбранному году.</p></section>';
+      '<label>Статья<select class="input" data-report-field="article">'+reportOptions([['','Выберите статью']].concat(articles.map(a=>[a.id,a.name])),report.article)+'</select></label></div>'+
+      '<input class="input" type="search" id="lock-search" placeholder="Поиск контрагента">'+
+      '<div style="max-height:32vh;overflow:auto" class="report-panel">'+list+'</div>'+
+      '<div class="row gap8 wrap"><button class="btn main" data-act="report-lock">Зафиксировать статью</button>'+
+      '<button class="btn" data-act="report-unlock">Снять закрепление</button></div>'+
+      '<p class="small mu">После подтверждения заполнятся только пустые статьи за все годы. Для выписок правило действует автоматически, при ручном вводе потребуется подтверждение.</p>'+
+      '<button class="btn" data-act="report-fill">Заполнить пустые статьи по всем правилам</button></section>';
   }
-  function reportLock() {return reportSettings.locks[JSON.stringify([report.lockName,report.kind])]||'';}
+  function reportMatches() {
+    const pending=new Set(reportDraft().items.map(i=>i.record).filter(Boolean));
+    return KCReports.projectMatches(S.records,report.matchProject,S.meta.projects[report.matchProject],reportSettings,pending);
+  }
+  function matchPanel(projects) {
+    const name=report.matchProject;
+    const matches=name?reportMatches():[];
+    return '<section class="glass report-panel"><h3>Подбор операций</h3><label>Проект<select class="input" data-report-field="matchProject">'+
+      reportOptions([['','Выберите проект'],...projects.names.map(n=>[n,n])],name)+'</select></label>'+
+      (name?'<p class="small mu">Без проекта за все годы · '+matches.length+'. Проверьте совпадения перед добавлением.</p>'+
+        matches.map(({row,reasons})=>'<label class="report-article"><b><input type="checkbox" data-match-id value="'+esc(row.id)+'"> '+
+          esc(ruDateFull(row.date)+' · '+money(row.amount)+' · '+(row.counterparty||'Без контрагента'))+'</b><small>'+
+          esc([row.order,row.description,row.article].filter(Boolean).join(' · '))+'</small><small>'+esc(reasons.join(' · '))+'</small></label>').join('')+
+        (matches.length?'<button class="btn main" data-act="report-match">Добавить выбранные в черновик</button>':''):'')+'</section>';
+  }
   function reportOperationList(rows, projects) {
     var q=KCContacts.nameKey(report.query), filtered=rows.filter(function (row) {
       return (report.filter==='all'||report.filter==='article'&&KCReports.unclassified(row.article)||report.filter==='project'&&!row.project||
@@ -4027,6 +4064,8 @@
     if (!canUseReports()) return title+'<p class="mu">Отчёты доступны владельцу.</p>';
     var messages=(report.error?'<div class="banner warn" role="alert">'+esc(report.error)+'</div>':'')+
       (report.notice?'<div class="banner info" role="status">'+esc(report.notice)+'</div>':'');
+    if (report.savedList?.scope===reportDraftKey()&&!report.preview&&report.notice)
+      messages+='<button class="btn" data-act="report-saved-list">Показать список изменений · '+report.savedList.rows.length+'</button>';
     if (report.busy) return title+messages+'<p role="status">Обрабатываем данные…</p>';
     if (report.preview) return title+messages+renderReportPreview();
     if (report.dateReview) return title+messages+renderProjectDateReview();
@@ -4037,7 +4076,7 @@
     S.records.forEach(function (r) {if (r.date) years.add(r.date.slice(0,4));});
     var rows=KCReports.yearRows(S.records,...reportRange()), projects=reportsProjectData();
     projects.policies.forEach(p=>p.years.forEach(y=>years.add(y)));
-    var tabs=[['rules','Контрагенты и статьи'],['projects','Проекты'],['crossing','Переходящие проекты'],['operations','Операции']];
+    var tabs=[['rules','Контрагенты и статьи'],['projects','Проекты'],['crossing','Переходящие проекты'],['match','Подбор операций'],['operations','Операции']];
     var views='<div class="wsel" role="group" aria-label="Раздел отчётов">'+
       [['editor','Редактор базы'],['reader','Отчёты']].map(function (pair) {
         return '<button class="chip'+(report.workspace===pair[0]?' on':'')+'" data-act="report-workspace" data-v="'+pair[0]+'">'+pair[1]+'</button>';
@@ -4050,6 +4089,7 @@
       }).join('')+'</div>':'');
     if (report.workspace==='reader') return head+reportReader(rows,projects);
     head+='<div><button class="btn main" data-act="report-names">Объединить контрагентов</button></div>'+reportDraftPanel();
+    if (report.tab==='match') return head+matchPanel(projects)+reportHistoryPanel();
     if (report.tab==='rules') return head+
       reportLockControls()+reportQueuePanel()+reportHistoryPanel();
     if (report.tab==='crossing') return head+crossingPanel(projects.policies)+reportHistoryPanel();
@@ -4125,11 +4165,14 @@
     if (action==='report-queue') {report.queue=button.dataset.v;report.queuePage=0;return render();}
     if (action==='report-queue-page') {report.queuePage=(report.queuePage||0)+Number(button.dataset.delta);return render();}
     if (action==='report-select-counterparty') {
-      report.lockName=button.dataset.v;report.article='';render();
-      $('[data-report-field="lockName"]')?.scrollIntoView({block:'center'});
+      report.lockNames.add(button.dataset.v);render();
+      Array.from(document.querySelectorAll('[data-lock-name]')).find(el=>el.value===button.dataset.v)?.scrollIntoView({block:'center'});
       return;
     }
     if (action==='report-dates-close') {report.dateReview=null;return render();}
+    if (action==='report-saved-list'&&report.savedList?.scope===reportDraftKey()) {
+      report.preview=report.savedList;return render();
+    }
     if (action==='report-preview-close') {report.preview=null;report.error='';return render();}
     if (action==='report-preview-page') {report.preview.page+=Number(button.dataset.delta);return render();}
     if (action==='report-operation-open') {report.operation=button.dataset.id;return render();}
@@ -4139,6 +4182,7 @@
       if (entry) report.preview=Object.assign({},entry,{page:0,readOnly:true});
       return render();
     }
+    const picked=new Set(Array.from(document.querySelectorAll('[data-match-id]:checked'),el=>el.value));
     var article=$('[data-report-field="article"]')?.value;
     var selected=[...document.querySelectorAll('[data-report-project]:checked:not(:disabled)')].map(function (box) {return box.value;});
     var operation=report.operation?{
@@ -4146,7 +4190,7 @@
       article:$('#report-operation-article')?.value||'',
       project:$('#report-operation-project')?.value||''
     }:null;
-    report.busy=true;report.error='';report.notice='';render();
+    report.busy=true;report.error='';report.notice='';report.savedList=null;render();
     try {
       if (action==='report-dates-review') {
         var year=report.year, scope=reportDraftKey();
@@ -4211,12 +4255,21 @@
         stageReportItem({kind:'review',label:'Проверено · '+button.dataset.v,name:button.dataset.v});
         report.queuePage=0;
       } else if (action==='report-lock'||action==='report-unlock') {
-        if (!report.lockName||action==='report-lock'&&!article) throw new Error('Выберите контрагента и статью.');
-        var label=(action==='report-lock'?'Закрепить статью':'Снять закрепление')+' · '+report.lockName;
-        if (article&&action==='report-lock') label+=' → '+(S.meta.articles.find(function (item) {return item.id===article;})?.name||'');
-        stageReportItem({kind:action==='report-lock'?'lock':'unlock',label:label,name:report.lockName,direction:report.kind,
-          article:article,year:report.year,replace:!!report.replace});
-        report.queuePage=0;
+        const lock=action==='report-lock';
+        if (!report.lockNames.size||lock&&!article) throw new Error('Проверьте выбор контрагентов и статьи.');
+        const title=S.meta.articles.find(a=>a.id===article)?.name;
+        stageReportItems([...report.lockNames].map(name=>({kind:lock?'lock':'unlock',name,direction:report.kind,article,
+          label:(lock?'Закрепить · '+title:'Снять закрепление')+' · '+name})));
+        report.lockNames.clear();
+      } else if (action==='report-fill') {
+        stageReportItem({kind:'fill',label:'Заполнить пустые статьи по всем правилам · все годы'});
+      } else if (action==='report-match') {
+        const items=reportMatches().filter(({row})=>picked.has(row.id)).map(({row})=>({
+          kind:'match',record:row.id,base:row.updatedAt,project:report.matchProject,
+          label:ruDateFull(row.date)+' · '+money(row.amount)+' → '+report.matchProject
+        }));
+        if (!items.length) throw new Error('Отметьте операции для привязки.');
+        stageReportItems(items);
       } else if (action==='report-operation-stage'&&operation&&report.operation) {
         var row=byId(report.operation);
         if (!row) throw new Error('Операция недоступна.');
@@ -4250,7 +4303,6 @@
       if (!entries.length) throw new Error('Нет имён для сохранения.');
       stageReportItem({kind:'names',label:'Сверка имён · '+[...new Set(entries.map(function (entry) {return entry[1];}))].slice(0,4).join(', '),entries:entries});
       plan.groups=plan.groups.filter(function (group) {return !groups.includes(group);});
-      plan.page=0;
       saveReportReview();
       if (!plan.groups.length) contactImport=null;
       report.error='';
@@ -4319,8 +4371,11 @@
     var plan=contactImport, size=20, first=plan.page*size, isReport=plan.purpose==='reports';
     var query=KCContacts.nameKey(plan.query);
     var displayed=plan.groups.map(function (group,index) {return {group:group,index:index};}).filter(function (entry) {
+      if (plan.duplicatesOnly&&entry.group.rows.filter(row=>!row.excluded).length<2) return false;
       return !query || entry.group.rows.some(function (row) {return row.key.includes(query)||KCContacts.nameKey(row.edited).includes(query);});
     });
+    plan.page=Math.max(0,Math.min(plan.page,Math.ceil(displayed.length/size)-1));
+    first=plan.page*size;
     var cards=displayed.slice(first,first+size).map(function (entry) {
       var index=entry.index, group=entry.group, groupAttr='data-group="'+index+'"';
       var candidates=group.rows.filter(function (row) {return !row.excluded;});
@@ -4349,6 +4404,7 @@
       return sum+group.rows.filter(function (row) {return row.selected&&!row.excluded;}).length;
     },0);
     return (isReport?'<h2>Объединение контрагентов</h2><p class="small mu">Выберите варианты названия и итоговое имя. После сохранения черновика замена применяется к операциям за все годы.</p>'+
+      '<button class="btn" data-act="contact-import-duplicates">'+(plan.duplicatesOnly?'Показать всех':'Показать вероятные дубли')+'</button>'+
       '<label>Поиск по названию<input class="input" type="search" id="report-merge-search" value="'+esc(plan.query||'')+'"></label>':'')+'<div class="row gap8 wrap"><button class="btn" data-act="contact-import-cancel">Отмена</button>'+
       '<button class="btn" data-act="contact-import-combine">Объединить выбранные'+(isReport?'<span id="report-merge-count"> · '+selected+'</span>':'')+'</button>'+
       '<button class="btn main" data-act="contact-import-confirm">'+(plan.purpose==='reports'?'Проверенные группы в черновик':'Подтвердить импорт')+'</button></div>'+
@@ -4365,6 +4421,9 @@
     if (action==='contact-import-stage'&&contactImport?.purpose==='reports') return stageReportNames(Number(button.dataset.group));
     if (!contactImport || contactPage.importing) return;
     var groups=contactImport.groups, group=groups[Number(button.dataset.group)];
+    if (action==='contact-import-duplicates') {
+      contactImport.duplicatesOnly=!contactImport.duplicatesOnly;contactImport.page=0;
+    }
     if (action==='contact-import-page') contactImport.page+=Number(button.dataset.delta);
     if (action==='contact-import-exclude') {
       var row=group.rows[Number(button.dataset.row)];
@@ -4382,7 +4441,12 @@
       groups.forEach(function (item) {item.rows=item.rows.filter(function (entry) {return !rows.includes(entry);});});
       contactImport.groups=[{rows:rows,name:rows[0].edited,target:(rows.find(function (entry) {return entry.target;})||{}).target||'',merge:true,reviewed:true}]
         .concat(groups.filter(function (item) {return item.rows.length;}));
-      contactImport.page=0;
+      if (contactImport.purpose==='reports') {
+        const merged=contactImport.groups.shift();
+        const visible=contactImport.groups.filter(g=>!contactImport.duplicatesOnly||g.rows.filter(r=>!r.excluded).length>1);
+        const anchor=visible[contactImport.page*20];
+        contactImport.groups.splice(anchor?contactImport.groups.indexOf(anchor):contactImport.groups.length,0,merged);
+      } else contactImport.page=0;
     }
     contactPage.error='';
     if (action==='contact-import-combine' && contactImport.purpose==='reports') contactImport.query='';
@@ -4950,7 +5014,7 @@
       var to = S.mode === 'test' ? 'prod' : 'test';
       if (to === 'prod' && !confirm('Перейти на РАБОЧУЮ базу? Все записи будут настоящими.')) return;
       closeContactPicker();
-      contactPage.rows=[];contactPage.mode='';contactPage.error='';contactImport=null;report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
+      contactPage.rows=[];contactPage.mode='';contactPage.error='';contactImport=null;report.lockNames.clear();report.matchProject='';report.savedList=null;report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
       lsSet('kc.mode', to); load(); watchReports(); render();
       if (Remote.ready) syncNow(); else remoteInit();
       return;
@@ -4980,11 +5044,23 @@
     }
     var facet=e.target.dataset.reportFacet;
     if (facet) {reportFilters[facet]=e.target.value;return render();}
+    if (e.target.matches('[data-lock-name]')) {
+      if (e.target.checked) report.lockNames.add(e.target.value);
+      else report.lockNames.delete(e.target.value);
+      return;
+    }
+    if (e.target.id==='lock-search') {
+      const query=KCContacts.nameKey(e.target.value);
+      document.querySelectorAll('[data-lock-name]').forEach(box=>{
+        box.parentElement.style.display=box.value.includes(query)?'':'none';
+      });
+      return;
+    }
     var reportField=e.target.dataset.reportField;
     if (reportField) {
       report[reportField]=e.target.value;
       if (reportField==='article') return;
-      if (reportField==='lockName'||reportField==='kind') report.article='';
+      if (reportField==='kind') {report.article='';report.lockNames.clear();}
       if (['year','period','filter','query'].includes(reportField)) report.page=0;
       render();
       if (reportField==='queueSearch') {report.queuePage=0;}
@@ -4993,7 +5069,7 @@
       }
       return;
     }
-    if (e.target.id==='report-replace') {report.replace=e.target.checked;return;}
+
     var field=e.target.dataset.contactImport;
     if (field && contactImport) {
       var group=contactImport.groups[Number(e.target.dataset.group)];
