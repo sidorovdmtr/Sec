@@ -81,7 +81,7 @@
     const names=new Set(related.map(item=>item.project));
     return candidates.filter(name=>key(name).length>=4&&text.includes(key(name))||names.has(name));
   }
-  const sections=['names','locks','years','reviewed'];
+  const sections=['names','locks','years','reviewed','management'];
   const equal=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
   function configDiff(before,after) {
     return sections.flatMap(section=>[...new Set([...Object.keys(before[section]||{}),...Object.keys(after[section]||{})])]
@@ -199,7 +199,12 @@
     }
     const fill=new Set(), all=draft.some(item=>item.kind==='fill');
     for (const item of draft) {
-      if (item.kind==='names') {
+      if (item.kind==='management') {
+        next.management ||= {};
+        if (!equal(next.management[item.field],item.base)) throw new Error('Настройки учёта изменились. Обновите черновик.');
+        if (item.value===null) delete next.management[item.field];
+        else next.management[item.field]=item.value;
+      } else if (item.kind==='names') {
         const aliases=Object.fromEntries(item.entries);
         const targets=new Set(item.entries.map(entry=>key(entry[1])));
         for (const entry of item.entries) {

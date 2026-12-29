@@ -150,7 +150,7 @@
       contactPage.rows=[];contactPage.draft=null;contactPage.before=null;contactPage.mode='';contactImport=null;
       clearTimeout(Remote.timer);
       if (reportWatch) reportWatch();
-      reportWatch=null;report.lockNames.clear();report.matchProject='';report.savedList=null;reportSettings=emptyReportSettings();report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
+      settingsGeneration++;report.findOp='';reportWatch=null;report.lockNames.clear();report.matchProject='';report.savedList=null;reportSettings=emptyReportSettings();report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
       if (estimateWatch) estimateWatch.stop();
       estimateWatch = null;
       projectEstimates.clear();
@@ -576,8 +576,8 @@
     var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between"><div class="bold" style="font-size:15px">Финансовый анализ проектов</div><button type="button" class="btn" data-act="anToggle" aria-expanded="' + (open ? 'true' : 'false') + '" style="min-height:36px;padding:0 14px">' + (open ? 'Свернуть' : 'Развернуть') + '</button></div>';
     if (!open) return head + '<div class="tiny mu">Только закрытые проекты. Свёрнуто, чтобы не мешать в работе.</div></div>';
     var p = S.anPeriod, range = p.mode === 'custom' ? { from: p.from, to: p.to } : KC.periodRange(p.mode);
-    var res = KC.closedProjectsAnalysis(KC.liveProjects(S.records,S.meta.projects), range.from, range.to), t = res.total;
-    var openCount = 0; KC.projectStats(S.records).list.forEach(function (m) { var pm = S.meta.projects[m.project || '']; if (m.project && !KC.projectInTrash(pm) && !(pm && pm.status === 'done')) openCount++; });
+    var res = KC.closedProjectsAnalysis(KC.liveProjects(managedOps(),S.meta.projects), range.from, range.to), t = res.total;
+    var openCount = 0; KC.projectStats(managedOps()).list.forEach(function (m) { var pm = S.meta.projects[m.project || '']; if (m.project && !KC.projectInTrash(pm) && !(pm && pm.status === 'done')) openCount++; });
     var chips = '<div class="wsel" style="flex-wrap:wrap">' + AN_PERIODS.map(function (x) { return '<button type="button" class="chip ' + (p.mode === x[0] ? 'on' : '') + '" data-act="anper" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
     var custom = p.mode === 'custom' ? '<div class="row" style="gap:8px"><input class="input" type="date" id="an-from" value="' + esc(p.from) + '" aria-label="С"><input class="input" type="date" id="an-to" value="' + esc(p.to) + '" aria-label="По"></div>' : '';
     var span = (range.from || range.to) ? ruDateFull(range.from) + ' — ' + ruDateFull(range.to) : 'весь период';
@@ -662,9 +662,9 @@
     return true;
   }
   function projectFocusList(keys) {
-    var current=KC.liveProjects(S.records,S.meta.projects,keys);
+    var current=KC.liveProjects(managedOps(),S.meta.projects,keys);
     var today = KC.today();
-    var finances = new Map(KC.projectStats(S.records).list.map(function (row) { return [row.project, row]; }));
+    var finances = new Map(KC.projectStats(managedOps()).list.map(function (row) { return [row.project, row]; }));
     var cards = keys.map(function (key) {
       var project = S.meta.projects[key], closed = project.status === 'done';
       var timing = KC.crmTiming(project, today), due = KC.crmField(project, 'due');
@@ -713,7 +713,7 @@
       '<div id="project-bulk-tools"' + (projectSelecting ? '' : ' hidden') + '>' + (projectSelecting ? projectBulkHtml() : '') + '</div>';
     out += analysisHtml();
     if (S.projMode === 'board') return out + '<div id="projlist">' + crmBoardHtml() + '</div>' + projectTrashHtml();
-    var rows = KC.projectStats(S.records).list;
+    var rows = KC.projectStats(managedOps()).list;
     var withOperations = new Set(rows.map(function (row) { return row.project; }));
     Object.keys(S.meta.projects).forEach(function (key) {
       if (key && !withOperations.has(key)) rows.push({ project: key, income: 0, expense: 0, profit: 0, margin: null });
@@ -1115,7 +1115,7 @@
   function autoCloseProject(key) {
     var dates=projectCostPeriod(key), from=dates.from, to=dates.to;
     if (!dates.valid) return {error:'не указан корректный период расчёта'};
-    var opts = { from: from, to: to, cards:S.meta.projects }, res = KC.projectResult(S.records, key, opts);
+    var opts = { from: from, to: to, cards:S.meta.projects }, res = KC.projectResult(managedOps(), key, opts);
     if (!res.alloc.allIncome) return { error: 'не удалось рассчитать долю постоянных расходов' };
     return { res: res };
   }
@@ -1214,7 +1214,7 @@
       (c.next ? '<span class="tiny ' + (late ? 'neg bold' : 'mu') + '">Контакт ' + esc(ruDate(c.next)) + (late ? ' (просрочен)' : '') + '</span>' : '') + '</button>';
   }
   function crmBoardHtml() {
-    var b = KC.crmBoard(S.records, KC.liveProjects(S.records,S.meta.projects), { query: S.projQuery, today: KC.today() });
+    var b = KC.crmBoard(managedOps(), KC.liveProjects(managedOps(),S.meta.projects), { query: S.projQuery, today: KC.today() });
     var cols = b.groups.map(function (g) {
       return '<section class="kcol" aria-label="' + esc(g.name) + '"><div class="kch"><b>' + esc(g.name) + '</b><span class="pill">' + g.count + '</span></div>' + g.stages.map(function (s) {
         var closedAll = s.cards.filter(function (c) { return c.closed; }), hide = !S.doneAll && closedAll.length > 8, shown = hide ? s.cards.filter(function (c) { return !c.closed; }).concat(closedAll.slice(0, 8)) : s.cards;
@@ -1448,14 +1448,14 @@
   function calcOpts() { var p = S.pcard; return { from: p.from, to: p.to, cards:S.meta.projects }; }
   function frow(label, val, cls, bold) { return '<div class="row between" style="padding:6px 0;border-top:1px solid var(--div);gap:12px"><span class="' + (bold ? 'bold' : '') + '">' + label + '</span><span class="num ' + (bold ? 'bold ' : '') + (cls || '') + '">' + val + '</span></div>'; }
   function pcView(key, readOnly) {
-    var f = KC.projectFinance(S.records, key), pm = KC.liveProjects(S.records,S.meta.projects,[key])[key], done = pm && pm.status === 'done', ops = KC.projectOps(S.records, key);
+    var f = KC.projectFinance(managedOps(), key), pm = KC.liveProjects(managedOps(),S.meta.projects,[key])[key], done = pm && pm.status === 'done', ops = KC.projectOps(S.records, key);
     var h = '<div class="project-card-body"><div class="project-card-summary' + (key ? '' : ' project-card-no-details') + '">';
     if (key) h += '<div class="project-card-details" data-project-scroll>' + crmCardHtml(key, pm, readOnly) + '</div>';
     h += '<div class="project-card-finance" data-project-scroll>';
     h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:2px">Финансовый результат без постоянных расходов</div>' +
       frow('Поступления (факт)', money(f.income), 'pos') + frow('Прямые расходы (себестоимость)', money(-f.variable), 'neg') +
       frow('Прибыль до постоянных расходов', money(f.gross), f.gross < 0 ? 'neg' : '', true) + frow('Рентабельность до постоянных расходов', pct(f.margin)) +
-      '<div class="tiny mu" style="margin-top:6px">Все расходы с этим проектом относятся к нему напрямую. Расходы без проекта распределяются по доле поступлений за период.</div></div>';
+      '<div class="tiny mu" style="margin-top:6px">Операционные расходы с проектом относятся к нему напрямую. Операционные расходы без проекта распределяются по доле поступлений за период.</div></div>';
     if (f.byArticle.length) h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:6px">Расходы по статьям</div>' + f.byArticle.map(function (x) {
       var w = f.variable ? Math.round(x.sum / f.variable * 100) : 0;
       return '<div style="padding:5px 0"><div class="row between small"><span>' + esc(x.article) + '</span><span class="num bold">' + money(x.sum) + '</span></div><div class="track"><div class="fill" style="width:' + w + '%"></div></div></div>';
@@ -1544,7 +1544,7 @@
     return h+'</details>';
   }
   function pcSelect(key) {
-    var p=S.pcard, period=KC.allocationPeriod(S.records,p.from,p.to,S.meta.projects,key);
+    var p=S.pcard, period=KC.allocationPeriod(managedOps(),p.from,p.to,S.meta.projects,key);
     return '<div class="glass report-panel"><b>Период: '+esc(ruDateFull(p.from))+' — '+esc(ruDateFull(p.to))+'</b>'+
       '<button type="button" class="chip" data-act="pc-period">Изменить период</button>'+
       costRangeHtml(p.from,p.to)+allocationHtml(period)+'<button type="button" class="btn wide" data-act="pc-settings">Справочник статей</button></div>'+
@@ -1552,7 +1552,7 @@
       '<button type="button" class="btn wide" data-act="pc-back">Назад</button>';
   }
   function pcCalc(key) {
-    var res = KC.projectResult(S.records, key, calcOpts()), a = res.alloc, h = '';
+    var res = KC.projectResult(managedOps(), key, calcOpts()), a = res.alloc, h = '';
     h += '<div class="glass" style="padding:14px"><div class="bold">Период расчёта: ' + esc(ruDate(a.from)) + ' — ' + esc(ruDate(a.to)) + '</div><button type="button" class="chip" style="margin-top:8px" data-act="pc-back2">Назад к составу расчёта</button></div>';
     h += '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:2px">Расчёт по шагам</div>' +
       monthlyProjectHtml(a)+frow('Постоянные расходы на этот заказ',money(a.fixedAllocated),'neg',true)+'</div>';
@@ -2515,7 +2515,7 @@
     }
     if (a === 'pc-calc2') { p.step = 'calc'; return renderPCard(); }
     if (a === 'pc-save') {
-      var res = KC.projectResult(S.records, key, calcOpts()); if (!res.alloc.allIncome) return;
+      var res = KC.projectResult(managedOps(), key, calcOpts()); if (!res.alloc.allIncome) return;
       saveProjectResult(key, res, p.custom);
       persist(); p.step = 'view'; renderPCard(); render(); return toast('Итог проекта сохранён');
     }
@@ -3493,24 +3493,49 @@
     catalogRefresh(state);
   }
 
-  function emptyReportSettings() {return {names:{},locks:{},years:{},reviewed:{}};}
+  /* MANAGEMENT_UI */
+  function emptyReportSettings() {return {names:{},locks:{},years:{},reviewed:{},management:{}};}
   var reportSettings=emptyReportSettings(), reportWatch=null;
   var report={year:'2026',period:'all',page:0,workspace:'editor',tab:'rules',filter:'all',query:'',lockNames:new Set(),matchProject:'',kind:'expense',article:'',error:'',notice:'',busy:false};
   function canUseReports() {return !CFG.firebase || teamOwner()&&Remote.ready;}
   function reportRef() {return Remote.fs.doc(Remote.db,'kubcrafter_report_settings',S.mode);}
   function normalizeReports(value) {return Object.assign(emptyReportSettings(),value||{});}
+  // The shared settings contain only a pointer. The immutable snapshot stays in the owner-only journal.
+  async function privateSettings(data,read) {
+    const settings=normalizeReports(data), id=settings.years['management:v1'];
+    settings.management={};
+    if(id&&canUseReports()){
+      const snap=await read(Remote.fs.doc(reportJournalRef(),id));
+      const snapshot=snap.data()?.config.find(c=>c.section==='management'&&c.snapshot)?.snapshot;
+      if(!snapshot)throw new Error('Нет доступа к настройкам управленческого учёта.');
+      settings.management=JSON.parse(snapshot);
+    }
+    return settings;
+  }
+  function publicSettings(settings){
+    const {management,...common}=settings;
+    return common;
+  }
+  var settingsGeneration=0;
   function watchReports() {
+    settingsGeneration++;
     if (reportWatch) reportWatch();
     reportWatch=null;
     var mode=S.mode;
     reportSettings=normalizeReports(jparse(lsGet(pref()+'report_rules'),{}));
+    if (CFG.firebase) reportSettings.management={};
     if (!CFG.firebase || !Remote.ready) return;
     var user=Remote.user;
-    reportWatch=Remote.fs.onSnapshot(reportRef(),function (snap) {
+    reportWatch=Remote.fs.onSnapshot(reportRef(),async function (snap) {
       if (mode!==S.mode || user!==Remote.user || snap.metadata.fromCache) return;
-      reportSettings=normalizeReports(snap.data());
-      lsSet(pref()+'report_rules',JSON.stringify(reportSettings));idbFlush();
-      if (S.view==='reports' && !document.activeElement?.matches('#main input,#main select')) render();
+      const generation=++settingsGeneration;
+      try {
+        const fresh=await privateSettings(snap.data(),ref=>Remote.fs.getDocFromServer(ref));
+        if(generation!==settingsGeneration||mode!==S.mode||user!==Remote.user)return;
+        reportSettings=fresh;
+      }catch(e){report.error='Не удалось загрузить настройки учёта.';if(S.view==='reports')render();return;}
+      lsSet(pref()+'report_rules',JSON.stringify(CFG.firebase?publicSettings(reportSettings):reportSettings));idbFlush();
+      if (['reports','projects'].includes(S.view) && !document.activeElement?.matches('#main input,#main select')) render();
     },function () {
       report.error='Не удалось загрузить правила отчёта из Firestore.';
       if (S.view==='reports') render();
@@ -3526,6 +3551,7 @@
   function stageReportItems(items) {
     var draft=reportDraft();
     for (const item of items) {
+      if (item.kind==='management') draft.items=draft.items.filter(i=>i.kind!=='management'||i.field!==item.field);
       if (item.kind==='fill') draft.items=draft.items.filter(previous=>previous.kind!=='fill');
       item.id=KC.uid();
       if (item.kind==='lock'||item.kind==='unlock') {
@@ -3557,7 +3583,7 @@
     report.historyScope=scope;
   }
   async function freshlyReadReportSettings() {
-    return CFG.firebase ? normalizeReports((await Remote.fs.getDocFromServer(reportRef())).data()) : reportSettings;
+    return CFG.firebase ? privateSettings((await Remote.fs.getDocFromServer(reportRef())).data(),ref=>Remote.fs.getDocFromServer(ref)) : reportSettings;
   }
   async function prepareReportPreview() {
     var draft=reportDraft(), scope=reportDraftKey();
@@ -3614,7 +3640,7 @@
           var fs=Remote.fs,collection=col('records'), settingsRef=reportRef(), journalRef=fs.doc(reportJournalRef(),journal.id);
           accepted=await fs.runTransaction(Remote.db,async function (tx) {
             var prior=await tx.get(journalRef);
-            var settings=normalizeReports((await tx.get(settingsRef)).data());
+            var settings=await privateSettings((await tx.get(settingsRef)).data(),ref=>tx.get(ref));
             var refs=rows.map(function (row) {return fs.doc(collection,row.id);});
             var latest=(await Promise.all(refs.map(function (ref) {return tx.get(ref);}))).map(function (snapshot) {return snapshot.data();});
             var stateRef=projectRows.length?fs.doc(col('meta'),'state'):null;
@@ -3640,7 +3666,12 @@
               tx.update(refs[i],patch);
               return Object.assign({},row,patch);
             });
-            if (config.length) tx.set(settingsRef,next);
+            if (config.some(c=>c.section==='management')) {
+              next.years['management:v1']=journal.id;
+              journal.config=config.map(({snapshot,...change})=>change);
+              journal.config.find(c=>c.section==='management').snapshot=JSON.stringify(next.management);
+            }
+            if (config.length) tx.set(settingsRef,publicSettings(next));
             tx.set(journalRef,journal);
             return {settings:next,rows:updated,projects:projects};
           });
@@ -3658,7 +3689,7 @@
       }
       if (!valid()) throw new Error('База или аккаунт изменились.');
       reportSettings=accepted.settings;
-      lsSet(pref()+'report_rules',JSON.stringify(reportSettings));
+      lsSet(pref()+'report_rules',JSON.stringify(CFG.firebase?publicSettings(reportSettings):reportSettings));
       accepted.rows.forEach(function (row) {
         if (CFG.firebase&&S.meta.dirty[row.id]) return;
         var local=byId(row.id);if (local) Object.assign(local,row);else S.records.push(row);
@@ -3697,6 +3728,7 @@
           return '<small>'+esc(reportChangeLabel(field))+': '+esc(reportChangeValue(field,row.before[field]))+' → '+esc(reportChangeValue(field,row.after[field]))+'</small>';
         }).join('')+'</div>';
     }).concat(plan.config.map(function (entry) {
+      if(entry.section==='management')return '<div class="report-article"><b>'+esc(mgmtTitle(entry.id))+'</b><small>'+esc(mgmtValue(entry.id,entry.before)+' → '+mgmtValue(entry.id,entry.after))+'</small></div>';
       var name=entry.section==='locks'?JSON.parse(entry.id)[0]:entry.section==='years'?entry.id.replace(/^policy:/,''):entry.id;
       return '<div class="report-article"><b>'+esc(reportChangeLabel(entry.section)+' · '+name)+'</b><small>'+
         esc(reportChangeValue(entry.section,entry.before))+' → '+esc(reportChangeValue(entry.section,entry.after))+'</small></div>';
@@ -3935,7 +3967,8 @@
       }).join(''):'<p class="mu">У отмеченных проектов нет пустых дат.</p>')+'</section>';
   }
   function projectReportSource(rows,projects) {
-    return report.period==='all'?KCReports.annualRows(S.records,report.year,projects.policies):rows;
+    const ops=managedOps();
+    return report.period==='all'?KCReports.annualRows(ops,report.year,projects.policies):KCReports.yearRows(ops,...reportRange());
   }
   function reportProjectBreakdown(rows,periodData,policies) {
     var projects=new Map();
@@ -3947,12 +3980,12 @@
       projects.set(row.project,current);
     });
     var allocated=new Map(periodData.projects.map(p=>[p.name,p.allocated]));
-    var totals=new Map(KC.projectStats(S.records).list.map(p=>[p.project,p]));
+    var totals=new Map(KC.projectStats(managedOps()).list.map(p=>[p.project,p]));
     // Месячное распределение всегда по исходным операциям. Переносится лишь готовая доля.
     var complete=new Map();
     if ([...projects.keys()].some(name=>policies.get(name)?.crossing)) {
-      var ledger=KC.monthlyLedger(S.records,S.meta.projects);
-      var months=new Set(S.records.filter(r=>r.amount<0&&!r.project&&!r.deleted&&!r.planned&&!KC.isOffReport(r)&&KC.validDate(r.date)).map(r=>r.date.slice(0,7)));
+      var ledger=KC.monthlyLedger(managedOps(),S.meta.projects);
+      var months=new Set(managedOps().filter(r=>r.amount<0&&!r.project&&!r.deleted&&!r.planned&&!KC.isOffReport(r)&&KC.validDate(r.date)).map(r=>r.date.slice(0,7)));
       months.forEach(function (month) {
         ledger.period(month+'-01',month+'-01',false).projects.forEach(function (p) {
           complete.set(p.name,(complete.get(p.name)||0)+p.allocated);
@@ -3995,16 +4028,16 @@
       }).join(''):'<p class="mu">По выбранным операциям проектов нет.</p>')+'</section>';
   }
   function checkRows(periodData) {
-    var c=KC.expenseCheck(S.records,S.meta.projects,periodData);
+    var c=KC.expenseCheck(managedOps(),S.meta.projects,periodData);
     return [['Прямые расходы',c.direct],['Постоянные · закрытые проекты',c.closed],
       ['Постоянные · открытые проекты',c.open],['Не распределено',c.unallocated],
-      ['Итого учтено',c.total],['Фактические расходы',c.actual],['Расхождение',c.difference]];
+      ['Итого учтено',c.total],['Операционные расходы',c.actual],['Расхождение',c.difference]];
   }
   function reportAllocation(periodData) {
     var range=reportRange();
     var lines=checkRows(periodData), matches=lines.at(-1)[1]===0;
     return '<section class="glass report-panel report-check"><h3>Контрольная сверка</h3>'+
-      '<small class="mu">'+esc(ruDateFull(range[0]))+' — '+esc(ruDateFull(range[1]))+' · Все фактические расходы без дополнительных фильтров</small>'+
+      '<small class="mu">'+esc(ruDateFull(range[0]))+' — '+esc(ruDateFull(range[1]))+' · Операционные расходы с начислениями без дополнительных фильтров</small>'+
       '<div>'+lines.map(function (line,i) {
         var last=i===lines.length-1;
         return frow((last?(matches?'✓ ':'⚠ '):'')+line[0],money(line[1]),last?(matches?'pos':'neg'):'',i>=4);
@@ -4015,7 +4048,7 @@
       allocationHtml(periodData)+'</details>';
   }
   function reportReader(rows,projects) {
-    var periodData=KC.allocationPeriod(S.records,...reportRange(),S.meta.projects);
+    var periodData=KC.allocationPeriod(managedOps(),...reportRange(),S.meta.projects);
     var source=projectReportSource(rows,projects);
     var options=reportFacetOptions(rows.concat(source)),filtered=reportReadRows(rows,projects);
     var breakdown=reportProjectBreakdown(reportReadRows(source,projects),periodData,projects.policies);
@@ -4045,8 +4078,8 @@
     var totals=[['Статья','Приход, ₽','Расход, ₽','Разница, ₽']];
     reportAggregate(rows,'article').forEach(function (value,key) {totals.push([key,value.income/100,value.expense/100,(value.income-value.expense)/100]);});
     var monthly=[['Месяц','Проект','Поступления проекта, ₽','Доля, %','Распределено, ₽','Не распределено, ₽']];
-    var periodData=KC.allocationPeriod(S.records,...range,S.meta.projects);
-    var check=[['Все фактические расходы без фильтров','Сумма, ₽']].concat(checkRows(periodData).map(function (line) {return [line[0],line[1]/100];}));
+    var periodData=KC.allocationPeriod(managedOps(),...range,S.meta.projects);
+    var check=[['Операционные расходы с начислениями без фильтров','Сумма, ₽']].concat(checkRows(periodData).map(function (line) {return [line[0],line[1]/100];}));
     periodData.months.forEach(function (m) {
       m.projects.forEach(function (item) {
         monthly.push([m.month,item.name,item.income/100,Number((item.share*100).toFixed(4)),item.allocated/100,0]);
@@ -4056,7 +4089,7 @@
     meta.push(['По проектам',report.period==='all'?'По отчётному году, включая перенесённые суммы':'По календарным датам']);
     meta.push(['Постоянные расходы','Все проекты за период, без дополнительных фильтров']);
     return exportExcel('Финансовый отчёт '+range[0]+' — '+range[1],[
-      {name:'Операции',rows:KC.recordsToTable(rows)},{name:'По статьям',rows:totals},{name:'По проектам',rows:[reportProjectColumns].concat(reportProjectBreakdown(projectRows,periodData,projects.policies).map(projectRowInRubles))},{name:'Контрольная сверка',rows:check},{name:'Постоянные расходы',rows:monthly},{name:'Фильтры',rows:meta}
+      {name:'Операции',rows:KC.recordsToTable(rows)},{name:'По статьям',rows:totals},{name:'По проектам',rows:[reportProjectColumns].concat(reportProjectBreakdown(projectRows,periodData,projects.policies).map(projectRowInRubles))},{name:'Контрольная сверка',rows:check},{name:'Постоянные расходы',rows:monthly},{name:'Фильтры',rows:meta},...mgmtSheets(projects)
     ]);
   }
   function viewReports() {
@@ -4076,7 +4109,7 @@
     S.records.forEach(function (r) {if (r.date) years.add(r.date.slice(0,4));});
     var rows=KCReports.yearRows(S.records,...reportRange()), projects=reportsProjectData();
     projects.policies.forEach(p=>p.years.forEach(y=>years.add(y)));
-    var tabs=[['rules','Контрагенты и статьи'],['projects','Проекты'],['crossing','Переходящие проекты'],['match','Подбор операций'],['operations','Операции']];
+    var tabs=[['rules','Контрагенты и статьи'],['management','Управленческий учёт'],['projects','Проекты'],['crossing','Переходящие проекты'],['match','Подбор операций'],['operations','Операции']];
     var views='<div class="wsel" role="group" aria-label="Раздел отчётов">'+
       [['editor','Редактор базы'],['reader','Отчёты']].map(function (pair) {
         return '<button class="chip'+(report.workspace===pair[0]?' on':'')+'" data-act="report-workspace" data-v="'+pair[0]+'">'+pair[1]+'</button>';
@@ -4087,8 +4120,9 @@
       (report.workspace==='editor'?'<div class="row gap8 wrap">'+tabs.map(function (pair) {
         return '<button class="chip'+(report.tab===pair[0]?' on':'')+'" data-act="report-tab" data-v="'+pair[0]+'">'+pair[1]+'</button>';
       }).join('')+'</div>':'');
-    if (report.workspace==='reader') return head+reportReader(rows,projects);
+    if (report.workspace==='reader') return head+mgmtReader(projects)+(!report.book||report.book==='overview'||report.book==='operations'?reportReader(rows,projects):'');
     head+='<div><button class="btn main" data-act="report-names">Объединить контрагентов</button></div>'+reportDraftPanel();
+    if(report.tab==='management')return head+mgmtEditor()+reportHistoryPanel();
     if (report.tab==='match') return head+matchPanel(projects)+reportHistoryPanel();
     if (report.tab==='rules') return head+
       reportLockControls()+reportQueuePanel()+reportHistoryPanel();
@@ -4155,6 +4189,11 @@
   async function reportAction(action,button) {
     if (!canUseReports() || report.busy) return;
     if (action==='report-workspace') {report.workspace=button.dataset.v;return render();}
+    if(action.startsWith('report-mgmt-')){
+      try {report.error='';report.notice='';mgmtAction(action,button);}
+      catch(e){report.error=e.message;toast(e.message);}
+      return render();
+    }
     if (action==='report-export') return exportFilteredReport();
     if (action==='report-reset-filters') {
       Object.keys(reportFilters).forEach(function (key) {reportFilters[key]=key==='status'?'actual':'';});
@@ -4888,7 +4927,9 @@
       queueMicrotask(function () { if (S.view === 'agents') loadAgentTasks(); });
     }
     if (refreshCatalog !== true && S.view === 'catalog' && $('#main [data-catalog-page]')) return;
+    renderOps={};
     var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'contacts' ? viewContacts() : S.view === 'reports' ? viewReports() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
+    renderOps=null;
     var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return n[0]==='reports' ? canUseReports() : !['publications','agents'].includes(n[0]) || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;

@@ -385,3 +385,11 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .report-chart-track .expense{background:var(--neg)}
 @media(min-width:1000px){.report-charts{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
 .project-year{display:inline-block;align-self:start;padding:3px 7px;border-radius:6px;background:var(--pillbg);color:var(--pilltx)}
+.mgmt-scroll{max-width:100%;overflow:auto;max-height:58vh;overscroll-behavior:contain}
+.report-panel:has(.mgmt-scroll){grid-template-columns:minmax(0,1fr)}
+.mgmt-table{width:100%;border-spacing:0;font-size:13px;font-variant-numeric:tabular-nums}
+.mgmt-table :is(td,th){padding:10px 12px;border-bottom:1px solid var(--div);text-align:right;white-space:nowrap}
+.mgmt-table th{position:sticky;top:0;background:Canvas;color:CanvasText;z-index:1}
+.mgmt-table tr>:first-child{text-align:left;white-space:normal;min-width:110px;max-width:180px;overflow-wrap:anywhere;position:sticky;left:0;background:Canvas;color:CanvasText}
+.mgmt-table th:first-child{z-index:2}
+@media print{.mgmt-scroll{max-height:none;overflow:visible}.mgmt-table{font-size:8pt}.mgmt-table :is(td,th){padding:2px;white-space:normal;overflow-wrap:anywhere}.nav,.btn,.chip{display:none!important}body,#main{overflow:visible!important;height:auto!important} @page{size:landscape}}
