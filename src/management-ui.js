@@ -7,6 +7,7 @@
     return rows;
   }
   function mgmtTitle(k){
+    if(/^(staff|payrow|bonus|schedule):/.test(k))return payTitle(k);
     if(k.startsWith('channel:'))return 'Источник · '+k.slice(8);
     if(k.startsWith('budget:'))return 'Бюджет · '+k.slice(7,14)+' · '+k.slice(15);
     if(k.startsWith('article:')){
@@ -23,6 +24,7 @@
   }
   function mgmtValue(k,v){
     if(v==null)return '—';
+    if(/^(staff|payrow|bonus|schedule):/.test(k))return payValue(k,v);
     if(k.startsWith('channel:'))return v;
     return /^(interest|rate|budget):/.test(k)?money(v):Management.labels[v]||v;
   }

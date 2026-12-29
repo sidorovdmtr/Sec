@@ -394,3 +394,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .mgmt-table th:first-child{z-index:2}
 @media print{.mgmt-scroll{max-height:none;overflow:visible}.mgmt-table{font-size:8pt}.mgmt-table :is(td,th){padding:2px;white-space:normal;overflow-wrap:anywhere}.nav,.btn,.chip{display:none!important}body,#main{overflow:visible!important;height:auto!important} @page{size:landscape}}
 .channel-bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--track);margin-top:5px}
+.pay-month{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:10px;font-variant-numeric:tabular-nums}
+.pay-month small{text-align:right;min-width:94px}
+.pay-month i{display:block;height:7px;border-radius:4px;background:#709bff}
+.pay-month i+i{margin-top:5px;background:var(--pos)}

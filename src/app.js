@@ -160,7 +160,7 @@
     if (allowed && !wasReady) {
       setSync('online', 'Облако: подключено'); syncNow(); watchReports();
       if (S.view==='contacts') loadContacts();
-      if (S.view==='reports' && canUseReports()) refreshReportHistory();
+      if (['reports','payroll'].includes(S.view) && canUseReports()) refreshReportHistory();
     }
     render();
   }
@@ -409,6 +409,7 @@
 
   /* ---------- вспомогательное ---------- */
   var ICON = {
+    payroll: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 7h8M8 12h2m4 0h2M8 16h2m4 0h2"/>',
     reports: '<path d="M4 3v17h17M8 16v-4m5 4V8m5 8V5"/>',
     contacts: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="9" r="2"/><path d="M7 16a5 5 0 0 1 10 0"/>',
     robot: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3m-2 0h4M1 12v4m22-4v4M9 12h.01m6 0h.01M9 16h6"/>',
@@ -3533,12 +3534,12 @@
         const fresh=await privateSettings(snap.data(),ref=>Remote.fs.getDocFromServer(ref));
         if(generation!==settingsGeneration||mode!==S.mode||user!==Remote.user)return;
         reportSettings=fresh;
-      }catch(e){report.error='Не удалось загрузить настройки учёта.';if(S.view==='reports')render();return;}
+      }catch(e){report.error='Не удалось загрузить настройки учёта.';if(['reports','payroll'].includes(S.view))render();return;}
       lsSet(pref()+'report_rules',JSON.stringify(CFG.firebase?publicSettings(reportSettings):reportSettings));idbFlush();
-      if (['reports','projects'].includes(S.view) && !document.activeElement?.matches('#main input,#main select')) render();
+      if (['reports','projects','payroll'].includes(S.view) && !document.activeElement?.matches('#main input,#main select')) render();
     },function () {
       report.error='Не удалось загрузить правила отчёта из Firestore.';
-      if (S.view==='reports') render();
+      if (['reports','payroll'].includes(S.view)) render();
     });
   }
   function reportDraftKey() {return pref()+'report_draft.'+(Remote.user?.uid||'local');}
@@ -3568,8 +3569,8 @@
   }
   function reportJournalRef() {return Remote.fs.collection(reportRef(),'journal');}
   function refreshReportHistory() {
-    return loadReportJournal().then(function () {if (S.view==='reports') render();},function () {
-      if (S.view==='reports') {report.error='Не удалось открыть журнал редактора.';render();}
+    return loadReportJournal().then(function () {if (['reports','payroll'].includes(S.view)) render();},function () {
+      if (['reports','payroll'].includes(S.view)) {report.error='Не удалось открыть журнал редактора.';render();}
     });
   }
   async function loadReportJournal() {
@@ -4914,7 +4915,7 @@
   }
 
   /* ---------- общий рендер и события ---------- */
-  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['contacts', 'Контакты', 'contacts'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['reports', 'Отчёты', 'reports'], ['settings', 'Настройки', 'gear']];
+  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['contacts', 'Контакты', 'contacts'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['reports', 'Отчёты', 'reports'], ['payroll','Зарплата','payroll'], ['settings', 'Настройки', 'gear']];
   function render(refreshCatalog) {
     document.documentElement.setAttribute('data-theme', S.theme);
     if (teamEnabled && !Remote.ready) {
@@ -4935,9 +4936,9 @@
     }
     if (refreshCatalog !== true && S.view === 'catalog' && $('#main [data-catalog-page]')) return;
     renderOps={};
-    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'contacts' ? viewContacts() : S.view === 'reports' ? viewReports() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
+    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'contacts' ? viewContacts() : S.view === 'payroll' ? viewPayroll() : S.view === 'reports' ? viewReports() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
     renderOps=null;
-    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return n[0]==='reports' ? canUseReports() : !['publications','agents'].includes(n[0]) || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
+    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return ['reports','payroll'].includes(n[0]) ? canUseReports() : !['publications','agents'].includes(n[0]) || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;
     var navBefore = $('.nav'), navLeft = navBefore ? navBefore.scrollLeft : 0, navTop = navBefore ? navBefore.scrollTop : 0;
@@ -4962,6 +4963,7 @@
     var a = t.getAttribute('data-act');
     if (teamEnabled && a.indexOf('team-') === 0) return teamClick(a, t);
     if (teamEnabled && !Remote.ready && a !== 'signin') return;
+    if (a.indexOf('pay-')===0)return payAction(a,t);
     if (a.indexOf('report-') === 0) return reportAction(a,t);
     if (a.indexOf('contact-') === 0) return contactAction(a,t);
     if (a.indexOf('agent-') === 0) return agentAction(a, t);
@@ -4988,7 +4990,7 @@
       S.modal = null; renderModal(); return applyStatement(m.wallet, rows, m.name);
     }
     e.preventDefault && t.tagName === 'A' && e.preventDefault();
-    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign(publicationUrl()); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'contacts') { render(); return loadContacts(); } if (nv === 'reports') { render(); return refreshReportHistory(); } if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
+    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign(publicationUrl()); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'contacts') { render(); return loadContacts(); } if (nv === 'reports'||nv === 'payroll') { render(); return refreshReportHistory(); } if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
     if (a === 'calendar-day') {
       calendarDay = t.getAttribute('data-date');
       render();
@@ -5070,6 +5072,10 @@
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    if(['year','person'].includes(e.target.dataset.payFilter)&&canUseReports()){
+      payState[e.target.dataset.payFilter]=e.target.value;
+      payState.limit=30;return render();
+    }
     var dateField=e.target.dataset.reportDate;
     if (dateField&&report.dateReview&&!e.target.readOnly) {
       report.dateReview.rows[Number(e.target.dataset.row)][dateField]=e.target.value;
@@ -5259,13 +5265,13 @@
 
   function init() {
     var view = new URLSearchParams(location.search).get('view');
-    if (['ops','projects','leads','contacts','tasks','agents','calendar','catalog','reports','settings'].includes(view)) S.view = view;
+    if (['ops','projects','leads','contacts','tasks','agents','calendar','catalog','reports','payroll','settings'].includes(view)) S.view = view;
     storageInit().then(start);
   }
   function start() {
     load();
     watchReports();
-    if (!CFG.firebase && S.view==='reports') refreshReportHistory();
+    if (!CFG.firebase && ['reports','payroll'].includes(S.view)) refreshReportHistory();
     if (!CFG.firebase && S.view==='contacts') loadContacts();
     document.addEventListener('click', onClick);
     document.addEventListener('submit', onProjectSubmit);

@@ -73,5 +73,5 @@ const Management = (function(){
     const owed=id=>-closing.find(w=>w.id===id).balance;
     return {lines,history,months,total,payroll,ops,debt,closing,opening,cash:owed('cash'),credit:owed('credit'),end};
   }
-  return {calculate,labels,article,actual,classify,payrollCandidate};
+  return {salary,calculate,labels,article,actual,classify,payrollCandidate};
 })();
