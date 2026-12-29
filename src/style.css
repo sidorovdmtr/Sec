@@ -393,3 +393,4 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .mgmt-table tr>:first-child{text-align:left;white-space:normal;min-width:110px;max-width:180px;overflow-wrap:anywhere;position:sticky;left:0;background:Canvas;color:CanvasText}
 .mgmt-table th:first-child{z-index:2}
 @media print{.mgmt-scroll{max-height:none;overflow:visible}.mgmt-table{font-size:8pt}.mgmt-table :is(td,th){padding:2px;white-space:normal;overflow-wrap:anywhere}.nav,.btn,.chip{display:none!important}body,#main{overflow:visible!important;height:auto!important} @page{size:landscape}}
+.channel-bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--track);margin-top:5px}

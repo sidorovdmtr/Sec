@@ -150,7 +150,7 @@
       contactPage.rows=[];contactPage.draft=null;contactPage.before=null;contactPage.mode='';contactImport=null;
       clearTimeout(Remote.timer);
       if (reportWatch) reportWatch();
-      settingsGeneration++;report.findOp='';reportWatch=null;report.lockNames.clear();report.matchProject='';report.savedList=null;reportSettings=emptyReportSettings();report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
+      settingsGeneration++;report.findOp='';reportWatch=null;report.channelName='';report.lockNames.clear();report.matchProject='';report.savedList=null;reportSettings=emptyReportSettings();report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
       if (estimateWatch) estimateWatch.stop();
       estimateWatch = null;
       projectEstimates.clear();
@@ -1248,11 +1248,11 @@
     var secs = C.FIELDS.map(function (sec) {
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
-        var picker=k==='phone' && !readOnly, value=KC.crmField(pm,k);
+        var picker=k==='phone' && !readOnly, value=k==='source'?Channels.source(pm):KC.crmField(pm,k);
         var yearHint=(k==='start'||k==='due') && !value && confirmedYears.length;
         var hint=yearHint ? '<small class="project-year" id="cf-'+k+'-year">'+
           esc(confirmedYears.join(', '))+' · год проекта</small>' : '';
-        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(k==='due'&&KC.crmField(pm,'dueFromOperations')==='yes'?'Дата сдачи':fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '" type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
+        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(k==='due'&&KC.crmField(pm,'dueFromOperations')==='yes'?'Дата сдачи':fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '"'+(k==='source'?' list="project-channels"':'')+' type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
       }).join('') + '</div></div>';
     }).join('');
     var hist = (pm.hist || []).slice(0, 8).map(function (x) { return '<div class="small"><span class="mu">' + esc(ruDate(x.at)) + '</span> ' + esc(x.t) + '</div>'; }).join('');
@@ -1261,7 +1261,7 @@
       '<label class="cflabel"><span>Причина особого внимания</span><input class="input" type="text" id="project-focus-note" maxlength="240" value="' +
       esc(focusNote) + '"></label></div>';
     head += '<section id="project-operation-period" class="glass report-panel">'+projectPeriodHtml(key)+'</section>';
-    return head + '<div class="project-field-groups">' + focusEditor + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
+    return head + channelList('project-channels') + '<div class="project-field-groups">' + focusEditor + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
   }
 
   /* ---------- CRM: лиды ---------- */
@@ -1331,7 +1331,7 @@
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
         var picker=k==='phone';
-        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="lf-' + k + '" type="' + fd[2] + '" value="' + esc(KC.leadField(l, k)) + '" autocomplete="off"></label>' + (picker?contactPickButton('lead',null,l.f?.contactId)+'</div>':'');
+        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="lf-' + k + '"'+(k==='source'?' list="lead-channels"':'')+' type="' + fd[2] + '" value="' + esc(KC.leadField(l, k)) + '" autocomplete="off"></label>' + (picker?contactPickButton('lead',null,l.f?.contactId)+'</div>':'');
       }).join('') + '</div></div>';
     }).join('');
   }
@@ -1362,7 +1362,7 @@
     return head + tasksBlock('lead', l.id) + ldFieldHtml(l, miss, l.status === 'lead' ? req : []) + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История</div>' + hist + '</div>' : '');
   }
   function ldNewForm() {
-    return '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><label class="cflabel"><span>Название заявки</span><input class="input" id="lp-name" placeholder="Например: Кухня Иванова" autocomplete="off"></label><label class="cflabel"><span>Телефон</span><input class="input" id="lp-phone" autocomplete="off"></label>' + contactPickButton('leadNew',null,S.lcard?.contact?.id) + '<label class="cflabel"><span>Источник обращения</span><input class="input" id="lp-source" placeholder="Сайт, Авито, звонок…" autocomplete="off"></label><button type="button" class="btn main" data-act="ld-new-save">Создать заявку</button></div>';
+    return '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><label class="cflabel"><span>Название заявки</span><input class="input" id="lp-name" placeholder="Например: Кухня Иванова" autocomplete="off"></label><label class="cflabel"><span>Телефон</span><input class="input" id="lp-phone" autocomplete="off"></label>' + contactPickButton('leadNew',null,S.lcard?.contact?.id) + '<label class="cflabel"><span>Источник обращения</span><input class="input" id="lp-source" list="lead-channels" placeholder="Сайт, Авито, звонок…" autocomplete="off"></label><button type="button" class="btn main" data-act="ld-new-save">Создать заявку</button></div>';
   }
   function renderLCard() {
     var c = S.lcard, host = $('#lcard');
@@ -1371,7 +1371,7 @@
     var l = ldCur(), title = c.isNew ? 'Новая заявка' : l ? (l.name || 'Без названия') : '', body = c.isNew ? ldNewForm() : l ? ldView(l) : '';
     var labels = { lead: 'лид', later: 'долгострой', lost: 'не прошла', won: 'проект' }, pill = l ? '<span class="pill ' + (l.status === 'lost' ? 'bad' : l.status === 'won' ? '' : 'warn') + '">' + labels[l.status] + '</span>' : '<span></span>';
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
-    host.innerHTML = '<div class="sheet" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="ld-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div>' + pill + '</div>' + body + '</div></div>';
+    host.innerHTML = '<div class="sheet" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="ld-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div>' + pill + '</div>' + channelList('lead-channels') + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
   }
   function ldAction(a, t) {
@@ -3895,8 +3895,8 @@
           (hints.length?'<div class="small mu">Возможные проекты: '+hints.map(esc).join(', ')+'</div>':'')+'</article>';
       }).join('')+'</div>';
   }
-  var reportFilters={status:'actual',direction:'',wallet:'',counterparty:'',article:'',project:''};
-  var reportFacetLabels={status:'Статус',direction:'Вид операции',wallet:'Счёт',counterparty:'Контрагент',article:'Статья',project:'Проект'};
+  var reportFilters={status:'actual',channel:'',direction:'',wallet:'',counterparty:'',article:'',project:''};
+  var reportFacetLabels={status:'Статус',channel:'Источник заказа',direction:'Вид операции',wallet:'Счёт',counterparty:'Контрагент',article:'Статья',project:'Проект'};
   function reportFacetOptions(rows) {
     function values(field,empty,format) {
       var available=new Set(rows.map(function (row) {return row[field]||'';}));
@@ -3905,16 +3905,22 @@
         return a.localeCompare(b,'ru');
       }).map(function (value) {return ['value:'+value,format?format(value):value];}));
     }
+    const channels=Channels.names(S.meta,reportSettings.management);
+    const channelOptions=[['','Все'],['missing','Без источника'],...[...channels].map(([id,name])=>['value:'+id,name])];
     var projectOptions=values('project','Без проекта');
     projectOptions.push(['selected','Отмеченные проекты года']);
     return {status:[['actual','Фактические'],['planned','Плановые'],['all','Все']],
       direction:[['','Все'],['income','Приходы'],['expense','Расходы']],wallet:values('wallet','Без счёта',wname),
-      counterparty:values('counterparty','Без контрагента'),article:values('article','Без статьи'),project:projectOptions};
+      counterparty:values('counterparty','Без контрагента'),article:values('article','Без статьи'),project:projectOptions,channel:channelOptions};
   }
   function reportReadRows(rows,projects) {
     var selected=new Set(projects.selected);
     return rows.filter(function (row) {
       if (KC.isOffReport(row)) return false;
+      if(reportFilters.channel){
+        const id=Channels.key(Channels.source(S.meta.projects[row.project]));
+        if((id?'value:'+id:'missing')!==reportFilters.channel)return false;
+      }
       if (reportFilters.status==='actual'&&row.planned || reportFilters.status==='planned'&&!row.planned) return false;
       if (reportFilters.direction&&(row.amount<0?'expense':'income')!==reportFilters.direction) return false;
       return ['wallet','counterparty','article','project'].every(function (field) {
@@ -4109,7 +4115,7 @@
     S.records.forEach(function (r) {if (r.date) years.add(r.date.slice(0,4));});
     var rows=KCReports.yearRows(S.records,...reportRange()), projects=reportsProjectData();
     projects.policies.forEach(p=>p.years.forEach(y=>years.add(y)));
-    var tabs=[['rules','Контрагенты и статьи'],['management','Управленческий учёт'],['projects','Проекты'],['crossing','Переходящие проекты'],['match','Подбор операций'],['operations','Операции']];
+    var tabs=[['rules','Контрагенты и статьи'],['management','Управленческий учёт'],['channels','Каналы заказов'],['projects','Проекты'],['crossing','Переходящие проекты'],['match','Подбор операций'],['operations','Операции']];
     var views='<div class="wsel" role="group" aria-label="Раздел отчётов">'+
       [['editor','Редактор базы'],['reader','Отчёты']].map(function (pair) {
         return '<button class="chip'+(report.workspace===pair[0]?' on':'')+'" data-act="report-workspace" data-v="'+pair[0]+'">'+pair[1]+'</button>';
@@ -4122,6 +4128,7 @@
       }).join('')+'</div>':'');
     if (report.workspace==='reader') return head+mgmtReader(projects)+(!report.book||report.book==='overview'||report.book==='operations'?reportReader(rows,projects):'');
     head+='<div><button class="btn main" data-act="report-names">Объединить контрагентов</button></div>'+reportDraftPanel();
+    if(report.tab==='channels')return head+channelEditor(mgmtDraft())+reportHistoryPanel();
     if(report.tab==='management')return head+mgmtEditor()+reportHistoryPanel();
     if (report.tab==='match') return head+matchPanel(projects)+reportHistoryPanel();
     if (report.tab==='rules') return head+
@@ -5055,7 +5062,7 @@
       var to = S.mode === 'test' ? 'prod' : 'test';
       if (to === 'prod' && !confirm('Перейти на РАБОЧУЮ базу? Все записи будут настоящими.')) return;
       closeContactPicker();
-      contactPage.rows=[];contactPage.mode='';contactPage.error='';contactImport=null;report.lockNames.clear();report.matchProject='';report.savedList=null;report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
+      contactPage.rows=[];contactPage.mode='';contactPage.error='';contactImport=null;report.channelName='';report.lockNames.clear();report.matchProject='';report.savedList=null;report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
       lsSet('kc.mode', to); load(); watchReports(); render();
       if (Remote.ready) syncNow(); else remoteInit();
       return;

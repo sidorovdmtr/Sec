@@ -388,7 +388,7 @@
     // что нужно заполнить, чтобы уйти с этой стадии вперёд (черновик; остальные переходы без обязательных полей)
     REQUIRED: { 5: ['contractNo', 'sum', 'prepay'], 6: ['measure'], 7: ['tz'], 8: ['projectDoc'], 9: ['estimate'], 13: ['install'], 15: ['act'] },
     FIELDS: [
-      { title: 'Клиент', fields: [['client', 'Клиент', 'text'], ['phone', 'Телефон', 'text'], ['address', 'Адрес объекта', 'text'], ['resp', 'Ответственный', 'text']] },
+      { title: 'Клиент', fields: [['client', 'Клиент', 'text'], ['phone', 'Телефон', 'text'], ['address', 'Адрес объекта', 'text'], ['resp', 'Ответственный', 'text'], ['source', 'Источник заказа', 'text']] },
       { title: 'Договор', fields: [['contractNo', 'Номер договора', 'text'], ['sum', 'Сумма договора, ₽', 'text'], ['prepay', 'Дата предоплаты', 'date'], ['contractDate', 'Дата заключения договора', 'date']] },
       { title: 'Сроки', fields: [['start', 'Начало изготовления', 'date'], ['workDays', 'Срок изготовления, раб. дней', 'text'], ['due', 'Дата сдачи (считается сама)', 'date'], ['measure', 'Дата замера', 'date'], ['install', 'Дата монтажа', 'date'], ['act', 'Акт подписан, дата', 'date']] },
       { title: 'Документы', fields: [['tz', 'Техзадание (ссылка или «есть»)', 'text'], ['projectDoc', 'Проект (ссылка или «есть»)', 'text'], ['estimate', 'Смета (ссылка или «есть»)', 'text']] },
@@ -540,7 +540,7 @@
     if (projectsMeta && projectsMeta[key]) return { error: 'Проект «' + key + '» уже есть: выберите другое название' };
     var miss = leadMissing(l, leadStage(l), 5);
     if (miss.length) return { error: 'Чтобы создать проект, заполните: ' + miss.map(leadFieldLabel).join(', '), missing: miss };
-    var f = {}; ['client', 'phone', 'address', 'next', 'contactId'].forEach(function (k) { var v = leadField(l, k); if (v) f[k] = v; });
+    var f = {}; ['client', 'phone', 'address', 'next', 'contactId', 'source'].forEach(function (k) { var v = leadField(l, k); if (v) f[k] = v; });
     var project = { status: 'work', stage: CRM.FIRST, f: f, lead: { id: l.id, name: l.name, f: Object.assign({}, l.f) }, hist: [{ at: now, t: 'Создан из лида «' + (l.name || '') + '»' }].concat(l.hist || []).slice(0, 60), updatedAt: now };
     var lead = Object.assign({}, l); lead.status = 'won'; lead.projectKey = key; lead.updatedAt = now; leadPush(lead, 'Создан проект «' + key + '»', now);
     return { lead: lead, project: project };

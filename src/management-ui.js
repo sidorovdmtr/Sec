@@ -7,6 +7,8 @@
     return rows;
   }
   function mgmtTitle(k){
+    if(k.startsWith('channel:'))return 'Источник · '+k.slice(8);
+    if(k.startsWith('budget:'))return 'Бюджет · '+k.slice(7,14)+' · '+k.slice(15);
     if(k.startsWith('article:')){
       const [sign,a]=JSON.parse(k.slice(8));
       return (sign>0?'Приход · ':'Расход · ')+(a||'Без статьи');
@@ -21,7 +23,8 @@
   }
   function mgmtValue(k,v){
     if(v==null)return '—';
-    return /^(interest|rate):/.test(k)?money(v):Management.labels[v]||v;
+    if(k.startsWith('channel:'))return v;
+    return /^(interest|rate|budget):/.test(k)?money(v):Management.labels[v]||v;
   }
   function mgmtDraft(){
     const p={...reportSettings.management};
@@ -42,7 +45,22 @@
       if(!Number.isSafeInteger(n)||n<0||!String(v).trim())throw Error('Проверьте сумму в рублях.');
       return n;
     }
-    if(action==='report-mgmt-setup'){
+    if(action==='report-mgmt-clear')mgmtStage([[b.dataset.id,null]]);
+    else if(['report-mgmt-lock','report-mgmt-unlock','report-mgmt-budget'].includes(action)){
+      const name=Channels.clean($('#channel-name').value);
+      if(!name&&action!=='report-mgmt-unlock')throw Error('Укажите источник.');
+      report.channelName=name;
+      if(action==='report-mgmt-budget'){
+        const month=$('#channel-month').value;
+        if(!KC.validDate(month+'-01'))throw Error('Укажите месяц.');
+        report.budgetMonth=month;
+        mgmtStage([[Channels.budget(name,month),amount($('#channel-amount').value)]]);
+      }else{
+        const boxes=[...document.querySelectorAll('[data-channel-article]:checked')];
+        if(!boxes.length)throw Error('Отметьте статьи расходов.');
+        mgmtStage(boxes.map(input=>[input.value,action==='report-mgmt-lock'?name:null]));
+      }
+    }else if(action==='report-mgmt-setup'){
       const parts=$('#mgmt-setup').value.split('|').map(v=>v.trim());
       if(parts.length!==3||!parts.every(Boolean)||!amount(parts[0]))throw Error('Укажите ставку и два списка фамилий через |');
       mgmtStage([['rate:2026-01',amount(parts[0])],['alfa',parts[1]],['cash',parts[2]]]);
@@ -71,7 +89,7 @@
     else if(action==='report-mgmt-find'){report.findOp=$('#mgmt-search').value;report.opLimit=40;}
     else if(action==='report-mgmt-more')report.opLimit=(report.opLimit||40)+40;
     else if(action==='report-mgmt-audit')report.book='audit';
-    else if(action==='report-mgmt-settings'){report.tab='management';report.workspace='editor';}
+    else if(action==='report-mgmt-settings'){report.tab=report.book==='channels'?'channels':'management';report.workspace='editor';}
   }
   function mgmtCodes(sign){
     return sign>0?['','op','loan','owner']:['','op','equipment','tax','repay','interest','owner','other'];
@@ -189,7 +207,11 @@
     push('fixed','Состав постоянных',[['Статья','Сумма, ₽'],...period.articles.filter(a=>a.fixed).map(a=>[a.name,rub(a.fixed)])]);
     push('audit','Проверка данных',[['Проверка','Детали'],...checks]);
     push('audit','Детализация учёта',[['Дата','Контрагент','Статья','Проект','Сумма, ₽','Категория'],...d.lines.map(({r,code})=>[r.date,r.counterparty,r.article,r.project,rub(r.amount),Management.labels[code]])]);
-    return {d,sheets,checks};
+    const channels=Channels.report(S.meta,p,d);
+    push('channels','Каналы заказов',channels.summary);
+    push('channels','Каналы по месяцам',channels.detail);
+    push('channels','Заказы по каналам',channels.orders);
+    return {d,sheets,checks,channels};
   }
   function mgmtSheets(projects){return mgmtData(projects).sheets;}
   function mgmtTable(sheet){
@@ -200,14 +222,15 @@
   }
   function mgmtReader(projects){
     const book=report.book||'overview';
-    const menu=[['overview','Обзор бизнеса'],['profit','Финансовый результат'],['owner','Собственник и зарплата'],['cash','Деньги и кредиты'],['projects','Экономика проектов'],['cost','Аналитика выплат'],['parties','Контрагенты'],['fixed','Постоянные расходы'],['audit','Контроль данных'],['operations','Операции с фильтрами']];
+    const menu=[['overview','Обзор бизнеса'],['profit','Финансовый результат'],['owner','Собственник и зарплата'],['cash','Деньги и кредиты'],['projects','Экономика проектов'],['channels','Каналы заказов'],['cost','Аналитика выплат'],['parties','Контрагенты'],['fixed','Постоянные расходы'],['audit','Контроль данных'],['operations','Операции с фильтрами']];
     let h='<section class="glass report-panel"><label>Вид отчёта<select class="input" data-report-field="book">'+reportOptions(menu,book)+'</select></label>';
     if(book==='operations')return h+'</section>';
-    const {d,sheets,checks}=mgmtData(projects),t=d.total;
+    const {d,sheets,checks,channels}=mgmtData(projects),t=d.total;
     if(!d.months.length)return h+'Период ещё не наступил.</section>';
     const warn=checks.length?'<button class="btn" data-act="report-mgmt-audit">Предварительно · проверить '+checks.length+'</button>':'';
     h+='<small>Вся компания · по '+esc(ruDateFull(d.end))+' · начисление зарплаты за начавшийся месяц целиком</small>'+warn+
       '<div class="row wrap gap8"><button class="btn" data-act="report-mgmt-settings">Настроить учёт</button><button class="btn" data-act="report-mgmt-export">Excel · все разделы</button><button class="btn" data-act="report-mgmt-print">Печать / PDF</button></div></section>';
+    if(book==='channels')h+=channelChart(channels);
     if(book==='overview'){
       const contracts=sheets.find(s=>s.id==='projects').rows.slice(1).filter(r=>r[2]==='Закрыт'&&typeof r[3]==='number'&&r[3]>0);
       const average=contracts.length?money(Math.round(contracts.reduce((sum,r)=>sum+Math.round(r[3]*100),0)/contracts.length)):'—';
@@ -222,4 +245,43 @@
     if(book==='projects')h+='<label>Сначала<select class="input" data-report-field="sortProjects">'+reportOptions([['8','Самые прибыльные'],['-8','Самые убыточные'],['9','Высокая маржа'],['10','Самые долгие'],['11','Высокая прибыль в день']],report.sortProjects||'8')+'</select></label>';
     if(book==='audit')h+='<button class="btn" data-act="report-mgmt-settings">Перейти к исправлениям</button>';
     return h+sheets.filter(s=>s.id===book).map(mgmtTable).join('');
+  }
+  function channelList(id,p){
+    const names=[...Channels.names(S.meta,p).values()].sort((a,b)=>a.localeCompare(b,'ru'));
+    return '<datalist id="'+id+'">'+names.map(v=>'<option value="'+esc(v)+'"></option>').join('')+'</datalist>';
+  }
+  function channelEditor(p){
+    const articles=new Map();
+    function add(a){if(Channels.key(a))articles.set(Channels.lock(a),Channels.clean(a));}
+    S.meta.articles.filter(a=>a.kind==='expense'&&!a.system&&!a.archived).forEach(a=>add(a.name));
+    S.records.filter(r=>Management.actual(r)&&r.amount<0).forEach(r=>add(r.article));
+    for(const k of Object.keys(p))if(k.startsWith('channel:')&&!articles.has(k))add(k.slice(8));
+    const m=report.budgetMonth||reportRange()[0].slice(0,7);
+    return '<section class="glass report-panel"><h3>Каналы заказов</h3>'+
+      '<label>Источник<input id="channel-name" class="input" list="budget-channels" value="'+esc(report.channelName||'')+'" placeholder="Выберите или введите канал"></label>'+channelList('budget-channels',p)+
+      '<small>Выберите статьи расходов. Замок действует за все годы. Каждая статья относится к одному каналу. Смена замка переносит расходы в новый канал.</small>'+
+      '<div class="mgmt-scroll">'+[...articles].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([k,a])=>
+        '<label class="report-article"><span><input type="checkbox" data-channel-article value="'+esc(k)+'"> '+esc(a)+'</span>'+(p[k]?'<small>🔒 '+esc(p[k])+'</small>':'')+'</label>').join('')+'</div>'+
+      '<div class="row wrap gap8"><button class="btn main" data-act="report-mgmt-lock">🔒 Закрепить за источником</button><button class="btn" data-act="report-mgmt-unlock">Снять замок</button></div>'+
+      '<details><summary>Фактические расходы вручную</summary><p class="small">Сумма заменяет расходы по статьям только для этого канала и месяца. На прибыль и операции не влияет. Для бесплатного канала укажите 0.</p>'+
+      '<label>Месяц<input type="month" class="input" id="channel-month" value="'+esc(m)+'"></label><label>Потрачено, ₽<input class="input" id="channel-amount" inputmode="decimal"></label>'+
+      '<button class="btn main" data-act="report-mgmt-budget">В черновик · бюджет</button>'+
+      Object.keys(p).filter(k=>k.startsWith('budget:')&&p[k]!=null).sort().reverse().map(k=>'<div class="report-article">'+esc(mgmtTitle(k))+' · '+money(p[k])+'<button class="btn" data-act="report-mgmt-clear" data-id="'+esc(k)+'">Убрать сумму</button></div>').join('')+'</details></section>';
+  }
+  function channelChart(data){
+    const metric=report.channelMetric||'income';
+    const colors=['#508cff','#ffb254','#1abc9c','#ab82ff','#ed749b','#7cb6c5'];
+    const color=i=>colors[i]||'hsl('+Math.round(i*137.5%360)+' 65% 58%)';
+    const format=v=>metric==='orders'||metric==='leads'?String(v):money(v);
+    return '<section class="glass report-panel"><h3>Распределение по месяцам</h3>'+
+      '<select aria-label="Показатель каналов" class="input" data-report-field="channelMetric">'+reportOptions([['income','Поступления'],['orders','Заказы'],['leads','Заявки'],['spend','Расходы на канал']],metric)+'</select>'+
+      '<div class="row wrap gap8 small">'+data.rows.map((r,i)=>'<span><b style="color:'+color(i)+'">●</b> '+esc(r.name)+'</span>').join('')+'</div>'+
+      data.months.map(m=>{
+        const values=data.rows.map(r=>r.series.get(m)[metric]);
+        const total=values.reduce((a,b)=>a+(b||0),0);
+        const bar=values.map((v,i)=>v?'<span style="background:'+color(i)+';width:'+(v/total*100)+'%"></span>':'').join('');
+        return '<details><summary>'+m+' · '+(values.some(v=>v!=null)?format(total):'—')+
+          '<span class="channel-bar">'+bar+'</span></summary>'+values.map((v,i)=>v==null?'':frow(esc(data.rows[i].name),format(v)+' · '+pct(total?v/total:null))).join('')+'</details>';
+      }).join('')+
+      '<small>Заявка — лид в месяце создания. Заказ — один проект по дате договора, затем предоплаты, старта, первой операции или создания. Поступления — по дате оплаты. Цена заявки и заказа равна расходам канала за период, делённым на количество лидов или заказов. При неполном бюджете цена не рассчитывается.</small></section>';
   }

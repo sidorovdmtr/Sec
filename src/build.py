@@ -4,7 +4,7 @@ H=os.path.dirname(os.path.abspath(__file__))+'/'
 # Не заменяем готовую сборку при ошибках финансовых расчётов.
 subprocess.run(['node', H+'test_core.js'], cwd=H, check=True)
 core=open(H+'core.js',encoding='utf-8').read()
-app=Path(H+'management.js').read_text(encoding='utf-8')+'\n'+Path(H+'app.js').read_text(encoding='utf-8').replace('/* MANAGEMENT_UI */',Path(H+'management-ui.js').read_text(encoding='utf-8'))
+app=Path(H+'channels.js').read_text(encoding='utf-8')+'\n'+Path(H+'management.js').read_text(encoding='utf-8')+'\n'+Path(H+'app.js').read_text(encoding='utf-8').replace('/* MANAGEMENT_UI */',Path(H+'management-ui.js').read_text(encoding='utf-8'))
 css=open(H+'style.css',encoding='utf-8').read()
 reports=Path(H+'reports.js').read_text(encoding='utf-8')
 contacts=Path(H+'contacts.js').read_text(encoding='utf-8')

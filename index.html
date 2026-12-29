@@ -409,6 +409,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .mgmt-table tr>:first-child{text-align:left;white-space:normal;min-width:110px;max-width:180px;overflow-wrap:anywhere;position:sticky;left:0;background:Canvas;color:CanvasText}
 .mgmt-table th:first-child{z-index:2}
 @media print{.mgmt-scroll{max-height:none;overflow:visible}.mgmt-table{font-size:8pt}.mgmt-table :is(td,th){padding:2px;white-space:normal;overflow-wrap:anywhere}.nav,.btn,.chip{display:none!important}body,#main{overflow:visible!important;height:auto!important} @page{size:landscape}}
+.channel-bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--track);margin-top:5px}
 
 </style>
 </head>
@@ -806,7 +807,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     // что нужно заполнить, чтобы уйти с этой стадии вперёд (черновик; остальные переходы без обязательных полей)
     REQUIRED: { 5: ['contractNo', 'sum', 'prepay'], 6: ['measure'], 7: ['tz'], 8: ['projectDoc'], 9: ['estimate'], 13: ['install'], 15: ['act'] },
     FIELDS: [
-      { title: 'Клиент', fields: [['client', 'Клиент', 'text'], ['phone', 'Телефон', 'text'], ['address', 'Адрес объекта', 'text'], ['resp', 'Ответственный', 'text']] },
+      { title: 'Клиент', fields: [['client', 'Клиент', 'text'], ['phone', 'Телефон', 'text'], ['address', 'Адрес объекта', 'text'], ['resp', 'Ответственный', 'text'], ['source', 'Источник заказа', 'text']] },
       { title: 'Договор', fields: [['contractNo', 'Номер договора', 'text'], ['sum', 'Сумма договора, ₽', 'text'], ['prepay', 'Дата предоплаты', 'date'], ['contractDate', 'Дата заключения договора', 'date']] },
       { title: 'Сроки', fields: [['start', 'Начало изготовления', 'date'], ['workDays', 'Срок изготовления, раб. дней', 'text'], ['due', 'Дата сдачи (считается сама)', 'date'], ['measure', 'Дата замера', 'date'], ['install', 'Дата монтажа', 'date'], ['act', 'Акт подписан, дата', 'date']] },
       { title: 'Документы', fields: [['tz', 'Техзадание (ссылка или «есть»)', 'text'], ['projectDoc', 'Проект (ссылка или «есть»)', 'text'], ['estimate', 'Смета (ссылка или «есть»)', 'text']] },
@@ -958,7 +959,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     if (projectsMeta && projectsMeta[key]) return { error: 'Проект «' + key + '» уже есть: выберите другое название' };
     var miss = leadMissing(l, leadStage(l), 5);
     if (miss.length) return { error: 'Чтобы создать проект, заполните: ' + miss.map(leadFieldLabel).join(', '), missing: miss };
-    var f = {}; ['client', 'phone', 'address', 'next', 'contactId'].forEach(function (k) { var v = leadField(l, k); if (v) f[k] = v; });
+    var f = {}; ['client', 'phone', 'address', 'next', 'contactId', 'source'].forEach(function (k) { var v = leadField(l, k); if (v) f[k] = v; });
     var project = { status: 'work', stage: CRM.FIRST, f: f, lead: { id: l.id, name: l.name, f: Object.assign({}, l.f) }, hist: [{ at: now, t: 'Создан из лида «' + (l.name || '') + '»' }].concat(l.hist || []).slice(0, 60), updatedAt: now };
     var lead = Object.assign({}, l); lead.status = 'won'; lead.projectKey = key; lead.updatedAt = now; leadPush(lead, 'Создан проект «' + key + '»', now);
     return { lead: lead, project: project };
@@ -1873,6 +1874,85 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
+// Атрибуция по календарным событиям. Бюджет — аналитика, не дополнительное списание.
+const Channels=(()=>{
+  const clean=v=>String(v||'').trim().replace(/\s+/g,' ');
+  const key=v=>clean(v).toLocaleLowerCase('ru').replace(/ё/g,'е');
+  const source=card=>clean(card?.f?.source??card?.lead?.f?.source);
+  const lock=a=>'channel:'+key(a);
+  const budget=(name,m)=>'budget:'+m+':'+key(name);
+  function names(meta,p={}){
+    const map=new Map();
+    function add(v){if(key(v)&&!map.has(key(v)))map.set(key(v),clean(v));}
+    Object.values(meta.projects||{}).forEach(c=>add(source(c)));
+    Object.values(meta.leads||{}).forEach(l=>add(l.f?.source));
+    for(const [k,v] of Object.entries(p)){
+      if(k.startsWith('channel:'))add(v);
+      if(k.startsWith('budget:')&&v!=null)add(k.slice(15));
+    }
+    return map;
+  }
+  function report(meta,p,d){
+    const labels=names(meta,p), months=d.months.map(x=>x.m);
+    const table=new Map(), orders=[],bounds=KC.projectOperationBounds(d.history.map(x=>x.r));
+    const blank=()=>({orders:0,leads:0,income:0,contracts:0,auto:0,spend:null});
+    const group=v=>{
+      const id=key(v);
+      if(!table.has(id))table.set(id,{id,name:labels.get(id)||clean(v)||'Без источника',series:new Map(months.map(m=>[m,blank()])),...blank()});
+      return table.get(id);
+    };
+    const locked=new Set();
+    for(const [k,v] of Object.entries(p))if(k.startsWith('channel:')&&v)locked.add(key(v));
+    const inScope=date=>KC.validDate(date)&&months.includes(date.slice(0,7))&&date<=d.end;
+    for(const lead of Object.values(meta.leads||{})){
+      const date=lead.createdAt?.slice(0,10);
+      if(!lead.deleted&&!lead.trash?.deleted&&inScope(date))group(lead.f?.source).series.get(date.slice(0,7)).leads++;
+    }
+    for(const [name,card] of Object.entries(meta.projects||{})){
+      if(KC.projectInTrash(card))continue;
+      const f=card.f||{};
+      const date=[f.contractDate,f.prepay,f.start,bounds.get(name)?.[0],card.createdAt?.slice(0,10),card.hist?.find(e=>/^(Карточка создана|Создан из лида)/.test(e.t))?.at?.slice(0,10)].find(KC.validDate);
+      if(!inScope(date))continue;
+      const ch=group(source(card)), x=ch.series.get(date.slice(0,7)), sum=KC.parseMoney(f.sum);
+      x.orders++;
+      if(Number.isFinite(sum))x.contracts+=sum;
+      orders.push([ch.name,name,date,Number.isFinite(sum)?sum/100:'—']);
+    }
+    for(const {r,code} of d.lines){
+      const m=r.date.slice(0,7);
+      if(r.amount>0&&code==='op')group(r.project?source(meta.projects[r.project]):'').series.get(m).income+=r.amount;
+      const name=p[lock(r.article)];
+      if(r.amount<0&&name)group(name).series.get(m).auto-=r.amount;
+    }
+    for(const name of labels.values()){
+      if(locked.has(key(name))||months.some(m=>p[budget(name,m)]!=null))group(name);
+    }
+    const rows=[...table.values()];
+    for(const ch of rows){
+      for(const [m,x] of ch.series){
+        x.manual=p[budget(ch.name,m)]??null;
+        x.spend=x.manual??(locked.has(ch.id)?x.auto:null);
+        for(const k of ['orders','leads','contracts','income','auto'])ch[k]+=x[k];
+        if(x.spend!==null)ch.spend=(ch.spend||0)+x.spend;
+      }
+      ch.partial=ch.spend!==null&&[...ch.series.values()].some(x=>x.spend===null);
+    }
+    const total=k=>rows.reduce((n,r)=>n+(r[k]||0),0);
+    const share=(n,den)=>den?Number((n*100/den).toFixed(2)):'—';
+    const cost=(x,k)=>x.spend==null||x.partial||!x[k]?'—':Math.round(x.spend/x[k])/100;
+    const rub=n=>n==null?'—':n/100;
+    rows.sort((a,b)=>b.income-a.income||b.orders-a.orders||a.name.localeCompare(b.name,'ru'));
+    const summary=[['Канал','Заказы','Заказы, %','Заявки','Заявки, %','Договоры, ₽','Поступления, ₽','Доля денег, %','Расход, ₽','Цена заявки, ₽','Цена заказа, ₽','Бюджет']];
+    const detail=[['Месяц','Канал','Заказы','Заявки','Поступления, ₽','По статьям, ₽','Вручную, ₽','Учтено, ₽','Цена заявки, ₽','Цена заказа, ₽']];
+    for(const ch of rows){
+      summary.push([ch.name,ch.orders,share(ch.orders,total('orders')),ch.leads,share(ch.leads,total('leads')),rub(ch.contracts),rub(ch.income),share(ch.income,total('income')),rub(ch.spend),cost(ch,'leads'),cost(ch,'orders'),ch.partial?'Неполный':ch.spend==null?'Не задан':'Учтён']);
+      for(const [m,x] of ch.series)detail.push([m,ch.name,x.orders,x.leads,rub(x.income),rub(x.auto),rub(x.manual),rub(x.spend),cost(x,'leads'),cost(x,'orders')]);
+    }
+    return {rows,months,summary,detail,orders:[['Канал','Проект','Дата заказа','Договор, ₽'],...orders]};
+  }
+  return {key,clean,names,source,lock,budget,report};
+})();
+
 // Управленческий слой. Все суммы до формирования Excel остаются целыми копейками.
 const Management = (function(){
   const labels={op:'Операционная',equipment:'Оборудование',tax:'Налоги',loan:'Кредит получен',repay:'Платёж по кредиту',interest:'Только проценты',owner:'Расчёты с собственником',salary:'Выплата директору',other:'Операционная · не зарплата'};
@@ -2103,7 +2183,7 @@ const Management = (function(){
       contactPage.rows=[];contactPage.draft=null;contactPage.before=null;contactPage.mode='';contactImport=null;
       clearTimeout(Remote.timer);
       if (reportWatch) reportWatch();
-      settingsGeneration++;report.findOp='';reportWatch=null;report.lockNames.clear();report.matchProject='';report.savedList=null;reportSettings=emptyReportSettings();report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
+      settingsGeneration++;report.findOp='';reportWatch=null;report.channelName='';report.lockNames.clear();report.matchProject='';report.savedList=null;reportSettings=emptyReportSettings();report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
       if (estimateWatch) estimateWatch.stop();
       estimateWatch = null;
       projectEstimates.clear();
@@ -3201,11 +3281,11 @@ const Management = (function(){
     var secs = C.FIELDS.map(function (sec) {
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
-        var picker=k==='phone' && !readOnly, value=KC.crmField(pm,k);
+        var picker=k==='phone' && !readOnly, value=k==='source'?Channels.source(pm):KC.crmField(pm,k);
         var yearHint=(k==='start'||k==='due') && !value && confirmedYears.length;
         var hint=yearHint ? '<small class="project-year" id="cf-'+k+'-year">'+
           esc(confirmedYears.join(', '))+' · год проекта</small>' : '';
-        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(k==='due'&&KC.crmField(pm,'dueFromOperations')==='yes'?'Дата сдачи':fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '" type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
+        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(k==='due'&&KC.crmField(pm,'dueFromOperations')==='yes'?'Дата сдачи':fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '"'+(k==='source'?' list="project-channels"':'')+' type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
       }).join('') + '</div></div>';
     }).join('');
     var hist = (pm.hist || []).slice(0, 8).map(function (x) { return '<div class="small"><span class="mu">' + esc(ruDate(x.at)) + '</span> ' + esc(x.t) + '</div>'; }).join('');
@@ -3214,7 +3294,7 @@ const Management = (function(){
       '<label class="cflabel"><span>Причина особого внимания</span><input class="input" type="text" id="project-focus-note" maxlength="240" value="' +
       esc(focusNote) + '"></label></div>';
     head += '<section id="project-operation-period" class="glass report-panel">'+projectPeriodHtml(key)+'</section>';
-    return head + '<div class="project-field-groups">' + focusEditor + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
+    return head + channelList('project-channels') + '<div class="project-field-groups">' + focusEditor + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
   }
 
   /* ---------- CRM: лиды ---------- */
@@ -3284,7 +3364,7 @@ const Management = (function(){
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
         var picker=k==='phone';
-        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="lf-' + k + '" type="' + fd[2] + '" value="' + esc(KC.leadField(l, k)) + '" autocomplete="off"></label>' + (picker?contactPickButton('lead',null,l.f?.contactId)+'</div>':'');
+        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="lf-' + k + '"'+(k==='source'?' list="lead-channels"':'')+' type="' + fd[2] + '" value="' + esc(KC.leadField(l, k)) + '" autocomplete="off"></label>' + (picker?contactPickButton('lead',null,l.f?.contactId)+'</div>':'');
       }).join('') + '</div></div>';
     }).join('');
   }
@@ -3315,7 +3395,7 @@ const Management = (function(){
     return head + tasksBlock('lead', l.id) + ldFieldHtml(l, miss, l.status === 'lead' ? req : []) + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История</div>' + hist + '</div>' : '');
   }
   function ldNewForm() {
-    return '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><label class="cflabel"><span>Название заявки</span><input class="input" id="lp-name" placeholder="Например: Кухня Иванова" autocomplete="off"></label><label class="cflabel"><span>Телефон</span><input class="input" id="lp-phone" autocomplete="off"></label>' + contactPickButton('leadNew',null,S.lcard?.contact?.id) + '<label class="cflabel"><span>Источник обращения</span><input class="input" id="lp-source" placeholder="Сайт, Авито, звонок…" autocomplete="off"></label><button type="button" class="btn main" data-act="ld-new-save">Создать заявку</button></div>';
+    return '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><label class="cflabel"><span>Название заявки</span><input class="input" id="lp-name" placeholder="Например: Кухня Иванова" autocomplete="off"></label><label class="cflabel"><span>Телефон</span><input class="input" id="lp-phone" autocomplete="off"></label>' + contactPickButton('leadNew',null,S.lcard?.contact?.id) + '<label class="cflabel"><span>Источник обращения</span><input class="input" id="lp-source" list="lead-channels" placeholder="Сайт, Авито, звонок…" autocomplete="off"></label><button type="button" class="btn main" data-act="ld-new-save">Создать заявку</button></div>';
   }
   function renderLCard() {
     var c = S.lcard, host = $('#lcard');
@@ -3324,7 +3404,7 @@ const Management = (function(){
     var l = ldCur(), title = c.isNew ? 'Новая заявка' : l ? (l.name || 'Без названия') : '', body = c.isNew ? ldNewForm() : l ? ldView(l) : '';
     var labels = { lead: 'лид', later: 'долгострой', lost: 'не прошла', won: 'проект' }, pill = l ? '<span class="pill ' + (l.status === 'lost' ? 'bad' : l.status === 'won' ? '' : 'warn') + '">' + labels[l.status] + '</span>' : '<span></span>';
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
-    host.innerHTML = '<div class="sheet" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="ld-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div>' + pill + '</div>' + body + '</div></div>';
+    host.innerHTML = '<div class="sheet" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="ld-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div>' + pill + '</div>' + channelList('lead-channels') + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
   }
   function ldAction(a, t) {
@@ -5455,6 +5535,8 @@ const Management = (function(){
     return rows;
   }
   function mgmtTitle(k){
+    if(k.startsWith('channel:'))return 'Источник · '+k.slice(8);
+    if(k.startsWith('budget:'))return 'Бюджет · '+k.slice(7,14)+' · '+k.slice(15);
     if(k.startsWith('article:')){
       const [sign,a]=JSON.parse(k.slice(8));
       return (sign>0?'Приход · ':'Расход · ')+(a||'Без статьи');
@@ -5469,7 +5551,8 @@ const Management = (function(){
   }
   function mgmtValue(k,v){
     if(v==null)return '—';
-    return /^(interest|rate):/.test(k)?money(v):Management.labels[v]||v;
+    if(k.startsWith('channel:'))return v;
+    return /^(interest|rate|budget):/.test(k)?money(v):Management.labels[v]||v;
   }
   function mgmtDraft(){
     const p={...reportSettings.management};
@@ -5490,7 +5573,22 @@ const Management = (function(){
       if(!Number.isSafeInteger(n)||n<0||!String(v).trim())throw Error('Проверьте сумму в рублях.');
       return n;
     }
-    if(action==='report-mgmt-setup'){
+    if(action==='report-mgmt-clear')mgmtStage([[b.dataset.id,null]]);
+    else if(['report-mgmt-lock','report-mgmt-unlock','report-mgmt-budget'].includes(action)){
+      const name=Channels.clean($('#channel-name').value);
+      if(!name&&action!=='report-mgmt-unlock')throw Error('Укажите источник.');
+      report.channelName=name;
+      if(action==='report-mgmt-budget'){
+        const month=$('#channel-month').value;
+        if(!KC.validDate(month+'-01'))throw Error('Укажите месяц.');
+        report.budgetMonth=month;
+        mgmtStage([[Channels.budget(name,month),amount($('#channel-amount').value)]]);
+      }else{
+        const boxes=[...document.querySelectorAll('[data-channel-article]:checked')];
+        if(!boxes.length)throw Error('Отметьте статьи расходов.');
+        mgmtStage(boxes.map(input=>[input.value,action==='report-mgmt-lock'?name:null]));
+      }
+    }else if(action==='report-mgmt-setup'){
       const parts=$('#mgmt-setup').value.split('|').map(v=>v.trim());
       if(parts.length!==3||!parts.every(Boolean)||!amount(parts[0]))throw Error('Укажите ставку и два списка фамилий через |');
       mgmtStage([['rate:2026-01',amount(parts[0])],['alfa',parts[1]],['cash',parts[2]]]);
@@ -5519,7 +5617,7 @@ const Management = (function(){
     else if(action==='report-mgmt-find'){report.findOp=$('#mgmt-search').value;report.opLimit=40;}
     else if(action==='report-mgmt-more')report.opLimit=(report.opLimit||40)+40;
     else if(action==='report-mgmt-audit')report.book='audit';
-    else if(action==='report-mgmt-settings'){report.tab='management';report.workspace='editor';}
+    else if(action==='report-mgmt-settings'){report.tab=report.book==='channels'?'channels':'management';report.workspace='editor';}
   }
   function mgmtCodes(sign){
     return sign>0?['','op','loan','owner']:['','op','equipment','tax','repay','interest','owner','other'];
@@ -5637,7 +5735,11 @@ const Management = (function(){
     push('fixed','Состав постоянных',[['Статья','Сумма, ₽'],...period.articles.filter(a=>a.fixed).map(a=>[a.name,rub(a.fixed)])]);
     push('audit','Проверка данных',[['Проверка','Детали'],...checks]);
     push('audit','Детализация учёта',[['Дата','Контрагент','Статья','Проект','Сумма, ₽','Категория'],...d.lines.map(({r,code})=>[r.date,r.counterparty,r.article,r.project,rub(r.amount),Management.labels[code]])]);
-    return {d,sheets,checks};
+    const channels=Channels.report(S.meta,p,d);
+    push('channels','Каналы заказов',channels.summary);
+    push('channels','Каналы по месяцам',channels.detail);
+    push('channels','Заказы по каналам',channels.orders);
+    return {d,sheets,checks,channels};
   }
   function mgmtSheets(projects){return mgmtData(projects).sheets;}
   function mgmtTable(sheet){
@@ -5648,14 +5750,15 @@ const Management = (function(){
   }
   function mgmtReader(projects){
     const book=report.book||'overview';
-    const menu=[['overview','Обзор бизнеса'],['profit','Финансовый результат'],['owner','Собственник и зарплата'],['cash','Деньги и кредиты'],['projects','Экономика проектов'],['cost','Аналитика выплат'],['parties','Контрагенты'],['fixed','Постоянные расходы'],['audit','Контроль данных'],['operations','Операции с фильтрами']];
+    const menu=[['overview','Обзор бизнеса'],['profit','Финансовый результат'],['owner','Собственник и зарплата'],['cash','Деньги и кредиты'],['projects','Экономика проектов'],['channels','Каналы заказов'],['cost','Аналитика выплат'],['parties','Контрагенты'],['fixed','Постоянные расходы'],['audit','Контроль данных'],['operations','Операции с фильтрами']];
     let h='<section class="glass report-panel"><label>Вид отчёта<select class="input" data-report-field="book">'+reportOptions(menu,book)+'</select></label>';
     if(book==='operations')return h+'</section>';
-    const {d,sheets,checks}=mgmtData(projects),t=d.total;
+    const {d,sheets,checks,channels}=mgmtData(projects),t=d.total;
     if(!d.months.length)return h+'Период ещё не наступил.</section>';
     const warn=checks.length?'<button class="btn" data-act="report-mgmt-audit">Предварительно · проверить '+checks.length+'</button>':'';
     h+='<small>Вся компания · по '+esc(ruDateFull(d.end))+' · начисление зарплаты за начавшийся месяц целиком</small>'+warn+
       '<div class="row wrap gap8"><button class="btn" data-act="report-mgmt-settings">Настроить учёт</button><button class="btn" data-act="report-mgmt-export">Excel · все разделы</button><button class="btn" data-act="report-mgmt-print">Печать / PDF</button></div></section>';
+    if(book==='channels')h+=channelChart(channels);
     if(book==='overview'){
       const contracts=sheets.find(s=>s.id==='projects').rows.slice(1).filter(r=>r[2]==='Закрыт'&&typeof r[3]==='number'&&r[3]>0);
       const average=contracts.length?money(Math.round(contracts.reduce((sum,r)=>sum+Math.round(r[3]*100),0)/contracts.length)):'—';
@@ -5670,6 +5773,45 @@ const Management = (function(){
     if(book==='projects')h+='<label>Сначала<select class="input" data-report-field="sortProjects">'+reportOptions([['8','Самые прибыльные'],['-8','Самые убыточные'],['9','Высокая маржа'],['10','Самые долгие'],['11','Высокая прибыль в день']],report.sortProjects||'8')+'</select></label>';
     if(book==='audit')h+='<button class="btn" data-act="report-mgmt-settings">Перейти к исправлениям</button>';
     return h+sheets.filter(s=>s.id===book).map(mgmtTable).join('');
+  }
+  function channelList(id,p){
+    const names=[...Channels.names(S.meta,p).values()].sort((a,b)=>a.localeCompare(b,'ru'));
+    return '<datalist id="'+id+'">'+names.map(v=>'<option value="'+esc(v)+'"></option>').join('')+'</datalist>';
+  }
+  function channelEditor(p){
+    const articles=new Map();
+    function add(a){if(Channels.key(a))articles.set(Channels.lock(a),Channels.clean(a));}
+    S.meta.articles.filter(a=>a.kind==='expense'&&!a.system&&!a.archived).forEach(a=>add(a.name));
+    S.records.filter(r=>Management.actual(r)&&r.amount<0).forEach(r=>add(r.article));
+    for(const k of Object.keys(p))if(k.startsWith('channel:')&&!articles.has(k))add(k.slice(8));
+    const m=report.budgetMonth||reportRange()[0].slice(0,7);
+    return '<section class="glass report-panel"><h3>Каналы заказов</h3>'+
+      '<label>Источник<input id="channel-name" class="input" list="budget-channels" value="'+esc(report.channelName||'')+'" placeholder="Выберите или введите канал"></label>'+channelList('budget-channels',p)+
+      '<small>Выберите статьи расходов. Замок действует за все годы. Каждая статья относится к одному каналу. Смена замка переносит расходы в новый канал.</small>'+
+      '<div class="mgmt-scroll">'+[...articles].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([k,a])=>
+        '<label class="report-article"><span><input type="checkbox" data-channel-article value="'+esc(k)+'"> '+esc(a)+'</span>'+(p[k]?'<small>🔒 '+esc(p[k])+'</small>':'')+'</label>').join('')+'</div>'+
+      '<div class="row wrap gap8"><button class="btn main" data-act="report-mgmt-lock">🔒 Закрепить за источником</button><button class="btn" data-act="report-mgmt-unlock">Снять замок</button></div>'+
+      '<details><summary>Фактические расходы вручную</summary><p class="small">Сумма заменяет расходы по статьям только для этого канала и месяца. На прибыль и операции не влияет. Для бесплатного канала укажите 0.</p>'+
+      '<label>Месяц<input type="month" class="input" id="channel-month" value="'+esc(m)+'"></label><label>Потрачено, ₽<input class="input" id="channel-amount" inputmode="decimal"></label>'+
+      '<button class="btn main" data-act="report-mgmt-budget">В черновик · бюджет</button>'+
+      Object.keys(p).filter(k=>k.startsWith('budget:')&&p[k]!=null).sort().reverse().map(k=>'<div class="report-article">'+esc(mgmtTitle(k))+' · '+money(p[k])+'<button class="btn" data-act="report-mgmt-clear" data-id="'+esc(k)+'">Убрать сумму</button></div>').join('')+'</details></section>';
+  }
+  function channelChart(data){
+    const metric=report.channelMetric||'income';
+    const colors=['#508cff','#ffb254','#1abc9c','#ab82ff','#ed749b','#7cb6c5'];
+    const color=i=>colors[i]||'hsl('+Math.round(i*137.5%360)+' 65% 58%)';
+    const format=v=>metric==='orders'||metric==='leads'?String(v):money(v);
+    return '<section class="glass report-panel"><h3>Распределение по месяцам</h3>'+
+      '<select aria-label="Показатель каналов" class="input" data-report-field="channelMetric">'+reportOptions([['income','Поступления'],['orders','Заказы'],['leads','Заявки'],['spend','Расходы на канал']],metric)+'</select>'+
+      '<div class="row wrap gap8 small">'+data.rows.map((r,i)=>'<span><b style="color:'+color(i)+'">●</b> '+esc(r.name)+'</span>').join('')+'</div>'+
+      data.months.map(m=>{
+        const values=data.rows.map(r=>r.series.get(m)[metric]);
+        const total=values.reduce((a,b)=>a+(b||0),0);
+        const bar=values.map((v,i)=>v?'<span style="background:'+color(i)+';width:'+(v/total*100)+'%"></span>':'').join('');
+        return '<details><summary>'+m+' · '+(values.some(v=>v!=null)?format(total):'—')+
+          '<span class="channel-bar">'+bar+'</span></summary>'+values.map((v,i)=>v==null?'':frow(esc(data.rows[i].name),format(v)+' · '+pct(total?v/total:null))).join('')+'</details>';
+      }).join('')+
+      '<small>Заявка — лид в месяце создания. Заказ — один проект по дате договора, затем предоплаты, старта, первой операции или создания. Поступления — по дате оплаты. Цена заявки и заказа равна расходам канала за период, делённым на количество лидов или заказов. При неполном бюджете цена не рассчитывается.</small></section>';
   }
 
   function emptyReportSettings() {return {names:{},locks:{},years:{},reviewed:{},management:{}};}
@@ -6073,8 +6215,8 @@ const Management = (function(){
           (hints.length?'<div class="small mu">Возможные проекты: '+hints.map(esc).join(', ')+'</div>':'')+'</article>';
       }).join('')+'</div>';
   }
-  var reportFilters={status:'actual',direction:'',wallet:'',counterparty:'',article:'',project:''};
-  var reportFacetLabels={status:'Статус',direction:'Вид операции',wallet:'Счёт',counterparty:'Контрагент',article:'Статья',project:'Проект'};
+  var reportFilters={status:'actual',channel:'',direction:'',wallet:'',counterparty:'',article:'',project:''};
+  var reportFacetLabels={status:'Статус',channel:'Источник заказа',direction:'Вид операции',wallet:'Счёт',counterparty:'Контрагент',article:'Статья',project:'Проект'};
   function reportFacetOptions(rows) {
     function values(field,empty,format) {
       var available=new Set(rows.map(function (row) {return row[field]||'';}));
@@ -6083,16 +6225,22 @@ const Management = (function(){
         return a.localeCompare(b,'ru');
       }).map(function (value) {return ['value:'+value,format?format(value):value];}));
     }
+    const channels=Channels.names(S.meta,reportSettings.management);
+    const channelOptions=[['','Все'],['missing','Без источника'],...[...channels].map(([id,name])=>['value:'+id,name])];
     var projectOptions=values('project','Без проекта');
     projectOptions.push(['selected','Отмеченные проекты года']);
     return {status:[['actual','Фактические'],['planned','Плановые'],['all','Все']],
       direction:[['','Все'],['income','Приходы'],['expense','Расходы']],wallet:values('wallet','Без счёта',wname),
-      counterparty:values('counterparty','Без контрагента'),article:values('article','Без статьи'),project:projectOptions};
+      counterparty:values('counterparty','Без контрагента'),article:values('article','Без статьи'),project:projectOptions,channel:channelOptions};
   }
   function reportReadRows(rows,projects) {
     var selected=new Set(projects.selected);
     return rows.filter(function (row) {
       if (KC.isOffReport(row)) return false;
+      if(reportFilters.channel){
+        const id=Channels.key(Channels.source(S.meta.projects[row.project]));
+        if((id?'value:'+id:'missing')!==reportFilters.channel)return false;
+      }
       if (reportFilters.status==='actual'&&row.planned || reportFilters.status==='planned'&&!row.planned) return false;
       if (reportFilters.direction&&(row.amount<0?'expense':'income')!==reportFilters.direction) return false;
       return ['wallet','counterparty','article','project'].every(function (field) {
@@ -6287,7 +6435,7 @@ const Management = (function(){
     S.records.forEach(function (r) {if (r.date) years.add(r.date.slice(0,4));});
     var rows=KCReports.yearRows(S.records,...reportRange()), projects=reportsProjectData();
     projects.policies.forEach(p=>p.years.forEach(y=>years.add(y)));
-    var tabs=[['rules','Контрагенты и статьи'],['management','Управленческий учёт'],['projects','Проекты'],['crossing','Переходящие проекты'],['match','Подбор операций'],['operations','Операции']];
+    var tabs=[['rules','Контрагенты и статьи'],['management','Управленческий учёт'],['channels','Каналы заказов'],['projects','Проекты'],['crossing','Переходящие проекты'],['match','Подбор операций'],['operations','Операции']];
     var views='<div class="wsel" role="group" aria-label="Раздел отчётов">'+
       [['editor','Редактор базы'],['reader','Отчёты']].map(function (pair) {
         return '<button class="chip'+(report.workspace===pair[0]?' on':'')+'" data-act="report-workspace" data-v="'+pair[0]+'">'+pair[1]+'</button>';
@@ -6300,6 +6448,7 @@ const Management = (function(){
       }).join('')+'</div>':'');
     if (report.workspace==='reader') return head+mgmtReader(projects)+(!report.book||report.book==='overview'||report.book==='operations'?reportReader(rows,projects):'');
     head+='<div><button class="btn main" data-act="report-names">Объединить контрагентов</button></div>'+reportDraftPanel();
+    if(report.tab==='channels')return head+channelEditor(mgmtDraft())+reportHistoryPanel();
     if(report.tab==='management')return head+mgmtEditor()+reportHistoryPanel();
     if (report.tab==='match') return head+matchPanel(projects)+reportHistoryPanel();
     if (report.tab==='rules') return head+
@@ -7233,7 +7382,7 @@ const Management = (function(){
       var to = S.mode === 'test' ? 'prod' : 'test';
       if (to === 'prod' && !confirm('Перейти на РАБОЧУЮ базу? Все записи будут настоящими.')) return;
       closeContactPicker();
-      contactPage.rows=[];contactPage.mode='';contactPage.error='';contactImport=null;report.lockNames.clear();report.matchProject='';report.savedList=null;report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
+      contactPage.rows=[];contactPage.mode='';contactPage.error='';contactImport=null;report.channelName='';report.lockNames.clear();report.matchProject='';report.savedList=null;report.preview=null;report.dateReview=null;report.operation='';report.history=[];report.historyScope='';
       lsSet('kc.mode', to); load(); watchReports(); render();
       if (Remote.ready) syncNow(); else remoteInit();
       return;
