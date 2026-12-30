@@ -15,27 +15,50 @@
     return x.name+' · '+(x.amount==null?'По ставке директора':money(x.amount))+
       (x.advance?' · аванс '+money(x.advance)+' ('+x.first+' числа)':'')+' · выплата '+(x.day?x.day+' числа':'без даты');
   }
-  function payPeople(p){
-    return new Map([['director','Генеральный директор'],...Object.entries(p).filter(([k,v])=>k.startsWith('staff:')&&v).map(([k,v])=>[k.slice(6),v])]);
+  function payName(value){
+    return String(KCReports.nameAfter(value,reportSettings.names||{})||'').trim().replace(/\s+/g,' ');
+  }
+  function payArticle(r){
+    const article=KCContacts.nameKey(r.article);
+    // Не считать зарплатой связанные налоги, взносы и комиссии.
+    if(/налог|ндфл|взнос|комисси|возврат|пени|алименты|страхов/.test(article))return false;
+    return /(?:^|[^а-яё])(?:зарплат[а-яё]*|зар\.?(?:\s*плата|\s*пл\.?)|заработн[а-яё]*\s+плат[а-яё]*|з[ ./\\-]*п|оплата труда|фот|оклад|отпускные|больничные|преми[яи]|аванс сотрудник[а-яё]*)(?:$|[^а-яё])/.test(article);
+  }
+  function payPeople(p,today=KC.today()){
+    const people=new Map([['director','Генеральный директор']]);
+    const used=new Set();
+    function add(id,name){
+      const key=KCContacts.nameKey(payName(name));
+      if(!key||used.has(key))return;
+      used.add(key);people.set(id,name);
+    }
+    for(const [k,v] of Object.entries(p))if(k.startsWith('staff:')&&v)add(k.slice(6),v);
+    for(const r of S.records){
+      if(!Management.actual(r)||r.amount>=0||r.date>today||!r.counterparty||p['payrow:'+r.id]||!payArticle(r))continue;
+      if(Management.classify(r,p).code!=='op')continue;
+      const name=payName(r.counterparty),key=KCContacts.nameKey(name);
+      if(!key||used.has(key))continue;
+      add('auto-'+encodeURIComponent(key),name);
+    }
+    return people;
   }
   function payrollData(p,year,person,today=KC.today()){
-    const people=payPeople(p), names=new Map(),paid=new Map(),payments=[],review=[];
+    const people=payPeople(p,today), names=new Map(),paid=new Map(),payments=[],review=[];
     const selected=id=>!person||person===id;
     const monthly=Array.from({length:12},(_,i)=>({month:year+'-'+String(i+1).padStart(2,'0'),plan:0,fact:0}));
     const entries=[],events=[];
     const firstMonth=new Map();
     function start(id,m){if(!firstMonth.has(id)||m<firstMonth.get(id))firstMonth.set(id,m);}
     start('director','2026-01');
-    for(const [id,name] of people)if(id!=='director')names.set(KCContacts.nameKey(name),id);
+    for(const [id,name] of people)if(id!=='director')names.set(KCContacts.nameKey(payName(name)),id);
     for(const k of Object.keys(p))if(p[k]&&/^(schedule|bonus):/.test(k))start(k.split(':')[1],k.slice(-7));
-    const employmentStart=new Map(firstMonth);
+
     for(const r of S.records){
       if(!Management.actual(r)||r.amount>=0||r.date>today||r.date.slice(0,4)>year)continue;
       const x=Management.classify(r,p),choice=p['payrow:'+r.id];
-      const text=[r.article,r.description,r.bankPurpose].join(' ');
-      const looks=/зарплат|заработн|оплата труда|(?:^|\s)з[ /]?п(?:$|\s)|аванс сотрудник/i.test(text);
-      const match=names.get(KCContacts.nameKey(r.counterparty));
-      const automatic=looks&&x.code==='op'&&match&&r.date.slice(0,7)>=employmentStart.get(match)?match:null;
+      const match=names.get(KCContacts.nameKey(payName(r.counterparty)));
+      const looks=payArticle(r)||(!String(r.article||'').trim()&&payArticle({article:[r.description,r.bankPurpose].join(' ')}));
+      const automatic=looks&&x.code==='op'?match:null;
       const id=x.code==='salary'?'director':choice||automatic;
       const m=r.date.slice(0,7);
       if(people.has(id)){
@@ -48,13 +71,21 @@
     }
     for(const [id,name] of people){
       if(!selected(id))continue;
-      let balance=0,schedule={amount:0,day:0,advance:0};
+      let balance=0,schedule={amount:null,day:0,advance:0};
       for(let m=firstMonth.get(id);m&&m<=year+'-12';m=KC.shiftMonth(m,1)){
         const k=id+':'+m;
         if(p['schedule:'+k])schedule=JSON.parse(p['schedule:'+k]);
-        const rate=id==='director'?Management.salary(p,m):schedule.amount;
+        const rate=id==='director'?(p['rate:2026-01']!=null?Management.salary(p,m):null):schedule.amount;
         const correction=JSON.parse(p['bonus:'+k]||'null');
-        const plan=rate+(correction?.amount||0),fact=paid.get(k)||0;
+        const fact=paid.get(k)||0;
+        if(rate===null){
+          if(m.startsWith(year)&&fact){
+            monthly[Number(m.slice(-2))-1].fact+=fact;
+            entries.push({name,m,opening:null,rate:null,correction:null,plan:null,fact,balance:null});
+          }
+          continue;
+        }
+        const plan=rate+(correction?.amount||0);
         const opening=balance,future=m>today.slice(0,7);
         if(!future)balance+=plan-fact;
         if(!m.startsWith(year))continue;
@@ -83,21 +114,23 @@
     const summary=new Map();
     for(const e of entries){
       const line=summary.get(e.name)||{name:e.name,opening:e.opening,plan:0,fact:0,accrued:0,balance:null};
-      line.plan+=e.plan;line.fact+=e.fact;
+      if(e.plan!=null){line.plan+=e.plan;line.scheduled=true;}
+      line.fact+=e.fact;
       if(e.balance!=null){line.accrued+=e.plan;line.balance=e.balance;}
       summary.set(e.name,line);
     }
+    payments.sort((a,b)=>a.r.date.localeCompare(b.r.date));
     return {people,monthly,entries,events,review,payments,summary,
       owed:balances.reduce((n,v)=>n+Math.max(0,v),0),over:balances.reduce((n,v)=>n+Math.max(0,-v),0)};
   }
   function paySheets(d){
     return [{name:'Зарплатная ведомость',rows:[['Месяц','Сотрудник','Долг на начало, ₽','Ставка, ₽','Поправка, ₽','План, ₽','Факт, ₽','Долг на конец, ₽','Примечание'],
-      ...d.entries.map(e=>[e.m,e.name,e.opening==null?'—':e.opening/100,e.rate/100,(e.correction?.amount||0)/100,e.plan/100,e.fact/100,e.balance==null?'—':e.balance/100,e.correction?.note||''])]},
+      ...d.entries.map(e=>[e.m,e.name,e.opening==null?'—':e.opening/100,e.rate==null?'—':e.rate/100,(e.correction?.amount||0)/100,e.plan==null?'—':e.plan/100,e.fact/100,e.balance==null?'—':e.balance/100,e.correction?.note||''])]},
       {name:'График выплат',rows:[['Дата','Сотрудник','Назначение','План, ₽','Факт, ₽','Статус'],...d.events]},
       {name:'План и факт',rows:[['Месяц','План, ₽','Факт, ₽'],...d.monthly.map(x=>[x.month,x.plan/100,x.fact/100])]},
       {name:'Выплаты по операциям',rows:[['Дата','Сотрудник','Выплачено, ₽','Контрагент','Статья','Счёт','Проект'],...d.payments.map(({r,name})=>[r.date,name,-r.amount/100,r.counterparty,r.article,KC.wallet(r.wallet)?.name,r.project])]},
       {name:'Итоги по сотрудникам',rows:[['Сотрудник','Долг на начало, ₽','План года, ₽','Начислено, ₽','Факт, ₽','Остаток долга, ₽'],
-        ...[...d.summary.values()].map(e=>[e.name,e.opening==null?'—':e.opening/100,e.plan/100,e.accrued/100,e.fact/100,e.balance==null?'—':e.balance/100])]}];
+        ...[...d.summary.values()].map(e=>[e.name,e.opening==null?'—':e.opening/100,e.scheduled?e.plan/100:'—',e.balance==null?'—':e.accrued/100,e.fact/100,e.balance==null?'—':e.balance/100])]}];
   }
   function payForm(p,people){
     const choices=reportOptions([['','Новый сотрудник'],...[...people]],payState.person);
@@ -132,10 +165,11 @@
         const id=b.dataset.id,target=b.closest('article').querySelector('select').value;
         const row=byId(id);
         if(!row||row.amount>=0||!Management.actual(row)||Management.classify(row,p).code==='salary')throw Error('Проверьте операцию и настройки директора.');
-        mgmtStage([['payrow:'+id,target||null]]);
+        mgmtStage([...(target.startsWith('auto-')&&!p['staff:'+target]?[['staff:'+target,people.get(target)]]:[]),['payrow:'+id,target||null]]);
       }
       if(action==='pay-schedule'||action==='pay-bonus'){
-        const id=value('id'),name=people.get(id)||value('name'),m=value('month');
+        const name=people.get(value('id'))||value('name'),m=value('month');
+        const id=value('id')||[...people].find(([key,n])=>key.startsWith('auto-')&&KCContacts.nameKey(n)===KCContacts.nameKey(name))?.[0];
         if(!name||!/^20\d\d-(0[1-9]|1[0-2])$/.test(m))throw Error('Нужны имя и месяц.');
         if(action==='pay-schedule'){
           const day=Number(value('day')),first=Number(value('first')),director=id==='director';
@@ -151,10 +185,10 @@
             if(v&&k.startsWith('bonus:'+uid+':')&&k.slice(-7)>=m&&(!until||k.slice(-7)<until)&&amount+JSON.parse(v).amount<0)
               throw Error('Ставка меньше удержания за '+k.slice(-7)+'. Сначала измените удержание.');
           }
-          mgmtStage([...(id?[]:[['staff:'+uid,name]]),['schedule:'+uid+':'+m,JSON.stringify({name,amount,day,first,advance})]]);
+          mgmtStage([...(!director&&!p['staff:'+uid]?[['staff:'+uid,name]]:[]),['schedule:'+uid+':'+m,JSON.stringify({name,amount,day,first,advance})]]);
         }else{
           const amount=KC.parseMoney(value('bonus')),note=value('note');
-          if(!id||id==='director'||!Number.isSafeInteger(amount)||(!note&&amount))throw Error('Выберите сотрудника, сумму и причину. Для директора используйте изменение ставки.');
+          if(!id||!p['staff:'+id]||id==='director'||!Number.isSafeInteger(amount)||(!note&&amount))throw Error('Выберите сотрудника, сумму и причину. Для директора используйте изменение ставки.');
           const k='bonus:'+id+':'+m;
           const rule=Object.keys(p).filter(a=>a.startsWith('schedule:'+id+':')&&a.slice(-7)<=m).sort().pop();
           if(amount< -(rule?JSON.parse(p[rule]).amount:0))throw Error('Удержание превышает начисление.');
@@ -163,6 +197,19 @@
       }
     }catch(error){report.error=error.message;toast(error.message);}
     render();
+  }
+  function payActualList(d){
+    const grouped=new Map();
+    for(const {r,name} of d.payments){
+      if(!grouped.has(name))grouped.set(name,[]);
+      grouped.get(name).push(r);
+    }
+    return '<section class="glass report-panel"><h3>Выплаты сотрудникам · '+grouped.size+'</h3>'+
+      '<small>По фактическим операциям. Нажмите на имя, чтобы увидеть выплаты. До назначения ставки выплаты не образуют переплату.</small>'+
+      ([...grouped].sort(([a],[b])=>a.localeCompare(b,'ru')).map(([name,rows])=>
+        '<details class="pay-actual"><summary>'+esc(name)+' · <b>'+money(d.summary.get(name).fact)+'</b></summary>'+
+        rows.map(r=>'<div class="report-article">'+frow(esc(ruDateFull(r.date)),money(-r.amount))+'<small>'+esc([r.article,KC.wallet(r.wallet)?.name,r.project].filter(Boolean).join(' · '))+'</small></div>').join('')+'</details>'
+      ).join('')||'<small>Выплат за выбранный год нет.</small>')+'</section>';
   }
   function viewPayroll(){
     const title='<h1 class="h2">Зарплатная ведомость</h1>';
@@ -174,6 +221,7 @@
     const p=reportSettings.management||{},draft=mgmtDraft();
     if(!payPeople(p).has(payState.person))payState.person='';
     const d=payrollData(p,payState.year,payState.person),sheets=paySheets(d);
+    const noPlan=d.entries.some(e=>e.rate==null)&&!d.entries.some(e=>e.rate!=null);
     const totals=k=>d.monthly.reduce((n,x)=>n+x[k],0), peak=Math.max(1,...d.monthly.flatMap(x=>[x.plan,x.fact]));
     const years=new Set([payState.year,'2026',KC.today().slice(0,4)]);
     years.add(String(Number(KC.today().slice(0,4))+1));
@@ -184,15 +232,15 @@
     return head+'<div class="row wrap gap8"><label>Год<select class="input" data-pay-filter="year">'+reportOptions([...years].sort().reverse().map(y=>[y,y]),payState.year)+'</select></label>'+
       '<label>Сотрудник<select class="input" data-pay-filter="person">'+reportOptions([['','Все сотрудники'],...d.people],payState.person)+'</select></label>'+
       '<button class="btn" data-act="pay-export">Скачать Excel</button></div>'+
-      (!p['rate:2026-01']?'<div class="banner warn">Ставка директора не настроена. Итоги предварительные.</div>':'')+
-      '<section class="glass report-panel"><div class="report-form">'+[['План года',totals('plan')],['Выплачено',totals('fact')],['Долг сотрудникам',d.owed],['Переплата',d.over]].map(([label,v])=>'<div>'+label+'<br><b>'+money(v)+'</b></div>').join('')+'</div>'+
-      '<small>Начисление за начавшийся месяц целиком. Долг переносится с прошлых месяцев. Плановые строки не создают операции и не меняют расходы компании.</small>'+
+      payActualList(d)+(!p['rate:2026-01']?'<div class="banner warn">Ставка директора не настроена. Итоги предварительные.</div>':'')+
+      '<section class="glass report-panel"><div class="report-form">'+[['План года',totals('plan')],['Выплачено',totals('fact')],['Долг сотрудникам',d.owed],['Переплата',d.over]].map(([label,v])=>'<div>'+label+'<br><b>'+(noPlan&&label!=='Выплачено'?'—':money(v))+'</b></div>').join('')+'</div>'+
+      '<small>План и долг только по известным ставкам. Начисление за начавшийся месяц целиком. Долг переносится с прошлых месяцев. Плановые строки не создают операции и не меняют расходы компании.</small>'+
       '<div class="small"><b style="color:#709bff">● План</b> · <b style="color:var(--pos)">● Факт</b></div>'+
-      d.monthly.map(x=>'<div class="pay-month"><span>'+x.month.slice(5)+'</span><div><i style="width:'+100*x.plan/peak+'%"></i><i style="width:'+100*x.fact/peak+'%"></i></div><small>'+money(x.plan)+'<br>'+money(x.fact)+'</small></div>').join('')+'</section>'+
+      d.monthly.map(x=>'<div class="pay-month"><span>'+x.month.slice(5)+'</span><div><i style="width:'+100*x.plan/peak+'%"></i><i style="width:'+100*x.fact/peak+'%"></i></div><small>'+(noPlan?'—':money(x.plan))+'<br>'+money(x.fact)+'</small></div>').join('')+'</section>'+
       reportDraftPanel()+payForm(draft,payPeople(draft))+mgmtTable(sheets[4])+mgmtTable(sheets[0])+mgmtTable(sheets[1])+mgmtTable(sheets[3])+
-      '<section class="glass report-panel"><h3>Сверка выплат · все сотрудники</h3><small>Зарплатные платежи с точным совпадением имени учитываются автоматически. Для остальных выберите сотрудника. Директор учитывается по правилам управленческого учёта. Отрицательный остаток означает переплату. Изменения вступят в силу после сохранения общего черновика.</small>'+
+      '<details class="glass report-panel"><summary>Сверка выплат · все сотрудники</summary><small>Сотрудники и выплаты определяются по контрагенту и зарплатной статье. Для остальных выберите сотрудника. Директор учитывается по правилам управленческого учёта. Отрицательный остаток означает переплату. Изменения вступят в силу после сохранения общего черновика.</small>'+
       '<input class="input" id="pay-query" placeholder="Поиск по всем расходам года" value="'+esc(payState.query)+'"><button class="btn" data-act="pay-search">Найти расходы</button>'+
       list.slice(0,payState.limit).map(({r,id,x})=>'<article class="report-article"><b>'+esc(mgmtLine(r))+'</b><small>'+esc([KC.wallet(r.wallet)?.name,r.description,r.bankPurpose].filter(Boolean).join(' · '))+'</small>'+
       (id==='director'?'Директор':('<small>'+esc(d.people.get(id)||(id==='skip'?'Исключена':'Не распределена'))+'</small><select class="input">'+reportOptions([['','Автоматически'],['skip','Исключить'],...[...d.people].filter(([key])=>key!=='director')],draft['payrow:'+r.id])+'</select><button class="btn" data-act="pay-link" data-id="'+esc(r.id)+'">В черновик · выплату</button>'))+'</article>').join('')+
-      (list.length>payState.limit?'<button class="btn" data-act="pay-more">Показать ещё</button>':'')+'</section>'+reportHistoryPanel();
+      (list.length>payState.limit?'<button class="btn" data-act="pay-more">Показать ещё</button>':'')+'</details>'+reportHistoryPanel();
   }
