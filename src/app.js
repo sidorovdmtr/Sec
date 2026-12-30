@@ -5072,7 +5072,7 @@
     if (a === 'theme' ) return;
   }
   function onInput(e) {
-    if(['year','person'].includes(e.target.dataset.payFilter)&&canUseReports()){
+    if(['year','person','month'].includes(e.target.dataset.payFilter)&&canUseReports()){
       payState[e.target.dataset.payFilter]=e.target.value;
       payState.limit=30;return render();
     }

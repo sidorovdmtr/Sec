@@ -398,3 +398,25 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .pay-month small{text-align:right;min-width:94px}
 .pay-month i{display:block;height:7px;border-radius:4px;background:#709bff}
 .pay-month i+i{margin-top:5px;background:var(--pos)}
+.pay-view{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;max-width:760px;margin:auto;width:100%;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pay-view small{color:var(--mu);font-size:13px;line-height:1.45}
+.pay-tabs,.pay-filters,.pay-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pay-tabs{grid-template-columns:1.2fr 1fr 1.15fr;padding:4px;background:var(--pillbg);border-radius:16px;gap:2px}
+.pay-tabs button{font:inherit;font-size:clamp(12px,3.4vw,15px);min-height:44px;background:transparent;color:var(--mu);border:0;border-radius:12px;padding:2px}
+.pay-tabs button[aria-pressed=true]{background:var(--acc1);color:white;font-weight:600}
+.pay-filters select{min-width:0;min-height:44px}
+.pay-filters select:last-child,.pay-line small,.pay-actual>summary small{grid-column:1/-1}
+.pay-total,.pay-actual{padding:16px}
+.pay-total>strong{display:block;font-size:clamp(24px,7vw,34px);margin-top:5px}
+.pay-split{border-top:1px solid var(--div);padding-top:10px;margin:12px 0 4px}
+.pay-split b{display:block;margin-top:3px}
+.pay-actual>summary,.pay-line{display:grid;grid-template-columns:minmax(0,1fr) fit-content(55%);gap:5px 10px}
+.pay-actual>summary{font-weight:600;cursor:pointer}
+.pay-actual>summary small{font-weight:400}
+.pay-actual>summary small:first-of-type:after{content:'⌄';float:right}
+.pay-actual[open]>summary small:first-of-type:after{content:'⌃'}
+.pay-expand>summary::-webkit-details-marker{display:none}
+.pay-line{border-top:1px solid var(--div);margin-top:12px;padding-top:12px;font-size:14px}
+.pay-line :nth-child(2),.pay-actual strong{text-align:right}
+.pay-month{min-height:48px;cursor:pointer;grid-template-columns:36px minmax(0,1fr) fit-content(55%)}
+.pay-month b{color:var(--pos)}
