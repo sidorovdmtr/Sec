@@ -383,9 +383,10 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .contact-picker-dialog[open]{display:flex;flex-direction:column;gap:10px}
 .contact-picker-dialog::backdrop{background:rgba(0,0,0,.62)}
 @media(max-width:420px){.contact-form{grid-template-columns:minmax(0,1fr)}}
-.contact-import-group,.contact-import-row{display:grid;gap:8px;padding:12px}
+.contact-import-group,.contact-import-row{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;scroll-margin-top:calc(12px + var(--sat,0px));gap:8px;padding:12px}
 .contact-import-row{border-block-end:1px solid var(--div);overflow-wrap:anywhere}
 .contact-import-group label:not(.row){display:grid;gap:4px}
+.contact-import-group .input{min-width:0;width:100%}.contact-import-group .btn.on{border-color:currentColor;font-weight:700}
 .report-panel{display:grid;gap:12px;padding:14px}
 .report-panel h3{margin:0}
 .report-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px}
@@ -7337,9 +7338,7 @@ const Management = (function(){
     var plan=contactImport, valid=function () {return Remote.user===plan.user && canImportCounterparties();};
     try {
       if (!valid()) throw new Error('Войдите под аккаунтом владельца рабочей базы.');
-      if (plan.groups.some(function (group) {
-        return group.rows.filter(function (row) {return !row.excluded;}).length>1 && !group.reviewed;
-      })) throw new Error('Проверьте группы похожих имён: объедините их или оставьте отдельными.');
+      if (plan.groups.some(needsContactReview)) return showPendingContacts();
       var decisions=KCContacts.importDecisions(plan.groups);
       if (!decisions.length) throw new Error('В импорте нет выбранных контактов.');
       contactPage.importing=true;contactPage.error='';render();
@@ -7360,6 +7359,16 @@ const Management = (function(){
         return '<option value="'+esc(c.id)+'"'+(target===c.id?' selected':'')+'>'+esc(c.name)+'</option>';
       }).join('')+'</select></label>';
   }
+  function needsContactReview(group) {
+    return !group.reviewed && group.rows.filter(row=>!row.excluded).length>1;
+  }
+  function showPendingContacts() {
+    contactImport.duplicatesOnly=true;
+    contactImport.page=0;
+    contactPage.error='';
+    render();
+    $('[data-pending-contact]')?.scrollIntoView({block:'start'});
+  }
   function importReview() {
     var plan=contactImport, size=20, first=plan.page*size, isReport=plan.purpose==='reports';
     var query=KCContacts.nameKey(plan.query);
@@ -7369,6 +7378,8 @@ const Management = (function(){
     });
     plan.page=Math.max(0,Math.min(plan.page,Math.ceil(displayed.length/size)-1));
     first=plan.page*size;
+    var pending=isReport?0:plan.groups.filter(needsContactReview).length;
+    if (!isReport && plan.duplicatesOnly) displayed.sort((a,b)=>Number(needsContactReview(b.group))-Number(needsContactReview(a.group)));
     var cards=displayed.slice(first,first+size).map(function (entry) {
       var index=entry.index, group=entry.group, groupAttr='data-group="'+index+'"';
       var candidates=group.rows.filter(function (row) {return !row.excluded;});
@@ -7382,9 +7393,12 @@ const Management = (function(){
           (row.excluded || group.merge ? '' : '<label>Итоговое имя<input class="input" maxlength="300" data-contact-import="edited" '+attrs+
             ' value="'+esc(row.edited)+'"'+(row.target?' disabled':'')+'></label>'+contactImportTargets(row.matches,row.target,attrs))+'</div>';
       }).join('');
-      return '<section class="glass contact-import-group"><div class="row gap8 wrap">'+(duplicate?'<b>Возможные дубли</b>':'')+
-        (duplicate?'<button class="chip'+(group.merge?' on':'')+'" data-act="contact-import-merge" '+groupAttr+'>Объединить группу</button>'+
-          '<button class="chip'+(group.reviewed&&!group.merge?' on':'')+'" data-act="contact-import-separate" '+groupAttr+'>Оставить отдельно</button>':'')+
+      var pendingGroup=!isReport&&needsContactReview(group);
+      var buttonClass=isReport?'chip':'btn';
+      return '<section class="glass contact-import-group"'+(pendingGroup?' data-pending-contact':'')+'><div class="row gap8 wrap">'+
+        (duplicate?'<b>'+(isReport?'Возможные дубли':pendingGroup?'Проверьте похожие имена':group.merge?'Будет одна карточка':'Останутся отдельно')+'</b>':'')+
+        (duplicate?'<button class="'+buttonClass+(group.merge?' on':pendingGroup?' main':'')+'" data-act="contact-import-merge" '+groupAttr+'>'+(isReport?'Объединить группу':'Объединить в один контакт')+'</button>'+
+          '<button class="'+buttonClass+(group.reviewed&&!group.merge?' on':'')+'" data-act="contact-import-separate" '+groupAttr+'>Оставить отдельно</button>':'')+
         '</div>'+rows+(group.merge&&candidates.length?
           '<label>Вариант имени<select class="input" data-contact-import="pickName" '+groupAttr+'><option value="">Выберите вариант</option>'+
             candidates.map(function (row) {return '<option>'+esc(row.name)+'</option>';}).join('')+'</select></label>'+
@@ -7398,13 +7412,18 @@ const Management = (function(){
     },0);
     return (isReport?'<h2>Объединение контрагентов</h2><p class="small mu">Выберите варианты названия и итоговое имя. После сохранения черновика замена применяется к операциям за все годы.</p>'+
       '<button class="btn" data-act="contact-import-duplicates">'+(plan.duplicatesOnly?'Показать всех':'Показать вероятные дубли')+'</button>'+
-      '<label>Поиск по названию<input class="input" type="search" id="report-merge-search" value="'+esc(plan.query||'')+'"></label>':'')+'<div class="row gap8 wrap"><button class="btn" data-act="contact-import-cancel">Отмена</button>'+
-      '<button class="btn" data-act="contact-import-combine">Объединить выбранные'+(isReport?'<span id="report-merge-count"> · '+selected+'</span>':'')+'</button>'+
+      '<label>Поиск по названию<input class="input" type="search" id="report-merge-search" value="'+esc(plan.query||'')+'"></label>':
+      '<div class="row gap8 wrap"><button class="btn" data-act="contact-import-duplicates">'+(plan.duplicatesOnly?'Показать всех':'Показать вероятные дубли')+'</button>'+
+      (pending?'<button class="btn main" data-act="contact-import-next">Проверить дубли · '+pending+' гр.</button>'+
+        '<button class="btn" data-act="contact-import-distinct">Оставить все непроверенные отдельно</button>':'<span role="status">Непроверенных дублей нет</span>')+'</div>')+
+      '<div class="row gap8 wrap"><button class="btn" data-act="contact-import-cancel">Отмена</button>'+
+      '<button class="btn" data-act="contact-import-combine">Объединить выбранные<span id="report-merge-count"> · '+selected+'</span></button>'+
       '<button class="btn main" data-act="contact-import-confirm">'+(plan.purpose==='reports'?'Проверенные группы в черновик':'Подтвердить импорт')+'</button></div>'+
+      (!isReport&&plan.duplicatesOnly?'<p class="small">Импорт охватит все страницы, включая скрытые фильтром имена.</p>':'')+
       '<p class="small mu">Сверьте похожие имена. Чтобы собрать свою группу, отметьте нужные строки. Исключённые строки останутся без изменений.</p>'+
       (pages>1?'<div class="row gap8 wrap"><button class="btn" data-act="contact-import-page" data-delta="-1"'+(first===0?' disabled':'')+'>←</button>'+
         '<span>Страница '+(plan.page+1)+' из '+pages+'</span><button class="btn" data-act="contact-import-page" data-delta="1"'+(plan.page+1===pages?' disabled':'')+'>→</button></div>':'')+
-      (cards||'<p class="mu">Новых имён для импорта нет.</p>');
+      (cards||'<p class="mu">'+(plan.duplicatesOnly?'Похожих имён нет.':'Новых имён для импорта нет.')+'</p>');
   }
   function contactImportAction(action,button) {
     if (action==='contact-import-cancel') {
@@ -7414,6 +7433,11 @@ const Management = (function(){
     if (action==='contact-import-stage'&&contactImport?.purpose==='reports') return stageReportNames(Number(button.dataset.group));
     if (!contactImport || contactPage.importing) return;
     var groups=contactImport.groups, group=groups[Number(button.dataset.group)];
+    var contactsOnly=contactImport.purpose!=='reports';
+    if (contactsOnly && action==='contact-import-next') return showPendingContacts();
+    if (contactsOnly && action==='contact-import-distinct') {
+      groups.filter(needsContactReview).forEach(item=>{item.reviewed=true;item.merge=false;});
+    }
     if (action==='contact-import-duplicates') {
       contactImport.duplicatesOnly=!contactImport.duplicatesOnly;contactImport.page=0;
     }
@@ -7421,11 +7445,21 @@ const Management = (function(){
     if (action==='contact-import-exclude') {
       var row=group.rows[Number(button.dataset.row)];
       row.excluded=!row.excluded;
+      if (contactsOnly && !row.excluded) {group.reviewed=false;group.merge=false;}
       row.selected=false;
       if (group.target && !group.rows.some(function (item) {return !item.excluded&&item.matches.some(function (c) {return c.id===group.target;});})) group.target='';
     }
     if (action==='contact-import-merge' || action==='contact-import-separate') {
+      if (contactsOnly && group.merge && action==='contact-import-merge') return;
       group.merge=action==='contact-import-merge';group.reviewed=true;
+      if (contactsOnly) {
+        group.rows.forEach(item=>{item.selected=false;});
+        if (group.merge) {
+          var active=group.rows.filter(item=>!item.excluded);
+          group.name=active[0].edited;
+          group.target=active.find(item=>item.target)?.target||'';
+        }
+      }
     }
     if (action==='contact-import-combine') {
       var rows=groups.flatMap(function (item) {return item.rows.filter(function (entry) {return entry.selected&&!entry.excluded;});});
@@ -7445,6 +7479,14 @@ const Management = (function(){
     if (action==='contact-import-combine' && contactImport.purpose==='reports') contactImport.query='';
     saveReportReview();
     render();
+    if (contactsOnly) {
+      if (action==='contact-import-merge' || action==='contact-import-combine') {
+        var index=action==='contact-import-combine'?0:button.dataset.group;
+        $('[data-act="contact-import-merge"][data-group="'+index+'"]')?.closest('section').scrollIntoView({block:'start'});
+      } else if (['contact-import-page','contact-import-duplicates','contact-import-separate','contact-import-distinct'].includes(action)) {
+        $('#main').scrollIntoView({block:'start'});
+      }
+    }
   }
   var contactFields = {name:'Имя или организация',phone:'Телефон',messenger:'Мессенджер',address:'Адрес',apartment:'Квартира',intercom:'Домофон',floor:'Этаж',features:'Особенности'};
   var contactPage = {rows:[],mode:'',query:'',type:'',draft:null,before:null,loading:false,error:''};
