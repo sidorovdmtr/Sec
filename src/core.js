@@ -467,6 +467,11 @@
       remaining:total ? total-paid : null, percent:total ? paid/total*100 : null};
   }
 
+  // В копейках. В хранилище остаются только планы, заданные вручную.
+  function salesPlanAmount(plans,month) {
+    return plans[month]?.amount ?? 2_000_000 * 100;
+  }
+
   // Одна продажа на проект. Сначала ищем первое поступление за ВСЮ историю.
   function salesMonth(projects, plans, month, todayIso, leads, records) {
     var rows = [], missing = [], fact = 0, years = new Set();
@@ -495,7 +500,7 @@
         missing.push({name:l.name,leadId:l.id,reason:'Лид ещё не переведён в проект'});
     });
     rows.sort(function(a,b){return b.date.localeCompare(a.date) || a.name.localeCompare(b.name,'ru');});
-    var plan = plans[month] ? plans[month].amount : null;
+    var plan = salesPlanAmount(plans,month);
     return {rows:rows, missing:missing, years:years, fact:fact, plan:plan, percent:plan ? fact / plan * 100 : null};
   }
 
@@ -1574,7 +1579,7 @@
   return {
     catalogRows: catalogRows, catalogKey: catalogKey,
     WALLETS: WALLETS, wallet: wallet, parseMoney: parseMoney, formatMoney: formatMoney,
-    crmManualDue: crmManualDue, crmScheduledDue: crmScheduledDue, contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
+    crmManualDue: crmManualDue, crmScheduledDue: crmScheduledDue, contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesPlanAmount: salesPlanAmount, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
     uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,

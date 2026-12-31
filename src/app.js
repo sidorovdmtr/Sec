@@ -708,7 +708,7 @@
       return [m,KC.monthLabel(year+'-'+m).split(' ')[0]];
     });
     var pct=d.percent===null?'—':d.percent.toLocaleString('ru-RU',{maximumFractionDigits:2})+' %';
-    var delta=d.plan===null?'План не задан':d.fact===d.plan?'План выполнен':
+    var delta=d.fact===d.plan?'План выполнен':
       (d.fact>d.plan?'Сверх плана · ':'Осталось · ')+money(Math.abs(d.plan-d.fact));
     var edit=salesEdit && salesEdit.month===month && salesEdit.mode===S.mode;
     function project(row) {
@@ -725,12 +725,12 @@
       (month!==current?'<button class="chip" data-act="sales-current">Текущий месяц</button>':'')+
       '<div class="glass sales-box"><div class="row between wrap gap8"><b>План продаж</b><strong>'+pct+'</strong></div>'+
       '<div class="sales-track" role="img" aria-label="Выполнение плана · '+pct+'"><span style="width:'+Math.min(100,d.percent||0)+'%"></span></div>'+
-      '<div class="sales-totals"><div><small>План · 100 %</small><b>'+(d.plan===null?'Не задан':money(d.plan))+'</b></div>'+
+      '<div class="sales-totals"><div><small>План · 100 %</small><b>'+money(d.plan)+'</b></div>'+
       '<div><small>Факт</small><b>'+money(d.fact)+'</b></div></div>'+
-      '<div class="'+(d.plan!==null&&d.fact>=d.plan?'pos':'mu')+'">'+delta+'</div>'+
+      '<div class="'+(d.fact>=d.plan?'pos':'mu')+'">'+delta+'</div>'+
       (edit?'<label>План на '+KC.monthLabel(month)+', ₽<input class="input" id="sales-value" inputmode="decimal" value="'+esc(salesEdit.value)+'" aria-describedby="sales-error"></label><div class="neg" id="sales-error" role="alert"></div>'+
         '<div class="row gap8 wrap"><button class="btn main" data-act="sales-save">Сохранить</button><button class="btn" data-act="sales-cancel">Отмена</button></div>':
-        '<button class="btn" data-act="sales-edit">'+(d.plan===null?'Задать':'Изменить')+' план</button>')+
+        '<button class="btn" data-act="sales-edit">Изменить план</button>')+
       '<details class="sales-list"><summary>Продажи за месяц · '+d.rows.length+'</summary>'+
       '<small>Полная сумма договора из лида или проекта. Продажа учитывается один раз по первому поступлению без отметки «Авансовый платёж».</small>'+
       (d.rows.map(project).join('') || '<div class="mu">За этот месяц продаж нет</div>')+'</details>'+
@@ -740,7 +740,7 @@
     var month=salesPeriod || KC.today().slice(0,7), old=S.meta.salesPlans[month];
     if(a==='sales-open')return openProjectCard(t.dataset.p,false);
     if(a==='sales-edit'){
-      salesEdit={month:month,mode:S.mode,stamp:old?.updatedAt,value:old?(old.amount/100).toFixed(2).replace(/\.00$/,'').replace('.',','):''};
+      salesEdit={month:month,mode:S.mode,stamp:old?.updatedAt,value:money(KC.salesPlanAmount(S.meta.salesPlans,month)).replace(/[\s₽]/g,'')};
       render();$('#sales-value').focus();return;
     }
     if(a==='sales-save'){
