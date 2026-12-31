@@ -32,7 +32,7 @@ const inStage = (page, stage, name) => page.locator('.kst[data-stage="' + stage 
   ok('existing projects start on the first stage', (await inStage(page, 5, 'Кухня Альфа')) === 1 && (await inStage(page, 5, 'Шкаф Бета')) === 1);
   const tile = (await page.locator('.kcard[data-key="Кухня Альфа"]').innerText()).replace(/ /g, ' ');
   ok('tile shows money from operations', /приход/.test(tile) && /10 000/.test(tile) && /расход/.test(tile), tile);
-  ok('tile says dates are not set', /Сроки не указаны/.test(tile));
+  ok('tile counts working days from the receipt', /раб\. дн\./.test(tile) && !/Сроки не указаны/.test(tile));
   ok('no-project is not a card', (await page.locator('.kcard[data-key=""]').count()) === 0);
   ok('cards are draggable with a mouse', (await page.locator('.kcard[draggable="true"]').count()) === 2);
 
@@ -58,9 +58,11 @@ const inStage = (page, stage, name) => page.locator('.kst[data-stage="' + stage 
   ok('blocked: only contract number highlighted', (await page.locator('#pcard input.bad').count()) === 1 && await page.locator('#cf-contractNo.bad').count()===1);
   await page.fill('#cf-contractNo', 'ДГ-0311');
   ok('highlight clears when a field is filled', (await page.locator('#pcard input.bad').count()) === 0);
+  ok('receipt plus 35 before production starts',await page.inputValue('#cf-due')==='2026-11-23');
   await page.fill('#cf-sum', '438000'); await page.fill('#cf-prepay', '2026-10-12');
   ok('35 by default', await page.inputValue('#cf-workDays') === '35');
-  await page.fill('#cf-start', '2026-10-12');
+  ok('manual prepayment recalculates due',await page.inputValue('#cf-due')==='2026-11-30');
+  await page.fill('#cf-start', '2026-10-14');
   ok('default projected due', await page.inputValue('#cf-due') === '2026-11-30');
   await page.fill('#cf-workDays','10');
   ok('manual duration wins', await page.inputValue('#cf-due') === '2026-10-26');

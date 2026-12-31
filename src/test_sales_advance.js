@@ -7,6 +7,8 @@ const receipt=(date,amount,salesAdvance=false)=>KC.newRecord({date,amount,salesA
 const rows=[receipt('2025-01-02',500000,true),receipt('2025-02-01',500000,true)];
 const month=m=>KC.salesMonth({'Демо':card},{},m,'2026-01-31',{},rows);
 const payments=()=>KC.projectPayments(rows,'Демо',card,{},'2026-01-31');
+const board=()=>KC.crmBoard(rows,{'Демо':{f:{}}},{today:'2026-01-31'}).groups.flatMap(g=>g.stages).find(s=>s.cards.length).cards[0];
+assert.equal(board().due,'');
 assert.equal(month('2025-01').fact,0);
 assert.match(month('2025-02').missing[0].reason,/аванс/);
 assert.equal(payments().start,'');
@@ -16,6 +18,7 @@ assert.equal(payments().paid,1000000);
 assert.equal(payments().remaining,99000000);
 assert.equal(KC.projectFinance(rows,'Демо').income,1000000);
 rows.push(receipt('2025-08-03',19000000),receipt('2025-10-04',80000000));
+assert.equal(board().due,KC.addWorkDays('2025-08-03',35));
 assert.equal(month('2025-08').fact,100000000);
 assert.equal(month('2025-10').fact,0);
 assert.equal(payments().start,'2025-08-03');

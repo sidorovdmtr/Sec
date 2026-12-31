@@ -24,13 +24,15 @@ const toastText = async (page) => ((await page.locator('#toast').innerText().cat
   });
   await page.click('.nav button[data-v="projects"]');
 
+  // Отдельно проверяем прежний сценарий без предоплаты, от начала изготовления.
+  await page.evaluate(()=>{ KCApp.S.meta.projects['Без предоплаты']=KC.crmNewCard(KC.nowISO()); KCApp.render(); });
   // ---------- рабочие дни: дата сдачи считается ----------
-  await page.locator('.kcard[data-key="Шкаф Бета"]').click();
+  await page.locator('.kcard[data-key="Без предоплаты"]').click();
   const labels = (await page.locator('#pcard .cflabel > span').allInnerTexts()).join('|');
   ok('field labels: start of production, computed due, contract date', /Начало изготовления/.test(labels) && /Дата сдачи \(считается сама\)/.test(labels) && /Дата заключения договора/.test(labels), labels);
   ok('due is editable while no work days are given', (await page.locator('#cf-due:not([disabled])').count()) === 1);
   await page.fill('#cf-due', '2026-12-31');
-  ok('manual due works without work days', (await pmOf(page, 'Шкаф Бета')).f.due === '2026-12-31' || (await page.inputValue('#cf-due')) === '2026-12-31');
+  ok('manual due works without work days', (await pmOf(page, 'Без предоплаты')).f.due === '2026-12-31' || (await page.inputValue('#cf-due')) === '2026-12-31');
   await page.fill('#cf-start', '2026-11-02'); await page.fill('#cf-workDays', '5');
   ok('due = start + 5 work days (09.11)', (await page.inputValue('#cf-due')) === '2026-11-09', await page.inputValue('#cf-due'));
   ok('due becomes read-only when computed', (await page.locator('#cf-due[disabled]').count()) === 1);
@@ -42,10 +44,10 @@ const toastText = async (page) => ((await page.locator('#toast').innerText().cat
   ok('Saturday start + 1 work day -> Monday', (await page.inputValue('#cf-due')) === '2026-11-09', await page.inputValue('#cf-due'));
   await page.fill('#cf-workDays', '35');
   await page.click('#pcard button[data-act="pc-close"]');
-  const pb = await pmOf(page, 'Шкаф Бета');
+  const pb = await pmOf(page, 'Без предоплаты');
   ok('computed due is stored in the card (Saturday start, 35 work days -> Fri 25.12)', pb.f.due === '2026-12-25' && pb.f.start === '2026-11-07' && pb.f.workDays === '35', pb.f);
-  ok('board tile uses the computed due', /раб\. дн\./.test(await page.locator('.kcard[data-key="Шкаф Бета"]').innerText()));
-  await page.locator('.kcard[data-key="Шкаф Бета"]').click();
+  ok('board tile uses the computed due', /раб\. дн\./.test(await page.locator('.kcard[data-key="Без предоплаты"]').innerText()));
+  await page.locator('.kcard[data-key="Без предоплаты"]').click();
   await page.fill('#cf-workDays', 'abc');
   ok('garbage work days do not break the due date', (await page.inputValue('#cf-due')) === '2026-12-25' && (await page.locator('#cf-due:not([disabled])').count()) === 1);
   await page.fill('#cf-workDays', '35'); await page.click('#pcard button[data-act="pc-close"]');

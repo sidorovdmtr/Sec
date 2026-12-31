@@ -671,7 +671,8 @@
     var finances = new Map(KC.projectStats(managedOps()).list.map(function (row) { return [row.project, row]; }));
     var cards = keys.map(function (key) {
       var project = S.meta.projects[key], closed = project.status === 'done';
-      var timing = KC.crmTiming(project, today), due = KC.crmScheduledDue(project);
+      var first=contracts.get(key)?.start;
+      var timing = KC.crmTiming(project, today, first), due = KC.crmScheduledDue(project, first);
       return { key: key, project: project, closed: closed, timing: timing, due: due,
         sortDate: closed || timing.mode === 'none' || timing.mode === 'shipped' ? '9999-12-31' : due };
     });
@@ -1179,16 +1180,26 @@
   function cfInput(k, el) {
     var key = pkey(); if (!key || KC.projectInTrash(S.meta.projects[key])) return;
     var before=S.meta.projects[key];
-    var next=KC.crmSetField(before,k,el.value,KC.nowISO());
+    var affectsDue=['prepay','start','workDays','due'].includes(k);
+    var first=affectsDue ? projectPaymentData(key).start : '';
+    var next=KC.crmSetField(before,k,el.value,KC.nowISO(),first);
     if (k==='phone' && el.value!==KC.crmField(before,'phone')) next.f.contactId='';
     S.meta.projects[key]=next;
     var ms = S.pcard.missing || [], i = ms.indexOf(k);
     if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
-    if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmScheduledDue(pn); dd.disabled = KC.crmDueAuto(pn); } }
+    if (affectsDue) {
+      var dd=$('#cf-due');
+      if (dd && k!=='due') {
+        dd.value=KC.crmScheduledDue(next,first);
+        dd.disabled=KC.crmDueAuto(next,first);
+      }
+      if ($('#due-source')) $('#due-source').textContent=dueSource(next,first);
+      if ($('#crm-time')) $('#crm-time').innerHTML=crmTimeNote(next,first);
+    }
     if (k==='workDays' && $('#work-days-source')) $('#work-days-source').textContent=workDaysHint(next);
     if (k==='prepay') {
       var hint=$('#prepay-source');
-      if (hint) hint.textContent=prepayHint(el.value,projectPaymentData(key).start);
+      if (hint) hint.textContent=prepayHint(el.value,first);
     }
     if (k==='sum') {
       var payments = $('#project-payments');
@@ -1328,19 +1339,28 @@
     }).join('');
     return '<div class="kb" id="kb">' + cols + '</div><div class="tiny mu">' + (b.total ? 'В работе: ' + b.total + '. ' : 'Проектов в работе нет. ') + 'Закрытые проекты (' + b.done + ') лежат в колонке «Сдано»; перенос закрытого проекта на другую стадию возвращает его в работу. ' + (DESK ? 'Карточку можно перетащить на другую стадию. ' : 'Стадия меняется кнопками в карточке. ') + 'Проекты без стадии стоят на первой.</div>';
   }
+  function dueSource(pm,first) {
+    if (KC.crmManualDue(pm)) return 'Дата из карточки';
+    if (!KC.crmScheduledDue(pm,first)) return 'Для расчёта нужны дата начала и срок';
+    return KC.crmField(pm,'prepay') || first ? 'Окончание договора · от даты предоплаты' : 'От начала изготовления';
+  }
+  function crmTimeNote(pm,first) {
+    var tm = KC.crmTiming(pm, KC.today(),first);
+    return tm.mode === 'shipped' ? 'Отгружено' : pm.status==='done' ? 'Завершён' : tm.mode === 'none' ? 'Дата сдачи не указана' : tm.mode === 'overdue' ? '<span class="neg bold">Просрочен на ' + tm.days + ' раб. дн.</span>' : 'До сдачи ' + tm.days + ' раб. дн.' + (tm.pct == null ? '' : ' · ' + tm.pct + '%');
+  }
   function crmCardHtml(key, pm, readOnly) {
     if (!key) return '';
     pm = pm || { status: 'work' };
     var C = KC.CRM, st = KC.crmStage(pm), info = KC.crmStageInfo(st), done = pm.status === 'done', miss = (S.pcard && S.pcard.missing) || [], req = C.REQUIRED[st] || [];
     var seg = '<div class="seg" aria-hidden="true">' + C.STAGES.map(function (s) { return '<i class="' + (s.n < st ? 'on' : s.n === st ? 'cur' : '') + '"></i>'; }).join('') + '</div>';
-    var tm = KC.crmTiming(pm, KC.today());
-    var tnote = tm.mode === 'shipped' ? 'Отгружено' : done ? 'Завершён' : tm.mode === 'none' ? 'Дата сдачи не указана' : tm.mode === 'overdue' ? '<span class="neg bold">Просрочен на ' + tm.days + ' раб. дн.</span>' : 'До сдачи ' + tm.days + ' раб. дн.' + (tm.pct == null ? '' : ' · ' + tm.pct + '%');
+    var payment=projectPaymentData(key), tm=KC.crmTiming(pm,KC.today(),payment.start);
+    var tnote=crmTimeNote(pm,payment.start);
     var prev = st > C.FIRST ? '<button type="button" class="btn" data-act="pc-crm-prev">← ' + esc(KC.crmStageInfo(st - 1).name) + '</button>' : '';
     var next = st < C.LAST ? '<button type="button" class="btn main" data-act="pc-crm-next">' + esc(KC.crmStageInfo(st + 1).name) + ' →</button>' : '';
     var warn = miss.length ? '<div class="banner warn" role="alert">Чтобы перейти дальше, заполните: <b>' + miss.map(function (k) { return esc(KC.crmFieldLabel(k)); }).join(', ') + '</b>.<br><button type="button" class="linkbtn" data-act="pc-crm-force">Перенести без проверки полей (для старых проектов)</button></div>' : '';
     var shipping = '<button type="button" class="btn" data-act="pc-shipping-toggle">' +
       (tm.mode === 'shipped' ? 'Снять отметку «Отгружено»' : 'Отгружено') + '</button>';
-    var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between wrap gap8"><div class="bold" style="font-size:16px">Стадия: ' + esc(info.name) + '</div><span class="tiny mu">' + tnote + '</span></div>' + seg + (done ? '<div class="small mu">Проект завершён. Итог обновляется при изменении операций.</div>' : '') + (readOnly ? '' : '<div class="row gap8 wrap">' + prev + next + shipping + '</div>' + warn) + '</div>';
+    var head = '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><div class="row between wrap gap8"><div class="bold" style="font-size:16px">Стадия: ' + esc(info.name) + '</div><span class="tiny mu" id="crm-time">' + tnote + '</span></div>' + seg + (done ? '<div class="small mu">Проект завершён. Итог обновляется при изменении операций.</div>' : '') + (readOnly ? '' : '<div class="row gap8 wrap">' + prev + next + shipping + '</div>' + warn) + '</div>';
     var confirmedYears=Object.keys(reportSettings.years).filter(function (year) {
       return /^(19|20)\d{2}$/.test(year) && Array.isArray(reportSettings.years[year]) && reportSettings.years[year].includes(key);
     });
@@ -1349,21 +1369,21 @@
       if (KC.validDate(date) && !confirmedYears.includes(date.slice(0,4))) confirmedYears.push(date.slice(0,4));
     });
     confirmedYears.sort();
-    var payment=projectPaymentData(key);
     var secs = C.FIELDS.map(function (sec) {
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
         var picker=k==='phone' && !readOnly, value=k==='source'?Channels.source(pm):KC.crmField(pm,k);
-        if (k==='due') value=KC.crmScheduledDue(pm);
+        if (k==='due') value=KC.crmScheduledDue(pm,payment.start);
         if (k==='sum') value=contractText(payment,value);
         if (k==='prepay' && !value.trim()) value=payment.start;
         var yearHint=(k==='start'||k==='due') && !value && confirmedYears.length;
         var hint=yearHint ? '<small class="project-year" id="cf-'+k+'-year">'+
           esc(confirmedYears.join(', '))+' · год проекта</small>' : '';
         if (k==='workDays') hint='<small id="work-days-source" class="mu">'+workDaysHint(pm)+'</small>';
+        if (k==='due' && !yearHint) hint='<small id="due-source" class="mu">'+dueSource(pm,payment.start)+'</small>';
         if (k==='prepay') hint='<small id="prepay-source" class="mu">'+prepayHint(KC.crmField(pm,k),payment.start)+'</small>';
         if (k==='sum') hint='<small id="contract-source" class="mu">'+esc(contractHint(payment))+'</small>';
-        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(k==='due'&&KC.crmField(pm,'dueFromOperations')==='yes'?'Дата сдачи':fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '"'+(k==='source'?' list="project-channels"':'')+' type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
+        return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(k==='due'&&KC.crmField(pm,'dueFromOperations')==='yes'?'Дата сдачи':fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '"'+(k==='source'?' list="project-channels"':'')+' type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm,payment.start) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
       }).join('') + '</div></div>';
     }).join('');
     var hist = (pm.hist || []).slice(0, 8).map(function (x) { return '<div class="small"><span class="mu">' + esc(ruDate(x.at)) + '</span> ' + esc(x.t) + '</div>'; }).join('');
@@ -5404,7 +5424,7 @@
   function onFocusOut(e) {
     if (S.pcard && !e.target.value?.trim() && (e.target.id==='cf-workDays' || e.target.id==='cf-due')) {
       var pm=S.meta.projects[pkey()];
-      e.target.value=e.target.id==='cf-workDays'?KC.crmField(pm,'workDays'):KC.crmScheduledDue(pm);
+      e.target.value=e.target.id==='cf-workDays'?KC.crmField(pm,'workDays'):KC.crmScheduledDue(pm,projectPaymentData(pkey()).start);
     }
     // Автодата вычисляется заново, в f.prepay остаётся только ручное значение.
     if (e.target.id==='cf-prepay' && S.pcard && !e.target.value)

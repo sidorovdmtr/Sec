@@ -437,16 +437,18 @@
       source:paid>(entered||0)?'По поступлениям':raw?'Сумма из проекта':'Сумма из лида'};
   }
   function contractMap(records, projects, leads, todayIso) {
-    var paid=new Map(), won=new Map(), result=new Map();
+    var paid=new Map(), first=new Map(), won=new Map(), result=new Map();
     records.forEach(function(r){
-      if(projectReceipt(r,todayIso))paid.set(r.project,(paid.get(r.project)||0)+r.amount);
+      if(!projectReceipt(r,todayIso))return;
+      paid.set(r.project,(paid.get(r.project)||0)+r.amount);
+      if(!isSalesAdvance(r) && (!first.has(r.project)||r.date<first.get(r.project)))first.set(r.project,r.date);
     });
     Object.values(leads||{}).forEach(function(l){
       if(l.status==='won' && l.projectKey)won.set(l.projectKey,l);
     });
     new Set([...Object.keys(projects||{}),...paid.keys()]).forEach(function(name){
       var card=projects?.[name], lead=card?.lead ? leads?.[card.lead.id] || card.lead : won.get(name);
-      result.set(name,contractInfo(card,lead,paid.get(name)));
+      result.set(name,{...contractInfo(card,lead,paid.get(name)),start:first.get(name)||'',paid:paid.get(name)||0});
     });
     return result;
   }
@@ -467,22 +469,16 @@
 
   // Одна продажа на проект. Сначала ищем первое поступление за ВСЮ историю.
   function salesMonth(projects, plans, month, todayIso, leads, records) {
-    var rows = [], missing = [], fact = 0, years = new Set(), first = new Map();
-    var linked = new Set(), advances = new Set(), contracts = contractMap(records,projects,leads,todayIso);
-    records.forEach(function(r) {
-      if (!projectReceipt(r,todayIso)) return;
-      if (isSalesAdvance(r)) { advances.add(r.project); return; }
-      var prev = first.get(r.project);
-      if (!prev || r.date < prev) first.set(r.project,r.date);
-    });
+    var rows = [], missing = [], fact = 0, years = new Set();
+    var linked = new Set(), contracts = contractMap(records,projects,leads,todayIso);
     Object.keys(projects).forEach(function(name) {
       var card = projects[name];
       if (!card) return;
       if (card.lead) linked.add(card.lead.id);
       if (projectInTrash(card)) return;
-      var date = first.get(name), info=contracts.get(name), amount=info.total;
+      var info=contracts.get(name), date=info.start, amount=info.total;
       if (!date) {
-        if (advances.has(name) || amount > 0) missing.push({name:name, reason:advances.has(name)?'Только аванс · ждём предоплату':'Нет поступлений по проекту'});
+        if (amount > 0) missing.push({name:name, reason:info.paid?'Только аванс · ждём предоплату':'Нет поступлений по проекту'});
         return;
       }
       years.add(date.slice(0,4));
@@ -526,17 +522,35 @@
   }
   function crmWorkDays(pm) { var raw = crmField(pm, 'workDays').trim(), n = parseInt(raw, 10); return n > 0 && String(n) === raw ? n : 0; }
   // Расчётный срок виден в CRM, но не подменяет фактические даты в отчётах.
-  function crmScheduledDue(pm) {
-    return crmField(pm,'due') || addWorkDays(crmField(pm,'start'),crmWorkDays(pm)) || '';
+  function crmDeadlineStart(pm, first) {
+    return crmField(pm,'prepay').trim() || first || crmField(pm,'start');
   }
-  // При стандартном сроке можно задать дату сдачи отдельно.
-  function crmDueAuto(pm) { return !!String(pm?.f?.workDays ?? '').trim() && crmField(pm,'dueFromOperations')!=='yes' && !!addWorkDays(crmField(pm, 'start'), crmWorkDays(pm)); }
-  function crmSetField(pm, key, val, now) {
+  function crmManualDue(pm) {
+    var due=crmField(pm,'due');
+    if (!due || crmField(pm,'dueFromOperations')==='yes' || pm?.f?.manualDue) return due;
+    // Ранние версии сохраняли расчёт по началу изготовления прямо в due.
+    return pm?.f?.workDays && due===addWorkDays(crmField(pm,'start'),crmWorkDays(pm)) ? '' : due;
+  }
+  function crmScheduledDue(pm, first) {
+    return crmManualDue(pm) || addWorkDays(crmDeadlineStart(pm,first),crmWorkDays(pm)) || '';
+  }
+  function crmDueAuto(pm,first) {
+    return !crmManualDue(pm) && !!String(pm?.f?.workDays ?? '').trim() &&
+      !!addWorkDays(crmDeadlineStart(pm,first),crmWorkDays(pm));
+  }
+  function crmSetField(pm, key, val, now, first) {
     var o = Object.assign({ status: 'work' }, pm); o.f = Object.assign({}, o.f); o.f[key] = val; o.updatedAt = now;
-    if (key === 'due') delete o.f.dueFromOperations;
+    if (key === 'due') {
+      delete o.f.dueFromOperations;
+      if (val) o.f.manualDue=true; else delete o.f.manualDue;
+    }
     if ((key === 'start' || key === 'workDays') && o.f.dueFromOperations!=='yes') {
+      if (crmField(o,'prepay') || first) {
+        if (!crmManualDue(pm)) delete o.f.due;
+        return o;
+      }
       var due = addWorkDays(crmField(o, 'start'), crmWorkDays(o));
-      if (due && String(o.f.workDays ?? '').trim()) o.f.due = due;
+      if (due && String(o.f.workDays ?? '').trim()) { o.f.due = due; delete o.f.manualDue; }
       else if (crmDueAuto(pm) && !String(val ?? '').trim()) delete o.f.due;
     }
     return o;
@@ -577,9 +591,9 @@
     return sign * n;
   }
   // срок проекта: mode = none (даты не указаны), overdue, ok
-  function crmTiming(pm, todayIso) {
+  function crmTiming(pm, todayIso, first) {
     if (pm && pm.shippingMark && pm.shippingMark.shipped) return { mode: 'shipped', pct: null, days: null };
-    var st = crmField(pm, 'start'), due = crmScheduledDue(pm);
+    var st = crmDeadlineStart(pm,first), due = crmScheduledDue(pm,first);
     if (!validDate(due)) return { mode: 'none', pct: 0, days: null };
     var left = workDaysBetween(todayIso, due);
     if (left < 0) return { mode: 'overdue', pct: 100, days: -left };
@@ -599,7 +613,7 @@
       var pm = projectsMeta && projectsMeta[k];
       if (projectInTrash(pm)) return;
       var isDone = !!(pm && pm.status === 'done'); if (isDone) done++;
-      var f = fin[k] || { income: 0, expense: 0, profit: 0, margin: null }, st = crmStage(pm), card = Object.assign({ key: k, stage: st, income: f.income, expense: f.expense, profit: f.profit, sum: (contracts.get(k)?.total || 0)/100, next: crmField(pm, 'next'), due: crmScheduledDue(pm), closed: isDone, doneAt: isDone ? (pm.doneAt || '') : '', net: isDone && pm.result ? pm.result.net : null }, crmTiming(pm, todayIso));
+      var f = fin[k] || { income: 0, expense: 0, profit: 0, margin: null }, st = crmStage(pm), card = Object.assign({ key: k, stage: st, income: f.income, expense: f.expense, profit: f.profit, sum: (contracts.get(k)?.total || 0)/100, next: crmField(pm, 'next'), due: crmScheduledDue(pm,contracts.get(k)?.start), closed: isDone, doneAt: isDone ? (pm.doneAt || '') : '', net: isDone && pm.result ? pm.result.net : null }, crmTiming(pm, todayIso,contracts.get(k)?.start));
       (byStage[st] = byStage[st] || []).push(card); if (!isDone) total++;
     });
     Object.keys(byStage).forEach(function (s) {
@@ -1560,7 +1574,7 @@
   return {
     catalogRows: catalogRows, catalogKey: catalogKey,
     WALLETS: WALLETS, wallet: wallet, parseMoney: parseMoney, formatMoney: formatMoney,
-    crmScheduledDue: crmScheduledDue, contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
+    crmManualDue: crmManualDue, crmScheduledDue: crmScheduledDue, contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
     uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,
