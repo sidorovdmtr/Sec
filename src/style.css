@@ -446,3 +446,5 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 #advance-field:not([hidden]){padding:10px 14px;background:var(--pillbg)}
 #advance-field label{min-height:44px;font-weight:600;cursor:pointer}
 #f-advance{width:20px;height:20px;accent-color:var(--acc1);flex-shrink:0}
+#contact-profile{display:grid;gap:14px}
+.contact-form textarea.input,.agent-fields textarea.input{height:auto;min-height:84px;padding:10px;resize:vertical}

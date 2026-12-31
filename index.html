@@ -462,6 +462,8 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 #advance-field:not([hidden]){padding:10px 14px;background:var(--pillbg)}
 #advance-field label{min-height:44px;font-weight:600;cursor:pointer}
 #f-advance{width:20px;height:20px;accent-color:var(--acc1);flex-shrink:0}
+#contact-profile{display:grid;gap:14px}
+.contact-form textarea.input,.agent-fields textarea.input{height:auto;min-height:84px;padding:10px;resize:vertical}
 
 </style>
 </head>
@@ -7610,7 +7612,7 @@ const Management = (function(){
       }
     }
   }
-  var contactFields = {name:'Имя или организация',phone:'Телефон',messenger:'Мессенджер',address:'Адрес',apartment:'Квартира',intercom:'Домофон',floor:'Этаж',features:'Особенности'};
+  var contactFields = {name:'Имя или организация',phone:'Телефон',messenger:'Мессенджер',address:'Адрес',apartment:'Квартира',intercom:'Домофон',floor:'Этаж',features:'Краткая информация о контакте'};
   var contactPage = {rows:[],mode:'',query:'',type:'',draft:null,before:null,loading:false,error:''};
   var contactPicker = null;
   function contactRepo() {
@@ -7638,7 +7640,14 @@ const Management = (function(){
     contactPage.loading=true; contactPage.error='';
     try {
       var repo=contactRepo(), data=await Promise.all([repo.list(),repo.aliases()]);
-      if (mode===S.mode && user===Remote.user && (!CFG.firebase||Remote.ready)) {contactPage.rows=data[0];contactPage.aliases=data[1];contactPage.mode=mode;contactPage.loadedAt=Date.now();}
+      if (mode===S.mode && user===Remote.user && (!CFG.firebase||Remote.ready)) {contactPage.rows=data[0];contactPage.aliases=data[1];contactPage.mode=mode;contactPage.loadedAt=Date.now();
+        var before=contactPage.before, latest=before&&data[0].find(c=>c.id===before.id);
+        if (latest&&latest.revision>before.revision&&contactPage.draft&&
+            ['type',...Object.keys(contactFields)].every(k=>before[k]===contactPage.draft[k])) {
+          contactPage.before=latest;
+          contactPage.draft={...latest};
+        }
+      }
     } catch (error) {contactPage.error=error.message;}
     finally {
       contactPage.loading=false;
@@ -7695,13 +7704,59 @@ const Management = (function(){
         '<small>'+esc(entry.label)+(entry.at?' · '+esc(ruDate(entry.at.slice(0,10))):'')+'</small>'+esc(entry.name)+'</button>';
     }).join('') || '<p class="mu">Связанных карточек пока нет.</p>';
   }
+  function profileSections(text) {
+    var data=KCContacts.parseProfile(text);
+    if (!data) return '<div class="agent-text">'+esc(text)+'</div>';
+    return Object.entries(KCContacts.profileFields).map(([key,title])=>
+      '<div><b>'+esc(title)+'</b><div class="agent-text">'+esc(data[key])+'</div></div>').join('');
+  }
+  async function showProfile(c) {
+    var box=$('#contact-profile');
+    if (!box || !c) return;
+    var status;
+    try {status=await contactRepo().profileStatus(c);}
+    catch (_) {status='unknown';}
+    if (!box.isConnected || contactPage.before!==c) return;
+    if (status==='applied') {box.innerHTML=profileSections(c.profiling);return;}
+    var messages={
+      empty:'Добавьте заметку, чтобы получить рекомендации.',
+      missing:'Для этой заметки ещё нет задания.',
+      waiting:'Задание в очереди «Агенты». Ожидаем новый ответ.',
+      refresh:'Ответ уже получен. Откройте карточку заново.',
+      unknown:'Не удалось проверить очередь. Проверьте соединение.'
+    };
+    box.innerHTML='<div role="status">'+messages[status]+'</div>'+
+      (['missing','unknown'].includes(status)?'<button class="btn" data-act="contact-profile">Поставить задание переговорщику</button>':'');
+  }
+  function profileResponseForm(task) {
+    var data=KCContacts.parseProfile(task.response);
+    return '<label>Вставьте ответ переговорщика в JSON<textarea id="agent-response" class="input" rows="3" placeholder="Или заполните четыре поля ниже">'+
+      esc(data?'':task.response)+'</textarea></label>'+
+      Object.entries(KCContacts.profileFields).map(([key,title])=>'<label>'+esc(title)+
+        '<textarea class="input" rows="3" data-profile-part="'+key+'">'+esc(data?.[key]||'')+'</textarea></label>').join('');
+  }
+  function profileResponse() {
+    var raw=$('#agent-response').value.trim();
+    var parts=Object.fromEntries(Array.from(document.querySelectorAll('[data-profile-part]'),el=>[el.dataset.profilePart,el.value.trim()]));
+    if (raw && Object.values(parts).some(Boolean)) throw new Error('Проверьте вставленный JSON или очистите его перед заполнением полей.');
+    return raw||JSON.stringify(parts);
+  }
+  async function profileTasks() {
+    var repo=contactRepo(), jobs=await repo.jobs();
+    if (!jobs.length) return [];
+    var byId=new Map((await repo.list()).map(c=>[c.id,c]));
+    return jobs.map(job=>{
+      var c=byId.get(job.contactId);
+      return profileAgentCard({...job,contactName:c?.name,outdated:!c||c.profileRevision!==job.sourceRevision});
+    });
+  }
   function contactEditor(c, inline) {
     var d=contactPage.draft;
     var fields=Object.entries(contactFields).map(function (pair) {
       var key=pair[0], long=key==='features';
       if (inline && !['name','phone'].includes(key)) return '';
       return '<label'+(long?' class="contact-wide"':'')+'>'+pair[1]+(long ?
-        '<textarea class="input" rows="3" maxlength="4000" data-contact-field="'+key+'">'+esc(d[key])+'</textarea>' :
+        '<textarea class="input" rows="3" maxlength="4000" placeholder="Что важно при общении, о чём договорились" data-contact-field="'+key+'">'+esc(d[key])+'</textarea><small class="mu">После сохранения новой или изменённой заметки переговорщик получит задание в разделе «Агенты».</small>' :
         '<input class="input" '+(key==='phone'?'type="tel" autocomplete="tel" ':'')+'maxlength="300" data-contact-field="'+key+'" value="'+esc(d[key])+'">')+'</label>';
     }).join('');
     return '<div class="contact-form"><label>Тип контакта<select class="input" data-contact-field="type">'+Object.entries(contactTypes).filter(function (pair) {
@@ -7710,8 +7765,9 @@ const Management = (function(){
       return '<option value="'+pair[0]+'"'+(d.type===pair[0]?' selected':'')+'>'+pair[1]+'</option>';
     }).join('')+'</select></label>'+fields+'</div><div class="row gap8 wrap">'+
     '<button class="btn main" data-act="contact-save">Сохранить контакт</button>'+
-    (!inline?'<button class="btn" data-act="contact-profile">Выполнить профайлинг</button>':'')+'</div>'+
-    (!inline?'<section class="contact-profile"><h3>Профайлинг</h3><div>'+esc(c?.profiling||'Здесь появятся рекомендации агента после выполнения задания.')+
+    '</div>'+
+    (!inline?'<section class="contact-profile"><h3>Рекомендации переговорщика</h3><div id="contact-profile">'+
+      (c?'Проверяем задание…':'Добавьте заметку и сохраните контакт.')+
       '</div></section><section><h3>Связанные карточки</h3><div class="list">'+(c?contactHistory(c):'<p class="mu">Контакт ещё не сохранён.</p>')+'</div></section>':'');
   }
   function viewContacts() {
@@ -7720,6 +7776,7 @@ const Management = (function(){
     if (contactImport) return title+error+(contactPage.importing?'<p role="status">Сохраняем импорт…</p>':importReview());
     if (contactPage.draft && !contactPicker) {
       var c=contactPage.before;
+      if (c) queueMicrotask(()=>showProfile(c));
       return title+error+'<div><button class="btn" data-act="contact-back">К контактам</button></div><article class="glass contact-sheet">'+
         '<header><span class="contact-avatar" aria-hidden="true">'+esc((c?.name||'＋').slice(0,1).toUpperCase())+'</span>'+
         '<div><small>'+esc(contactTypes[contactPage.draft.type])+'</small><h2>'+esc(c?.name||'Новый контакт')+'</h2></div></header>'+
@@ -7861,15 +7918,22 @@ const Management = (function(){
       var values={type:contactPage.draft.type};
       Object.keys(contactFields).forEach(function (field) {values[field]=String(contactPage.draft[field]||'').trim();});
       if (!values.name) throw new Error('Укажите имя контакта.');
-      if (action==='contact-profile' && !values.features) throw new Error('Заполните поле «Особенности».');
-      var repo=contactRepo(), c=contactPage.before;
-      if (!c || Object.keys(values).some(function (key) {return c[key]!==values[key];})) c=await repo.save(c,values);
+      if (action==='contact-profile' && !values.features) throw new Error('Заполните краткую информацию о контакте.');
+      var repo=contactRepo(), c=contactPage.before, scope=agentScope(), draft=contactPage.draft;
+      var enqueue=values.features && (action==='contact-profile'||values.features!==c?.features);
+      if (!c || Object.keys(values).some(key=>c[key]!==values[key])) c=await repo.save(c,values);
+      var notice='Контакт сохранён.', queued=false;
+      if (enqueue && scope===agentScope()) {
+        try {
+          var job=await repo.requestProfile(c);
+          queued=job.status==='waiting';
+          if (!queued) notice='Ответ уже получен.';
+        } catch (_) {notice='Контакт сохранён. Постановку задания подтвердить не удалось. Проверьте статус в карточке.';}
+      }
+      if (scope!==agentScope()||draft!==contactPage.draft) return;
       cacheContact(c);contactPage.before=c;contactPage.draft=Object.assign({},c);
       if (contactPicker) return await bindContact(c);
-      if (action==='contact-profile') {
-        var job=await repo.requestProfile(c);
-        toast(job.status==='waiting'?'Задание ожидает в разделе «Агенты».':'Задание по этой заметке уже выполнено.');
-      } else toast('Контакт сохранён.');
+      if (!queued) {toast(notice); $('#toast').style.pointerEvents='none';}
       render();
     } catch (error) {toast(error.message);}
     finally {button.disabled=false;}
@@ -7898,14 +7962,14 @@ const Management = (function(){
           if (S.view === 'agents') render();
         });
         var rows = await agentCloud.listTasks();
-        try { rows = rows.concat((await contactRepo().jobs()).map(profileAgentCard)); }
+        try { rows = rows.concat(await profileTasks()); }
         catch (_) { agentPage.message = 'Задания переговорщика пока недоступны.'; }
         if (agentScope() === scope) agentPage.items = rows.sort(function (a,b) {return b.createdAt.localeCompare(a.createdAt);});
         agentCloud.loadIdentity().catch(function () {});
         return;
       }
       var lists = await Promise.all([KCAgentTasks.get(scope), canSeePublisherTasks() ? KCAgentTasks.get('content') : []]);
-      lists.push((await contactRepo().jobs()).map(profileAgentCard));
+      lists.push(await profileTasks());
       if (agentScope() === scope) agentPage.items = lists.flat().sort(function (a,b) { return b.createdAt.localeCompare(a.createdAt); });
     } catch (error) {
       agentPage.message = error.code === 'permission-denied' ?
@@ -7914,7 +7978,8 @@ const Management = (function(){
     finally { agentPage.loading = false; if (S.view === 'agents') render(); }
   }
   function profileAgentCard(job) {
-    return Object.assign({},job,{prompt:'Профайлинг по заметке менеджера. Используйте действующий сценарий переговорщика.\n\n'+job.notes,
+    return Object.assign({},job,{prompt:KCContacts.profilePrompt(job),
+      title:[job.title,job.contactName,'Заметка №'+job.sourceRevision,job.outdated?'Устарела':''].filter(Boolean).join(' · '),
       files:[],responseFiles:[],instruction:''});
   }
   function agentFileButtons(files, part) {
@@ -7954,11 +8019,11 @@ const Management = (function(){
         agentFileButtons(task.files, 'files') +
         (task.instruction ? '<a href="' + esc(task.instruction) + '" target="_blank" rel="noopener noreferrer">Открыть папку с инструкцией</a>' : '') +
         '<h3>Ответ агента</h3>' + agentFileButtons(task.responseFiles, 'responseFiles') +
-        (complete ? (task.response ? '<p class="agent-text">' + esc(task.response) + '</p>' : '') +
+        (complete ? (task.agent==='negotiator'?profileSections(task.response):task.response ? '<p class="agent-text">' + esc(task.response) + '</p>' : '') +
           (task.target && task.target.type === 'pub07' ? '<a class="btn" href="content/?' + (task.target.cloud ? 'storage=cloud&' : '') + 'agentTask=' + encodeURIComponent(task.id) + '">Открыть результат в проекте</a>' :
-            (task.resultState === 'applied' ? '<p class="small pos">Рекомендации сохранены в контакте.</p>' :
+            (task.outdated?'<p class="small mu">Ответ относится к предыдущей заметке.</p>':task.resultState === 'applied' ? '<p class="small pos">Рекомендации сохранены в контакте.</p>' :
             task.resultState === 'stale' ? '<p class="small mu">Заметка изменилась. Ответ сохранён в задании.</p>' : task.resultState === 'pending' ? '<p class="small mu">Ответ получен. Действие после выполнения ещё не настроено.</p>' : '')) :
-          '<label>Текст ответа<textarea id="agent-response" class="input" rows="4" maxlength="100000">' + esc(task.response) + '</textarea></label>' +
+          (task.agent==='negotiator'?profileResponseForm(task):'<label>Текст ответа<textarea id="agent-response" class="input" rows="4" maxlength="100000">' + esc(task.response) + '</textarea></label>') +
           (task.agent==='negotiator'?'':'<label>Файлы ответа<input id="agent-response-files" type="file" multiple></label>')+'<div class="row gap8 wrap">'+
           '<button type="button" class="btn" data-act="agent-save-response">Сохранить ответ</button>' +
           '<button type="button" class="btn primary" data-act="agent-complete">Отметить выполненным</button></div>') + '</article>';
@@ -8029,9 +8094,9 @@ const Management = (function(){
         agentPage.selected = CFG.firebase ? await agentCloud.createTask(input) : await KCAgentTasks.create(agentScope(),input);
         agentPage.create = false;
       } else {
-        var response = $('#agent-response').value, files = Array.from($('#agent-response-files')?.files || []);
+        var response = task.agent==='negotiator'?profileResponse():$('#agent-response').value, files = Array.from($('#agent-response-files')?.files || []);
         var complete = action === 'agent-complete';
-        agentPage.selected = task.agent==='negotiator' ? profileAgentCard(await contactRepo().respond(task.id,response,complete)) :
+        agentPage.selected = task.agent==='negotiator' ? profileAgentCard({...await contactRepo().respond(task.id,response,complete),contactName:task.contactName,outdated:task.outdated}) :
           CFG.firebase ? await agentCloud.saveTaskResponse(task.id,response,files,complete) :
           await KCAgentTasks.saveResponse(task.scope,task.id,response,files,complete);
       }
@@ -8201,6 +8266,14 @@ const Management = (function(){
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    if (e.target.id==='agent-response' && $('[data-profile-part]')) {
+      var parsed=KCContacts.parseProfile(e.target.value);
+      if (parsed) {
+        document.querySelectorAll('[data-profile-part]').forEach(el=>{el.value=parsed[el.dataset.profilePart];});
+        e.target.value='';
+      }
+      return;
+    }
     if (['lp-client','lp-phone'].includes(e.target.id)&&S.lcard) S.lcard.contact=null;
     if (e.target.id!=='f-cp') contactHints(e.target);
     if(e.target.id==='sales-value' && salesEdit){salesEdit.value=e.target.value;$('#sales-error').textContent='';return;}

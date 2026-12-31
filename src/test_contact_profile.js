@@ -1,0 +1,95 @@
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+  try {
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(5000);
+    const url='http://localhost:39133/';
+    await page.route('**/*',r=>r.request().url()===url?r.fulfill({path:__dirname+'/dist/artifact.html',contentType:'text/html'}):r.abort());
+    await page.goto(url);
+    await page.waitForFunction(()=>window.KCApp);
+    const act=name=>page.locator('[data-act="'+name+'"]').first().click();
+    const nav=v=>page.click('.nav [data-v="'+v+'"]');
+    const note=value=>page.fill('[data-contact-field="features"]',value);
+    const status=async text=>page.locator('#contact-profile').getByText(text).first().waitFor();
+    const jobs=page.locator('[data-act="agent-open"]');
+    const edit=async()=>{
+      await nav('contacts');
+      if(!await page.locator('#contact-profile').count()) await act('contact-open');
+    };
+    const response={summary:'Уточняет сроки',attention:'Дата поставки',approach:'Подтвердить письменно',avoid:'Не обещать без проверки'};
+    await nav('contacts');
+    await act('contact-new');
+    await page.fill('[data-contact-field="name"]','Поставщик Тест');
+    await page.selectOption('[data-contact-field="type"]','supplier');
+    await note('Уточняет срок в письме');
+    await act('contact-save');
+    await status(/Ожидаем/);
+    await act('contact-save');
+    await status(/Ожидаем/);
+    await act('contact-back');
+    await nav('agents');
+    await jobs.first().waitFor();
+    assert.equal(await jobs.count(),1);
+    await jobs.first().click();
+    assert.match(await page.locator('textarea[readonly]').inputValue(),/Уточняет срок в письме/);
+    await act('agent-complete');
+    await page.getByText(/Заполните все четыре/).waitFor();
+    await page.fill('#agent-response',JSON.stringify(response));
+    assert.equal(await page.inputValue('[data-profile-part="avoid"]'),response.avoid);
+    await act('agent-complete');
+    await page.getByText(/Рекомендации сохранены/).waitFor();
+    await act('agent-back');
+    await edit();
+    for(const text of Object.values(response)) await status(text);
+    await note('Просит звонить');
+    await act('contact-save');
+    await status(/Ожидаем/);
+    assert.ok(!(await page.innerText('#contact-profile')).includes(response.summary));
+    await note('Просит писать');
+    await act('contact-save');
+    await status(/Ожидаем/);
+    await act('contact-back');
+    await nav('agents');
+    await jobs.nth(2).waitFor();
+    assert.equal(await jobs.count(),3);
+    await jobs.filter({hasText:'№2'}).click();
+    await page.fill('#agent-response',JSON.stringify(response));
+    await act('agent-complete');
+    await page.getByText(/предыдущей заметке|Ответ сохранён в задании/).waitFor();
+    await act('agent-back');
+    await jobs.filter({hasText:'№3'}).click();
+    for(const key of Object.keys(response)) await page.fill('[data-profile-part="'+key+'"]','Обновлено '+key);
+    await act('agent-complete');
+    await page.getByText(/Рекомендации сохранены/).waitFor();
+    await edit();
+    for(const key of Object.keys(response)) await status('Обновлено '+key);
+    await note('');
+    await act('contact-save');
+    await status(/Добавьте заметку/);
+    await page.evaluate(()=>{
+      const create=KCContacts.createRepository;
+      let fail=true;
+      KCContacts.createRepository=opts=>{
+        const repo=create(opts);
+        return {...repo,requestProfile:async c=>{
+          if (fail) {fail=false;throw new Error('test network error');}
+          return repo.requestProfile(c);
+        }};
+      };
+    });
+    await note('Проверка повтора');
+    await act('contact-save');
+    await act('contact-profile');
+    await status(/Ожидаем/);
+    await act('contact-back');
+    await nav('agents');
+    await jobs.nth(3).waitFor();
+    assert.equal(await jobs.count(),4);
+    assert.deepEqual(errors,[]);
+    console.log('Negotiator: automatic task, no duplicate, structured response, stale revision, rewrite OK');
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
