@@ -523,7 +523,7 @@
   function crmWorkDays(pm) { var raw = crmField(pm, 'workDays').trim(), n = parseInt(raw, 10); return n > 0 && String(n) === raw ? n : 0; }
   // Расчётный срок виден в CRM, но не подменяет фактические даты в отчётах.
   function crmDeadlineStart(pm, first) {
-    return crmField(pm,'prepay').trim() || first || crmField(pm,'start');
+    return crmField(pm,'start').trim() || crmField(pm,'prepay').trim() || first || '';
   }
   function crmManualDue(pm) {
     var due=crmField(pm,'due');

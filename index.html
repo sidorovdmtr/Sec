@@ -993,7 +993,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   function crmWorkDays(pm) { var raw = crmField(pm, 'workDays').trim(), n = parseInt(raw, 10); return n > 0 && String(n) === raw ? n : 0; }
   // Расчётный срок виден в CRM, но не подменяет фактические даты в отчётах.
   function crmDeadlineStart(pm, first) {
-    return crmField(pm,'prepay').trim() || first || crmField(pm,'start');
+    return crmField(pm,'start').trim() || crmField(pm,'prepay').trim() || first || '';
   }
   function crmManualDue(pm) {
     var due=crmField(pm,'due');
@@ -3563,7 +3563,7 @@ const Management = (function(){
   function dueSource(pm,first) {
     if (KC.crmManualDue(pm)) return 'Дата из карточки';
     if (!KC.crmScheduledDue(pm,first)) return 'Для расчёта нужны дата начала и срок';
-    return KC.crmField(pm,'prepay') || first ? 'Окончание договора · от даты предоплаты' : 'От начала изготовления';
+    return KC.crmField(pm,'start').trim() ? 'От начала изготовления' : 'Окончание договора · от даты предоплаты';
   }
   function crmTimeNote(pm,first) {
     var tm = KC.crmTiming(pm, KC.today(),first);

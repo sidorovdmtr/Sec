@@ -1342,7 +1342,7 @@
   function dueSource(pm,first) {
     if (KC.crmManualDue(pm)) return 'Дата из карточки';
     if (!KC.crmScheduledDue(pm,first)) return 'Для расчёта нужны дата начала и срок';
-    return KC.crmField(pm,'prepay') || first ? 'Окончание договора · от даты предоплаты' : 'От начала изготовления';
+    return KC.crmField(pm,'start').trim() ? 'От начала изготовления' : 'Окончание договора · от даты предоплаты';
   }
   function crmTimeNote(pm,first) {
     var tm = KC.crmTiming(pm, KC.today(),first);

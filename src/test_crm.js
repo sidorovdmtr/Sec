@@ -63,9 +63,12 @@ const inStage = (page, stage, name) => page.locator('.kst[data-stage="' + stage 
   ok('35 by default', await page.inputValue('#cf-workDays') === '35');
   ok('manual prepayment recalculates due',await page.inputValue('#cf-due')==='2026-11-30');
   await page.fill('#cf-start', '2026-10-14');
-  ok('default projected due', await page.inputValue('#cf-due') === '2026-11-30');
+  ok('production start wins', await page.inputValue('#cf-due') === '2026-12-02' && /начала изготовления/.test(await page.innerText('#due-source')));
   await page.fill('#cf-workDays','10');
-  ok('manual duration wins', await page.inputValue('#cf-due') === '2026-10-26');
+  ok('manual duration from production', await page.inputValue('#cf-due') === '2026-10-28');
+  await page.fill('#cf-start','');
+  ok('prepayment restored after clearing start', await page.inputValue('#cf-due') === '2026-10-26' && /предоплаты/.test(await page.innerText('#due-source')));
+  await page.fill('#cf-start','2026-10-12');
   await page.fill('#cf-workDays','');
   await page.locator('#cf-workDays').blur();
   ok('clearing restores default',await page.inputValue('#cf-workDays')==='35' && await page.inputValue('#cf-due')==='2026-11-30');

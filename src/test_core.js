@@ -712,11 +712,15 @@ eq('Date midday unchanged', KC.parseDateInput(new Date(2026, 9, 30, 15, 0, 0)), 
   eq('workdays: 10 spans two weekends', KC.addWorkDays('2026-11-04', 10), '2026-11-18');
   eq('workdays: 0, negative, junk -> null', [KC.addWorkDays('2026-11-02', 0), KC.addWorkDays('2026-11-02', -3), KC.addWorkDays('', 5), KC.addWorkDays('2026-13-45', 5)], [null, null, null, null]);
   const prepayCard={f:{start:'2026-10-01',prepay:'2026-11-02'}};
-  eq('due: manual prepayment beats receipt and production',KC.crmScheduledDue(prepayCard,'2026-10-05'),'2026-12-21');
+  eq('due: production date wins over prepayment and receipt',KC.crmScheduledDue(prepayCard,'2026-10-05'),'2026-11-19');
+  const cleared=KC.crmSetField(prepayCard,'start','',NOW,'2026-10-05');
+  eq('due: cleared start falls back to manual prepayment',KC.crmScheduledDue(cleared,'2026-10-05'),'2026-12-21');
+  eq('due: cleared dates fall back to receipt',KC.crmScheduledDue(KC.crmSetField(cleared,'prepay','',NOW),'2026-10-05'),'2026-11-23');
   eq('due: existing deadline preserved',KC.crmScheduledDue({f:{due:'2026-12-24'}},'2026-11-02'),'2026-12-24');
   eq('due: first receipt with no production date',KC.crmScheduledDue({},'2026-11-02'),'2026-12-21');
   eq('due: receipt and custom days',KC.crmScheduledDue({f:{workDays:'5'}},'2026-11-02'),'2026-11-09');
-  eq('progress from prepayment',KC.crmTiming(prepayCard,'2026-11-09').pct,14);
+  eq('progress from production',KC.crmTiming(prepayCard,'2026-10-08','2026-10-05').pct,14);
+  eq('progress from prepayment',KC.crmTiming(cleared,'2026-11-09','2026-10-05').pct,14);
   let a = KC.crmSetField({ status: 'work' }, 'start', '2026-11-02', NOW);
   eq('due: automatic 35 days without overwriting actual dates', [KC.crmField(a,'workDays'),KC.crmScheduledDue(a),a.f.due], ['35','2026-12-21',undefined]);
   eq('default for old card',KC.crmField({f:{workDays:'  '}},'workDays'),'35');
