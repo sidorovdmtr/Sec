@@ -420,3 +420,20 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .pay-line :nth-child(2),.pay-actual strong{text-align:right}
 .pay-month{min-height:48px;cursor:pointer;grid-template-columns:36px minmax(0,1fr) fit-content(55%)}
 .pay-month b{color:var(--pos)}
+
+/* CRM · план продаж */
+.sales{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);width:100%;max-width:680px;margin:0 auto}
+.sales-period{display:grid;grid-template-columns:38px minmax(0,1fr) 82px 38px;gap:5px}
+.sales-period .input,.sales-period .btn{min-width:0;padding:0 6px;height:44px}
+.sales-period .btn{font-size:24px}
+.sales-box{padding:16px;overflow-wrap:anywhere}
+.sales-box>*+*{margin-top:12px}
+.sales-box strong{font-size:24px;color:var(--acclink)}
+.sales-box small{display:block;color:var(--mu);font-size:13px;line-height:1.45}
+.sales-box label,.sales-box>.btn{display:block;width:100%}
+.sales-box label input{margin-top:6px}
+.sales-track{background:var(--pillbg);height:12px;border-radius:20px;overflow:hidden}
+.sales-track span{display:block;height:100%;border-radius:inherit;background:linear-gradient(100deg,var(--acc1),var(--acc2))}
+.sales-totals{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));font-size:18px}
+.sales-item{display:flex;align-items:center;justify-content:space-between;text-align:left;color:inherit;width:100%;gap:10px;padding:12px 0 0;background:none;border:0;border-top:1px solid var(--div);font-size:15px;flex-wrap:wrap}
+.sales-item b{font-variant-numeric:tabular-nums}

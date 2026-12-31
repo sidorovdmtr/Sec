@@ -396,6 +396,48 @@
     ]
   };
   function crmStageInfo(n) { for (var i = 0; i < CRM.STAGES.length; i++) if (CRM.STAGES[i].n === n) return CRM.STAGES[i]; return CRM.STAGES[0]; }
+  // Независимые планы по месяцам. При синхронизации выигрывает последняя правка месяца.
+  function mergeSalesPlans(a,b) {
+    var plans = {};
+    [a,b].forEach(function(source) {
+      Object.keys(source || {}).sort().forEach(function(month) {
+        var row = source[month];
+        if (!/^\d{4}-(0[1-9]|1[012])$/.test(month) || !row ||
+            !Number.isSafeInteger(row.amount) || row.amount < 0 || !validISO(row.updatedAt)) return;
+        var old = plans[month];
+        if (!old || row.updatedAt > old.updatedAt || (row.updatedAt === old.updatedAt && row.amount > old.amount))
+          plans[month] = {amount:row.amount, updatedAt:row.updatedAt};
+      });
+    });
+    return plans;
+    function validISO(s) {
+      return typeof s === 'string' && Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s;
+    }
+  }
+
+  function salesMonth(projects, plans, month, todayIso) {
+    var rows = [], missing = [], fact = 0;
+    Object.keys(projects).forEach(function(name) {
+      var card = projects[name];
+      if (!card || projectInTrash(card)) return;
+      var date = crmField(card,'prepay'), amount = parseMoney(crmField(card,'sum'));
+      if (!validDate(date) || new Date(parseISO(date)).toISOString().slice(0,10) !== date) {
+        if (amount > 0) missing.push({name:name, reason:'Нет даты предоплаты · все месяцы'});
+        return;
+      }
+      if (date.slice(0,7) !== month || date > todayIso) return;
+      if (!Number.isSafeInteger(amount) || amount <= 0) {
+        missing.push({name:name, reason:'Проверьте сумму договора'});
+        return;
+      }
+      rows.push({name:name, date:date, amount:amount});
+      fact += amount;
+    });
+    rows.sort(function(a,b){return b.date.localeCompare(a.date) || a.name.localeCompare(b.name,'ru');});
+    var plan = plans[month] ? plans[month].amount : null;
+    return {rows:rows, missing:missing, fact:fact, plan:plan, percent:plan ? fact / plan * 100 : null};
+  }
+
   function crmFieldLabel(key) { for (var i = 0; i < CRM.FIELDS.length; i++) for (var j = 0; j < CRM.FIELDS[i].fields.length; j++) if (CRM.FIELDS[i].fields[j][0] === key) return CRM.FIELDS[i].fields[j][1]; return key; }
   // закрытый проект всегда «Сдано»; проект без стадии (все прежние) стоит на первой стадии
   function crmStage(pm) { if (pm && pm.status === 'done') return CRM.DONE; var s = pm && pm.stage; return s >= CRM.FIRST && s <= CRM.LAST ? s : CRM.FIRST; }
@@ -1439,6 +1481,7 @@
   return {
     catalogRows: catalogRows, catalogKey: catalogKey,
     WALLETS: WALLETS, wallet: wallet, parseMoney: parseMoney, formatMoney: formatMoney,
+    salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
     uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,

@@ -86,7 +86,7 @@
     S.log = jparse(lsGet(pref() + 'log'), []);
     S.decisions = jparse(lsGet(pref() + 'decisions'), []);
     var meta = jparse(lsGet(pref() + 'meta'), {});
-    S.meta = { ignoredKeys: meta.ignoredKeys || [], dirty: meta.dirty || {}, lastBackupAt: meta.lastBackupAt || '', statements: meta.statements || [], lastPull: meta.lastPull || '', stmUrl: meta.stmUrl || '', stmUrlAt: meta.stmUrlAt || '', stmFiles: meta.stmFiles || {}, stmCheckedAt: meta.stmCheckedAt || '', projects: meta.projects || {}, leads: meta.leads || {}, tasks: meta.tasks || {}, articles: meta.articles || [], deletedArticles: meta.deletedArticles || [], synced: meta.synced || {} };
+    S.meta = { salesPlans: KC.mergeSalesPlans(meta.salesPlans), ignoredKeys: meta.ignoredKeys || [], dirty: meta.dirty || {}, lastBackupAt: meta.lastBackupAt || '', statements: meta.statements || [], lastPull: meta.lastPull || '', stmUrl: meta.stmUrl || '', stmUrlAt: meta.stmUrlAt || '', stmFiles: meta.stmFiles || {}, stmCheckedAt: meta.stmCheckedAt || '', projects: meta.projects || {}, leads: meta.leads || {}, tasks: meta.tasks || {}, articles: meta.articles || [], deletedArticles: meta.deletedArticles || [], synced: meta.synced || {} };
     if (!S.records.length) S.meta.lastPull = ''; // на устройстве записей нет: берём всё из облака
     ensureCatalogNow(true); persist();
   }
@@ -369,10 +369,11 @@
       });
     }).then(function () {
       // ссылка скрипта выписок и список прочитанных файлов: общие для всех устройств (в облаке доступны только вам)
-      return syncDoc('settings', function () { return { stmUrl: S.meta.stmUrl, stmUrlAt: S.meta.stmUrlAt, stmFiles: S.meta.stmFiles }; }, function (r) {
+      return syncDoc('settings', function () { return { salesPlans: S.meta.salesPlans, stmUrl: S.meta.stmUrl, stmUrlAt: S.meta.stmUrlAt, stmFiles: S.meta.stmFiles }; }, function (r) {
         // ссылка: побеждает более позднее действие (в том числе удаление); у старых записей без отметки времени ссылка берётся, только если своей нет
         var rAt = r.stmUrlAt || '', lAt = S.meta.stmUrlAt || '';
         if (rAt > lAt || (!rAt && !lAt && !S.meta.stmUrl && r.stmUrl)) { S.meta.stmUrl = r.stmUrl || ''; S.meta.stmUrlAt = rAt; }
+        S.meta.salesPlans = KC.mergeSalesPlans(S.meta.salesPlans,r.salesPlans);
         S.meta.stmFiles = KC.mergeProcessed(S.meta.stmFiles, r.stmFiles || {});
       });
     }).then(function () {
@@ -690,6 +691,73 @@
     }).join('') || '<p class="mu">Отмеченных проектов не найдено.</p>') + '</div>';
   }
 
+  // Общий план CRM доступен из проектов и воронки лидов.
+  var salesPeriod = '', salesEdit = null;
+  function salesView() {
+    var today=KC.today(), current=today.slice(0,7), month=salesPeriod || current;
+    var year=month.slice(0,4), d=KC.salesMonth(S.meta.projects,S.meta.salesPlans,month,today);
+    var years=new Set([year,current.slice(0,4)]);
+    Object.keys(S.meta.salesPlans).forEach(function(m){years.add(m.slice(0,4));});
+    Object.values(S.meta.projects).forEach(function(p){
+      var date=KC.crmField(p,'prepay');
+      if(KC.validDate(date))years.add(date.slice(0,4));
+    });
+    for(var i=-5;i<=2;i++)years.add(String(Number(current.slice(0,4))+i));
+    var months=Array.from({length:12},function(_,i){
+      var m=String(i+1).padStart(2,'0');
+      return [m,KC.monthLabel(year+'-'+m).split(' ')[0]];
+    });
+    var pct=d.percent===null?'—':d.percent.toLocaleString('ru-RU',{maximumFractionDigits:2})+' %';
+    var delta=d.plan===null?'План не задан':d.fact===d.plan?'План выполнен':
+      (d.fact>d.plan?'Сверх плана · ':'Осталось · ')+money(Math.abs(d.plan-d.fact));
+    var edit=salesEdit && salesEdit.month===month && salesEdit.mode===S.mode;
+    function project(row) {
+      return '<button type="button" class="sales-item" data-act="sales-open" data-p="'+esc(row.name)+'"><span>'+
+        esc(row.name)+'<small>'+esc(row.reason || ruDate(row.date))+'</small></span>'+
+        (row.amount?'<b>'+money(row.amount)+'</b>':'›')+'</button>';
+    }
+    return '<section class="sales" aria-label="План продаж">'+
+      '<div class="sales-period"><button class="btn" data-act="sales-prev" aria-label="Предыдущий месяц">‹</button>'+
+      '<select class="input" id="sales-month" aria-label="Месяц">'+reportOptions(months,month.slice(5))+'</select>'+
+      '<select class="input" id="sales-year" aria-label="Год">'+reportOptions(Array.from(years).sort().map(function(y){return [y,y];}),year)+'</select>'+
+      '<button class="btn" data-act="sales-next" aria-label="Следующий месяц">›</button></div>'+
+      (month!==current?'<button class="chip" data-act="sales-current">Текущий месяц</button>':'')+
+      '<div class="glass sales-box"><div class="row between wrap gap8"><b>План продаж</b><strong>'+pct+'</strong></div>'+
+      '<div class="sales-track" role="img" aria-label="Выполнение плана · '+pct+'"><span style="width:'+Math.min(100,d.percent||0)+'%"></span></div>'+
+      '<div class="sales-totals"><div><small>План · 100 %</small><b>'+(d.plan===null?'Не задан':money(d.plan))+'</b></div>'+
+      '<div><small>Факт</small><b>'+money(d.fact)+'</b></div></div>'+
+      '<div class="'+(d.plan!==null&&d.fact>=d.plan?'pos':'mu')+'">'+delta+'</div>'+
+      (edit?'<label>План на '+KC.monthLabel(month)+', ₽<input class="input" id="sales-value" inputmode="decimal" value="'+esc(salesEdit.value)+'" aria-describedby="sales-error"></label><div class="neg" id="sales-error" role="alert"></div>'+
+        '<div class="row gap8 wrap"><button class="btn main" data-act="sales-save">Сохранить</button><button class="btn" data-act="sales-cancel">Отмена</button></div>':
+        '<button class="btn" data-act="sales-edit">'+(d.plan===null?'Задать':'Изменить')+' план</button>')+
+      '</div><div class="glass sales-box"><b>Продажи за месяц · '+d.rows.length+'</b>'+
+      '<small>Весь договор учитывается один раз по дате предоплаты из карточки проекта.</small>'+
+      (d.rows.map(project).join('') || '<div class="mu">За этот месяц продаж нет</div>')+'</div>'+
+      (d.missing.length?'<details class="glass sales-box"><summary>Не вошли в расчёт · '+d.missing.length+'</summary>'+d.missing.map(project).join('')+'</details>':'')+'</section>';
+  }
+  function salesAction(a,t) {
+    var month=salesPeriod || KC.today().slice(0,7), old=S.meta.salesPlans[month];
+    if(a==='sales-open')return openProjectCard(t.dataset.p,false);
+    if(a==='sales-edit'){
+      salesEdit={month:month,mode:S.mode,stamp:old?.updatedAt,value:old?(old.amount/100).toFixed(2).replace(/\.00$/,'').replace('.',','):''};
+      render();$('#sales-value').focus();return;
+    }
+    if(a==='sales-save'){
+      if(!salesEdit || salesEdit.month!==month || salesEdit.mode!==S.mode || salesEdit.stamp!==old?.updatedAt)
+        return toast('План изменился. Отмените ввод и откройте его заново.');
+      var raw=$('#sales-value').value.trim(), amount=KC.parseMoney(raw);
+      if(!/^\d[\d\s]*([,.]\d{1,2})?$/.test(raw)||!Number.isSafeInteger(amount)||amount<0)
+        return $('#sales-error').textContent='Введите сумму в рублях, до двух знаков после запятой';
+      S.meta.salesPlans[month]={amount:amount,updatedAt:KC.nowISO()};
+      addLog('project','План продаж · '+KC.monthLabel(month)+' · '+money(amount));
+      persist();
+    }
+    if(a==='sales-next'||a==='sales-prev')salesPeriod=KC.shiftMonth(month,a==='sales-next'?1:-1);
+    if(a==='sales-current')salesPeriod='';
+    salesEdit=null;
+    render();
+  }
+
   function viewProjects() {
     var q = S.projQuery.toLowerCase();
     var focusKeys = Object.keys(S.meta.projects).filter(function (key) {
@@ -704,8 +772,9 @@
       '<input id="project-new-name" class="input" type="text" required autocomplete="off" style="margin:8px 0">' +
       '<div class="row gap8 wrap"><button type="submit" class="btn main">Создать</button>' +
       '<button type="button" class="btn" data-act="project-new-cancel">Отмена</button></div></form>';
-    out += '<div class="searchbox">' + svg('search', 18) + '<input id="pq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию" value="' + esc(S.projQuery) + '" autocomplete="off"></div>';
-    out += '<div class="wsel" role="group" aria-label="Вид проектов">' + [['board', 'Доска'], ['list', 'Список'], ['focus', 'Фокус · ' + focusKeys.length]].map(function (x) { return '<button type="button" class="chip ' + (S.projMode === x[0] ? 'on' : '') + '" data-act="projmode" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    if (S.projMode !== 'sales') out += '<div class="searchbox">' + svg('search', 18) + '<input id="pq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию" value="' + esc(S.projQuery) + '" autocomplete="off"></div>';
+    out += '<div class="wsel" role="group" aria-label="Вид проектов">' + [['board', 'Доска'], ['list', 'Список'], ['focus', 'Фокус · ' + focusKeys.length], ['sales', 'План продаж']].map(function (x) { return '<button type="button" class="chip ' + (S.projMode === x[0] ? 'on' : '') + '" data-act="projmode" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    if (S.projMode === 'sales') return out + salesView();
     if (S.projMode === 'focus') return out + projectFocusList(focusKeys.filter(function (key) {
       return !q || key.toLowerCase().includes(q);
     })) + projectTrashHtml();
@@ -1310,8 +1379,9 @@
   function viewLeads() {
     var b = KC.leadsBoard(S.meta.leads, { query: S.leadQuery, today: KC.today() }), L = KC.LEADS;
     var out = '<div class="row between"><div class="h2" style="margin:0">Лиды</div><button type="button" class="iconbtn glass" data-act="theme" aria-label="Сменить тему">' + svg(S.theme === 'dark' ? 'sun' : 'moon') + '</button></div>';
-    out += '<div class="searchbox">' + svg('search', 18) + '<input id="lq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию, клиенту, телефону" value="' + esc(S.leadQuery) + '" autocomplete="off"></div>';
-    out += '<div class="wsel" role="group" aria-label="Вид лидов">' + [['funnel', 'Воронка', b.total], ['later', 'Долгострой', b.later.length], ['lost', 'Не прошли', b.lost.length]].map(function (x) { return '<button type="button" class="chip ' + (S.leadMode === x[0] ? 'on' : '') + '" data-act="ld-mode" data-v="' + x[0] + '">' + x[1] + ' · ' + x[2] + '</button>'; }).join('') + '</div>';
+    if (S.leadMode !== 'sales') out += '<div class="searchbox">' + svg('search', 18) + '<input id="lq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию, клиенту, телефону" value="' + esc(S.leadQuery) + '" autocomplete="off"></div>';
+    out += '<div class="wsel" role="group" aria-label="Вид лидов">' + [['funnel', 'Воронка', b.total], ['later', 'Долгострой', b.later.length], ['lost', 'Не прошли', b.lost.length], ['sales', 'План продаж']].map(function (x) { return '<button type="button" class="chip ' + (S.leadMode === x[0] ? 'on' : '') + '" data-act="ld-mode" data-v="' + x[0] + '">' + x[1] + (x[2] == null ? '' : ' · ' + x[2]) + '</button>'; }).join('') + '</div>';
+    if (S.leadMode === 'sales') return out + salesView();
     out += '<button type="button" class="btn main" data-act="ld-new">+ Новая заявка</button>';
     var body;
     if (S.leadMode === 'later') {
@@ -2736,7 +2806,7 @@
   function backupBase() { return 'kubcrafter-dengi-' + S.mode + '-' + KC.today(); }
   function markBackup() { S.meta.lastBackupAt = KC.nowISO(); addLog('backup', 'Сделана копия (' + S.records.length + ' записей)'); persist(); render(); }
   function doBackupJson() {
-    var obj = KC.backupObject({ records: S.records, log: S.log, decisions: S.decisions, meta: { ignoredKeys: S.meta.ignoredKeys, statements: S.meta.statements, projects: S.meta.projects, leads: S.meta.leads, tasks: S.meta.tasks, articles: S.meta.articles }, namespace: S.mode });
+    var obj = KC.backupObject({ records: S.records, log: S.log, decisions: S.decisions, meta: { salesPlans: S.meta.salesPlans, ignoredKeys: S.meta.ignoredKeys, statements: S.meta.statements, projects: S.meta.projects, leads: S.meta.leads, tasks: S.meta.tasks, articles: S.meta.articles }, namespace: S.mode });
     var name = backupBase() + '.json', text = JSON.stringify(obj);
     var file = null;
     try { file = new File([text], name, { type: 'application/json' }); } catch (e) {}
@@ -2771,6 +2841,7 @@
       if (err) return toast(err);
       if (!confirm('Заменить текущие данные (' + S.records.length + ' записей) данными из копии (' + o.records.length + ' записей)?')) return;
       S.records = o.records; S.log = o.log || []; S.decisions = o.decisions || [];
+      S.meta.salesPlans = KC.mergeSalesPlans(o.meta && o.meta.salesPlans);
       S.meta.ignoredKeys = (o.meta && o.meta.ignoredKeys) || []; S.meta.statements = (o.meta && o.meta.statements) || []; S.meta.projects = (o.meta && o.meta.projects) || {}; S.meta.leads = (o.meta && o.meta.leads) || {}; S.meta.tasks = (o.meta && o.meta.tasks) || {}; S.meta.articles = (o.meta && o.meta.articles) || []; ensureCatalogNow(true);
       S.records.forEach(function (r) { S.meta.dirty[r.id] = 1; });
       addLog('restore', 'Восстановлено из копии от ' + ruDate(o.createdAt) + ' (' + o.records.length + ' записей)'); persist(); render(); toast('Данные восстановлены');
@@ -4963,6 +5034,7 @@
     var a = t.getAttribute('data-act');
     if (teamEnabled && a.indexOf('team-') === 0) return teamClick(a, t);
     if (teamEnabled && !Remote.ready && a !== 'signin') return;
+    if (a.indexOf('sales-')===0)return salesAction(a,t);
     if (a.indexOf('pay-')===0)return payAction(a,t);
     if (a.indexOf('report-') === 0) return reportAction(a,t);
     if (a.indexOf('contact-') === 0) return contactAction(a,t);
@@ -5072,6 +5144,7 @@
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    if(e.target.id==='sales-value' && salesEdit){salesEdit.value=e.target.value;$('#sales-error').textContent='';return;}
     if(['year','person','month'].includes(e.target.dataset.payFilter)&&canUseReports()){
       payState[e.target.dataset.payFilter]=e.target.value;
       payState.limit=30;return render();
@@ -5196,6 +5269,10 @@
     if (S.form) onFormInput(e);
   }
   function onChange(e) {
+    if(e.target.id==='sales-year'||e.target.id==='sales-month'){
+      salesPeriod=$('#sales-year').value+'-'+$('#sales-month').value;
+      salesEdit=null;return render();
+    }
     var t = e.target;
     if (t.id === 'project-focus-note') return cfFlush();
     if (t.hasAttribute('data-project-select')) {

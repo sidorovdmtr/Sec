@@ -1,0 +1,73 @@
+// Локальный тест после python3 src/build.py. Только синтетические данные.
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const KC=require('./core.js');
+const projects={
+  'Кухня':{f:{sum:'120 000,50',contractDate:'2025-12-10',prepay:'2026-01-03'}},
+  'Шкаф':{status:'done',f:{sum:'79999,50',prepay:'2026-01-02'}},
+  'Удалён':{trash:{deleted:true},f:{sum:'90000',prepay:'2026-01-01'}},
+  'Без даты':{f:{sum:'10000',contractDate:'2026-01-02'}},
+  'Нет суммы':{f:{prepay:'2026-01-02'}},
+  'Другой год':{f:{prepay:'2025-01-01',sum:'500'}}
+};
+const old={amount:10000000,updatedAt:'2026-01-01T10:00:00.000Z'};
+const newer={amount:25000000,updatedAt:'2026-01-02T10:00:00.000Z'};
+const plans=KC.mergeSalesPlans({'2026-01':newer},{'2026-01':old,'2026-02':old});
+assert.deepEqual(plans,{'2026-01':newer,'2026-02':old});
+const data=KC.salesMonth(projects,plans,'2026-01','2026-01-31');
+assert.equal(data.fact,20000000);
+assert.equal(data.percent,80);
+assert.equal(data.missing.length,2);
+assert.equal(KC.salesMonth(projects,plans,'2026-01','2026-01-02').fact,7999950);
+assert.equal(KC.salesMonth(projects,plans,'2025-12','2026-01-31').fact,0);
+(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+ try{
+  const page=await b.newPage({viewport:{width:390,height:844}});
+  page.setDefaultTimeout(5000);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const url='http://localhost:39133/';
+  await page.route('**/*',r=>r.request().url()===url?r.fulfill({path:require('node:path').join(__dirname,'dist/artifact.html'),contentType:'text/html'}):r.abort());
+  await page.goto(url);
+  await page.waitForFunction(()=>window.KCApp);
+  await page.evaluate(cards=>{KCApp.S.meta.projects=cards;KCApp.render();},projects);
+  const click=a=>page.click('[data-act="sales-'+a+'"]');
+  async function visit(tab){
+    await page.click('.nav button[data-v="'+tab+'"]');
+    await page.click('[data-v="sales"]');
+    await page.selectOption('#sales-year','2026');
+    await page.selectOption('#sales-month','01');
+  }
+  await visit('projects');
+  assert.equal(await page.locator('.sales strong').innerText(),'—');
+  await click('edit');
+  await page.fill('#sales-value','-500');
+  await click('save');
+  assert(await page.isVisible('#sales-value'));
+  await page.fill('#sales-value','160 000');
+  await click('save');
+  assert.equal(await page.locator('.sales strong').innerText(),'125 %');
+  assert.equal(await page.locator('.sales-track span').evaluate(e=>e.style.width),'100%');
+  for(const width of [320,390,1280]){
+    await page.setViewportSize({width,height:844});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    if(process.env.SALES_SCREENSHOTS)await page.screenshot({path:process.env.SALES_SCREENSHOTS+'/sales-'+width+'.png'});
+  }
+  await click('prev');
+  assert.equal(await page.inputValue('#sales-year'),'2025');
+  assert.equal(await page.inputValue('#sales-month'),'12');
+  assert.equal(await page.locator('.sales strong').innerText(),'—');
+  await click('next');
+  await click('edit');
+  await page.fill('#sales-value','250000');
+  await click('save');
+  await page.reload();await page.waitForFunction(()=>window.KCApp);
+  await visit('leads');
+  assert.equal(await page.locator('.sales strong').innerText(),'80 %');
+  await page.locator('.sales-item').first().click();
+  assert.equal(await page.inputValue('#cf-prepay'),'2026-01-03');
+  assert.deepEqual(errors,[]);
+  console.log('Sales: prepayment, totals, month boundaries, edit, reload, sync merge, mobile, both entry points passed');
+ }finally{await b.close();}
+})().catch(e=>{console.error(e);process.exit(1);});
