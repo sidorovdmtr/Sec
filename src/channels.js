@@ -19,6 +19,7 @@ const Channels=(()=>{
   function report(meta,p,d){
     const labels=names(meta,p), months=d.months.map(x=>x.m);
     const table=new Map(), orders=[],bounds=KC.projectOperationBounds(d.history.map(x=>x.r));
+    const contracts=KC.contractMap(d.history.map(x=>x.r),meta.projects,meta.leads,d.end);
     const blank=()=>({orders:0,leads:0,income:0,contracts:0,auto:0,spend:null});
     const group=v=>{
       const id=key(v);
@@ -37,7 +38,7 @@ const Channels=(()=>{
       const f=card.f||{};
       const date=[f.contractDate,f.prepay,f.start,bounds.get(name)?.[0],card.createdAt?.slice(0,10),card.hist?.find(e=>/^(Карточка создана|Создан из лида)/.test(e.t))?.at?.slice(0,10)].find(KC.validDate);
       if(!inScope(date))continue;
-      const ch=group(source(card)), x=ch.series.get(date.slice(0,7)), sum=KC.parseMoney(f.sum);
+      const ch=group(source(card)), x=ch.series.get(date.slice(0,7)), sum=contracts.get(name)?.total;
       x.orders++;
       if(Number.isFinite(sum))x.contracts+=sum;
       orders.push([ch.name,name,date,Number.isFinite(sum)?sum/100:'—']);

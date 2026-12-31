@@ -429,34 +429,46 @@
     return r.project && !r.deleted && !r.planned && !isOffReport(r) &&
       Number.isSafeInteger(r.amount) && r.amount > 0 && exactProjectDate(r.date) && r.date <= todayIso;
   }
-  function contractAmount(card, lead) {
-    var amount = parseMoney(crmField(card,'sum').trim() || leadField(lead,'sum'));
-    return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+  // Ручное значение остаётся в f.sum. Итог пересчитывается и после исправления платежей.
+  function contractInfo(card, lead, paid) {
+    var raw=crmField(card,'sum').trim(), input=parseMoney(raw || leadField(lead,'sum'));
+    var entered=Number.isSafeInteger(input) && input>0 ? input : null;
+    return {entered:entered,total:Math.max(entered||0,paid||0)||null,
+      source:paid>(entered||0)?'По поступлениям':raw?'Сумма из проекта':'Сумма из лида'};
+  }
+  function contractMap(records, projects, leads, todayIso) {
+    var paid=new Map(), won=new Map(), result=new Map();
+    records.forEach(function(r){
+      if(projectReceipt(r,todayIso))paid.set(r.project,(paid.get(r.project)||0)+r.amount);
+    });
+    Object.values(leads||{}).forEach(function(l){
+      if(l.status==='won' && l.projectKey)won.set(l.projectKey,l);
+    });
+    new Set([...Object.keys(projects||{}),...paid.keys()]).forEach(function(name){
+      var card=projects?.[name], lead=card?.lead ? leads?.[card.lead.id] || card.lead : won.get(name);
+      result.set(name,contractInfo(card,lead,paid.get(name)));
+    });
+    return result;
   }
   function projectPayments(records, name, card, leads, todayIso) {
     var lead = card?.lead ? leads[card.lead.id] || card.lead :
       Object.values(leads).find(l => l.status === 'won' && l.projectKey === name);
-    var total = contractAmount(card,lead), paid = 0, start = '', end = '';
-    var receipts = records.filter(r => r.project === name && projectReceipt(r,todayIso))
-      .sort((a,b) => a.date.localeCompare(b.date));
-    receipts.forEach(function(r) {
-      paid += r.amount;
-      if (!start && !isSalesAdvance(r)) start = r.date;
-      if (start && !end && total && paid >= total) end = r.date;
+    var paid=0, start='', last='';
+    records.forEach(function(r){
+      if(r.project!==name || !projectReceipt(r,todayIso))return;
+      paid+=r.amount;
+      if(!isSalesAdvance(r) && (!start || r.date<start))start=r.date;
+      if(r.date>last)last=r.date;
     });
-    return {start:start, end:end, total:total, paid:paid,
-      remaining:total ? Math.max(0,total-paid) : null,
-      over:total ? Math.max(0,paid-total) : null,
-      percent:total ? paid/total*100 : null};
+    var info=contractInfo(card,lead,paid), total=info.total;
+    return {...info,start:start, end:start && paid===total ? last : '', paid:paid,
+      remaining:total ? total-paid : null, percent:total ? paid/total*100 : null};
   }
 
   // Одна продажа на проект. Сначала ищем первое поступление за ВСЮ историю.
   function salesMonth(projects, plans, month, todayIso, leads, records) {
     var rows = [], missing = [], fact = 0, years = new Set(), first = new Map();
-    var linked = new Set(), won = new Map(), advances = new Set();
-    Object.values(leads).forEach(function(l) {
-      if (l.status === 'won' && l.projectKey) won.set(l.projectKey,l);
-    });
+    var linked = new Set(), advances = new Set(), contracts = contractMap(records,projects,leads,todayIso);
     records.forEach(function(r) {
       if (!projectReceipt(r,todayIso)) return;
       if (isSalesAdvance(r)) { advances.add(r.project); return; }
@@ -466,11 +478,9 @@
     Object.keys(projects).forEach(function(name) {
       var card = projects[name];
       if (!card) return;
-      var lead = card.lead ? leads[card.lead.id] || card.lead : won.get(name);
-      if (lead) linked.add(lead.id);
+      if (card.lead) linked.add(card.lead.id);
       if (projectInTrash(card)) return;
-      var date = first.get(name), sum = crmField(card,'sum').trim();
-      var amount = contractAmount(card,lead);
+      var date = first.get(name), info=contracts.get(name), amount=info.total;
       if (!date) {
         if (advances.has(name) || amount > 0) missing.push({name:name, reason:advances.has(name)?'Только аванс · ждём предоплату':'Нет поступлений по проекту'});
         return;
@@ -481,7 +491,7 @@
         missing.push({name:name, reason:'Укажите полную сумму договора'});
         return;
       }
-      rows.push({name:name, date:date, amount:amount, source:sum?'Сумма из проекта':'Сумма из лида'});
+      rows.push({name:name, date:date, amount:amount, source:info.source});
       fact += amount;
     });
     Object.values(leads).forEach(function(l) {
@@ -568,6 +578,7 @@
   function crmBoard(records, projectsMeta, o) {
     o = o || {};
     var todayIso = o.today || today(), q = (o.query || '').toLowerCase(), fin = {}, keys = {}, byStage = {}, done = 0, total = 0;
+    var contracts=contractMap(o.receipts || records,projectsMeta,o.leads,todayIso);
     projectStats(records).list.forEach(function (m) { if (m.project) { fin[m.project] = m; keys[m.project] = 1; } });
     Object.keys(projectsMeta || {}).forEach(function (k) { if (k) keys[k] = 1; });
     Object.keys(keys).forEach(function (k) {
@@ -575,7 +586,7 @@
       var pm = projectsMeta && projectsMeta[k];
       if (projectInTrash(pm)) return;
       var isDone = !!(pm && pm.status === 'done'); if (isDone) done++;
-      var f = fin[k] || { income: 0, expense: 0, profit: 0, margin: null }, st = crmStage(pm), card = Object.assign({ key: k, stage: st, income: f.income, expense: f.expense, profit: f.profit, sum: Number(crmField(pm, 'sum')) || 0, next: crmField(pm, 'next'), due: crmField(pm, 'due'), closed: isDone, doneAt: isDone ? (pm.doneAt || '') : '', net: isDone && pm.result ? pm.result.net : null }, crmTiming(pm, todayIso));
+      var f = fin[k] || { income: 0, expense: 0, profit: 0, margin: null }, st = crmStage(pm), card = Object.assign({ key: k, stage: st, income: f.income, expense: f.expense, profit: f.profit, sum: (contracts.get(k)?.total || 0)/100, next: crmField(pm, 'next'), due: crmField(pm, 'due'), closed: isDone, doneAt: isDone ? (pm.doneAt || '') : '', net: isDone && pm.result ? pm.result.net : null }, crmTiming(pm, todayIso));
       (byStage[st] = byStage[st] || []).push(card); if (!isDone) total++;
     });
     Object.keys(byStage).forEach(function (s) {
@@ -1536,7 +1547,7 @@
   return {
     catalogRows: catalogRows, catalogKey: catalogKey,
     WALLETS: WALLETS, wallet: wallet, parseMoney: parseMoney, formatMoney: formatMoney,
-    furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
+    contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
     uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,

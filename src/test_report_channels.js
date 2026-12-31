@@ -51,7 +51,7 @@ const {chromium}=require('playwright');
   const [file]=await Promise.all([page.waitForEvent('download'),click('Excel · все разделы')]);
   const x=require('xlsx'),wb=x.readFile(await file.path());
   const rows=name=>x.utils.sheet_to_json(wb.Sheets[name],{header:1});
-  assert.deepEqual(rows('Каналы заказов')[1].slice(0,11),['Сайт',1,100,2,100,0,7000,70,1000,500,1000]);
+  assert.deepEqual(rows('Каналы заказов')[1].slice(0,11),['Сайт',1,100,2,100,7000,7000,70,1000,500,1000]);
   assert.equal(rows('Каналы заказов')[2][1],0);
   assert.deepEqual(rows('Каналы по месяцам')[1].slice(5),[300,600,600,300,600]);
   assert.equal(rows('Каналы по месяцам')[2][8],'—');

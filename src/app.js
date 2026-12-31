@@ -667,6 +667,7 @@
   function projectFocusList(keys) {
     var current=KC.liveProjects(managedOps(),S.meta.projects,keys);
     var today = KC.today();
+    var contracts=KC.contractMap(S.records,S.meta.projects,S.meta.leads,today);
     var finances = new Map(KC.projectStats(managedOps()).list.map(function (row) { return [row.project, row]; }));
     var cards = keys.map(function (key) {
       var project = S.meta.projects[key], closed = project.status === 'done';
@@ -687,7 +688,7 @@
       var finance = finances.get(key) || { income: 0, expense: 0 };
       var tile = { key: key, closed: card.closed, doneAt: card.project.doneAt,
         net: current[key].result?.net, income: finance.income, expense: finance.expense,
-        sum: Number(KC.crmField(card.project, 'sum')), mode: timing.mode, pct: timing.pct, next: KC.crmField(card.project, 'next') };
+        sum: (contracts.get(key)?.total || 0)/100, mode: timing.mode, pct: timing.pct, next: KC.crmField(card.project, 'next') };
       return projectCardWithTask(key, crmTileButton(tile, details, reason));
     }).join('') || '<p class="mu">Отмеченных проектов не найдено.</p>') + '</div>';
   }
@@ -1183,7 +1184,9 @@
     if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmField(pn, 'due'); dd.disabled = KC.crmDueAuto(pn); } }
     if (k==='sum') {
       var payments = $('#project-payments');
-      if (payments) payments.innerHTML = paymentHtml(key);
+      var payment=projectPaymentData(key);
+      if (payments) payments.innerHTML = paymentHtml(payment);
+      if ($('#contract-source')) $('#contract-source').textContent=contractHint(payment);
     }
     if (['start','due','workDays'].includes(k)) {
       var period = $('#project-operation-period');
@@ -1214,6 +1217,7 @@
     var C = KC.CRM, pm = S.meta.projects[key], from = KC.crmStage(pm), wasDone = !!(pm && pm.status === 'done');
     if (!key || KC.projectInTrash(pm) || to === from || to < C.FIRST || to > C.LAST) return { ok: false };
     var miss = to > from ? KC.crmMissing(pm, from, to) : [];
+    if (miss.includes('sum') && projectPaymentData(key).total) miss=miss.filter(k=>k!=='sum');
     if (miss.length && !force) return { ok: false, missing: miss };
     var prev = pm ? JSON.parse(JSON.stringify(pm)) : KC.crmNewCard(KC.nowISO()), now = KC.nowISO(), out = { ok: true, reopened: wasDone };
     var base = pm ? Object.assign({}, pm) : null;
@@ -1303,7 +1307,7 @@
       (c.next ? '<span class="tiny ' + (late ? 'neg bold' : 'mu') + '">Контакт ' + esc(ruDate(c.next)) + (late ? ' (просрочен)' : '') + '</span>' : '') + '</button>';
   }
   function crmBoardHtml() {
-    var b = KC.crmBoard(managedOps(), KC.liveProjects(managedOps(),S.meta.projects), { query: S.projQuery, today: KC.today() });
+    var b = KC.crmBoard(managedOps(), KC.liveProjects(managedOps(),S.meta.projects), { query: S.projQuery, today: KC.today(), receipts:S.records, leads:S.meta.leads });
     var cols = b.groups.map(function (g) {
       return '<section class="kcol" aria-label="' + esc(g.name) + '"><div class="kch"><b>' + esc(g.name) + '</b><span class="pill">' + g.count + '</span></div>' + g.stages.map(function (s) {
         var closedAll = s.cards.filter(function (c) { return c.closed; }), hide = !S.doneAll && closedAll.length > 8, shown = hide ? s.cards.filter(function (c) { return !c.closed; }).concat(closedAll.slice(0, 8)) : s.cards;
@@ -1334,13 +1338,16 @@
       if (KC.validDate(date) && !confirmedYears.includes(date.slice(0,4))) confirmedYears.push(date.slice(0,4));
     });
     confirmedYears.sort();
+    var payment=projectPaymentData(key);
     var secs = C.FIELDS.map(function (sec) {
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
         var picker=k==='phone' && !readOnly, value=k==='source'?Channels.source(pm):KC.crmField(pm,k);
+        if (k==='sum') value=contractText(payment,value);
         var yearHint=(k==='start'||k==='due') && !value && confirmedYears.length;
         var hint=yearHint ? '<small class="project-year" id="cf-'+k+'-year">'+
           esc(confirmedYears.join(', '))+' · год проекта</small>' : '';
+        if (k==='sum') hint='<small id="contract-source" class="mu">'+esc(contractHint(payment))+'</small>';
         return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(k==='due'&&KC.crmField(pm,'dueFromOperations')==='yes'?'Дата сдачи':fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '"'+(k==='source'?' list="project-channels"':'')+' type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
       }).join('') + '</div></div>';
     }).join('');
@@ -1349,7 +1356,7 @@
     var focusEditor = readOnly ? '' : '<div class="glass project-focus-editor">' +
       '<label class="cflabel"><span>Причина особого внимания</span><input class="input" type="text" id="project-focus-note" maxlength="240" value="' +
       esc(focusNote) + '"></label></div>';
-    head += '<section id="project-payments" class="glass report-panel">'+paymentHtml(key)+'</section>';
+    head += '<section id="project-payments" class="glass report-panel">'+paymentHtml(payment)+'</section>';
     head += '<section id="project-operation-period" class="glass report-panel">'+projectPeriodHtml(key)+'</section>';
     return head + channelList('project-channels') + '<div class="project-field-groups">' + focusEditor + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
   }
@@ -1566,21 +1573,29 @@
     else if (key) h += '<button type="button" class="btn danger wide" data-act="pc-trash">Удалить карточку</button>';
     return h + '</div>';
   }
-  function paymentHtml(key) {
-    var p=KC.projectPayments(S.records,key,S.meta.projects[key],S.meta.leads,KC.today());
+  function projectPaymentData(key) {
+    return KC.projectPayments(S.records,key,S.meta.projects[key],S.meta.leads,KC.today());
+  }
+  function contractText(p,raw) {
+    return p.total ? money(p.total).replace(/[\s₽]/g,'') : raw;
+  }
+  function contractHint(p) {
+    if (!p.total) return 'Можно указать сумму вручную';
+    return p.source+(p.paid>p.entered && p.entered ? ' · ранее указано '+money(p.entered) : '');
+  }
+  function paymentHtml(p) {
     var percent=p.percent===null?'—':p.percent.toLocaleString('ru-RU',{maximumFractionDigits:2})+' %';
     if (p.remaining && p.percent>=99.995) percent='< 100 %';
-    if (p.over && p.percent<100.005) percent='> 100 %';
     function date(value,empty){return value?esc(ruDateFull(value)):empty;}
     return '<div class="row between wrap gap8"><b>Оплата договора</b><strong class="num">'+esc(percent)+'</strong></div>'+
       (p.total?'<div class="sales-track" aria-hidden="true"><span style="width:'+Math.min(100,p.percent)+'%"></span></div>':'')+
       '<div>'+frow('Сумма договора',p.total?money(p.total):'Не указана')+
       frow('Оплачено',money(p.paid),'pos',true)+
       frow('Осталось оплатить',p.total?money(p.remaining):'—','',true)+
-      (p.over?frow('Переплата',money(p.over)):'')+'</div>'+
+      '</div>'+
       '<div class="report-form"><div>Начало проекта<br><b>'+date(p.start,p.paid?'Только аванс':'Нет поступлений')+'</b></div>'+
       '<div>Конец проекта<br><b>'+date(p.end,p.start && p.total?'Ожидается оплата':'—')+'</b></div></div>'+
-      '<small class="mu">'+(p.paid && !p.start?'Договор не запущен. Ждём предоплату.':p.total?'По предоплате и полной оплате договора.':'Укажите сумму договора для расчёта остатка и даты полной оплаты.')+'</small>';
+      '<small class="mu">'+(p.paid && !p.start?'Договор не запущен. Ждём предоплату.':p.total && p.paid>(p.entered||0)?'Сумма и дата окончания рассчитаны по поступлениям.':p.total?'По предоплате и полной оплате договора.':'Укажите сумму договора для расчёта остатка и даты полной оплаты.')+'</small>';
   }
   function projectCostPeriod(key) {
     return KC.projectPeriod(S.meta.projects[key], KC.projectOperationBounds(S.records,key).get(key));
@@ -5369,6 +5384,7 @@
     if (t.id === 'pc-to' && S.pcard) S.pcard.to = t.value;
   }
   function onFocusOut(e) {
+    if (e.target.id==='cf-sum' && S.pcard) e.target.value=contractText(projectPaymentData(pkey()),e.target.value);
     if (S.pcard && S.pcard.estimateRefresh && e.target.closest('#pcard')) {
       var card = S.pcard;
       setTimeout(function () { if (S.pcard === card && card.estimateRefresh) refreshEstimateCard(projectEstimateKey()); }, 180);
