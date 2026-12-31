@@ -976,7 +976,12 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   function crmFieldLabel(key) { for (var i = 0; i < CRM.FIELDS.length; i++) for (var j = 0; j < CRM.FIELDS[i].fields.length; j++) if (CRM.FIELDS[i].fields[j][0] === key) return CRM.FIELDS[i].fields[j][1]; return key; }
   // закрытый проект всегда «Сдано»; проект без стадии (все прежние) стоит на первой стадии
   function crmStage(pm) { if (pm && pm.status === 'done') return CRM.DONE; var s = pm && pm.stage; return s >= CRM.FIRST && s <= CRM.LAST ? s : CRM.FIRST; }
-  function crmField(pm, k) { var v = pm && pm.f ? pm.f[k] : ''; return v == null ? '' : String(v); }
+  const DEFAULT_WORK_DAYS = 35;
+  function crmField(pm, k) {
+    var v = pm?.f?.[k];
+    if (k === 'workDays' && !String(v ?? '').trim()) return String(DEFAULT_WORK_DAYS);
+    return v == null ? '' : String(v);
+  }
   function crmMissing(pm, from, to) {
     var out = [];
     for (var s = from; s < to; s++) (CRM.REQUIRED[s] || []).forEach(function (k) { if (!crmField(pm, k).trim() && out.indexOf(k) < 0) out.push(k); });
@@ -990,12 +995,20 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     return cur.toISOString().slice(0, 10);
   }
   function crmWorkDays(pm) { var raw = crmField(pm, 'workDays').trim(), n = parseInt(raw, 10); return n > 0 && String(n) === raw ? n : 0; }
-  // дата сдачи рассчитывается, когда указаны начало изготовления и срок в рабочих днях; иначе её вводят руками
-  function crmDueAuto(pm) { return crmField(pm,'dueFromOperations')!=='yes' && !!addWorkDays(crmField(pm, 'start'), crmWorkDays(pm)); }
+  // Расчётный срок виден в CRM, но не подменяет фактические даты в отчётах.
+  function crmScheduledDue(pm) {
+    return crmField(pm,'due') || addWorkDays(crmField(pm,'start'),crmWorkDays(pm)) || '';
+  }
+  // При стандартном сроке можно задать дату сдачи отдельно.
+  function crmDueAuto(pm) { return !!String(pm?.f?.workDays ?? '').trim() && crmField(pm,'dueFromOperations')!=='yes' && !!addWorkDays(crmField(pm, 'start'), crmWorkDays(pm)); }
   function crmSetField(pm, key, val, now) {
     var o = Object.assign({ status: 'work' }, pm); o.f = Object.assign({}, o.f); o.f[key] = val; o.updatedAt = now;
     if (key === 'due') delete o.f.dueFromOperations;
-    if ((key === 'start' || key === 'workDays') && o.f.dueFromOperations!=='yes') { var due = addWorkDays(crmField(o, 'start'), crmWorkDays(o)); if (due) o.f.due = due; }
+    if ((key === 'start' || key === 'workDays') && o.f.dueFromOperations!=='yes') {
+      var due = addWorkDays(crmField(o, 'start'), crmWorkDays(o));
+      if (due && String(o.f.workDays ?? '').trim()) o.f.due = due;
+      else if (crmDueAuto(pm) && !String(val ?? '').trim()) delete o.f.due;
+    }
     return o;
   }
   // единая карточка: у каждого проекта из операций есть карточка на первой стадии
@@ -1036,7 +1049,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   // срок проекта: mode = none (даты не указаны), overdue, ok
   function crmTiming(pm, todayIso) {
     if (pm && pm.shippingMark && pm.shippingMark.shipped) return { mode: 'shipped', pct: null, days: null };
-    var st = crmField(pm, 'start'), due = crmField(pm, 'due');
+    var st = crmField(pm, 'start'), due = crmScheduledDue(pm);
     if (!validDate(due)) return { mode: 'none', pct: 0, days: null };
     var left = workDaysBetween(todayIso, due);
     if (left < 0) return { mode: 'overdue', pct: 100, days: -left };
@@ -1056,7 +1069,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       var pm = projectsMeta && projectsMeta[k];
       if (projectInTrash(pm)) return;
       var isDone = !!(pm && pm.status === 'done'); if (isDone) done++;
-      var f = fin[k] || { income: 0, expense: 0, profit: 0, margin: null }, st = crmStage(pm), card = Object.assign({ key: k, stage: st, income: f.income, expense: f.expense, profit: f.profit, sum: (contracts.get(k)?.total || 0)/100, next: crmField(pm, 'next'), due: crmField(pm, 'due'), closed: isDone, doneAt: isDone ? (pm.doneAt || '') : '', net: isDone && pm.result ? pm.result.net : null }, crmTiming(pm, todayIso));
+      var f = fin[k] || { income: 0, expense: 0, profit: 0, margin: null }, st = crmStage(pm), card = Object.assign({ key: k, stage: st, income: f.income, expense: f.expense, profit: f.profit, sum: (contracts.get(k)?.total || 0)/100, next: crmField(pm, 'next'), due: crmScheduledDue(pm), closed: isDone, doneAt: isDone ? (pm.doneAt || '') : '', net: isDone && pm.result ? pm.result.net : null }, crmTiming(pm, todayIso));
       (byStage[st] = byStage[st] || []).push(card); if (!isDone) total++;
     });
     Object.keys(byStage).forEach(function (s) {
@@ -1346,7 +1359,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       if (again) { keepStage = true; f = {}; }
       else if (pm && (pm.status === 'done' || (pm.stage && pm.stage !== CRM.FIRST))) { keepStage = true; if (crmStage(pm) !== stage) notes.push('Стадия в карточке («' + crmStageInfo(crmStage(pm)).name + '») осталась вашей'); }
       var keptF = [];
-      if (pm && !again) Object.keys(f).slice().forEach(function (k) { var cur = crmField(pm, k); if (cur) { if (cur !== f[k]) keptF.push(crmFieldLabel(k)); delete f[k]; } });
+      if (pm && !again) Object.keys(f).slice().forEach(function (k) { var cur = String(pm.f?.[k] ?? '').trim(); if (cur) { if (cur !== f[k]) keptF.push(crmFieldLabel(k)); delete f[k]; } });
       if (keptF.length) notes.push('Оставлены ваши значения: ' + keptF.join(', '));
       var tasks = (p.tasks || []).filter(function (t) { return t && String(t.text || '').trim(); }).map(function (t, ti) {
         var id = 'dash-' + (p._id || 'i' + i) + '-' + (t.id || ti);
@@ -2017,7 +2030,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   return {
     catalogRows: catalogRows, catalogKey: catalogKey,
     WALLETS: WALLETS, wallet: wallet, parseMoney: parseMoney, formatMoney: formatMoney,
-    contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
+    crmScheduledDue: crmScheduledDue, contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
     uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,
@@ -2865,7 +2878,7 @@ const Management = (function(){
     var finances = new Map(KC.projectStats(managedOps()).list.map(function (row) { return [row.project, row]; }));
     var cards = keys.map(function (key) {
       var project = S.meta.projects[key], closed = project.status === 'done';
-      var timing = KC.crmTiming(project, today), due = KC.crmField(project, 'due');
+      var timing = KC.crmTiming(project, today), due = KC.crmScheduledDue(project);
       return { key: key, project: project, closed: closed, timing: timing, due: due,
         sortDate: closed || timing.mode === 'none' || timing.mode === 'shipped' ? '9999-12-31' : due };
     });
@@ -3367,6 +3380,9 @@ const Management = (function(){
     if (cfTimer) clearTimeout(cfTimer);
     cfTimer = setTimeout(function () { cfTimer = null; persist(); }, 500);
   }
+  function workDaysHint(pm) {
+    return String(pm?.f?.workDays ?? '').trim() ? 'Указано вручную' : 'Стандартный срок · можно изменить';
+  }
   function cfInput(k, el) {
     var key = pkey(); if (!key || KC.projectInTrash(S.meta.projects[key])) return;
     var before=S.meta.projects[key];
@@ -3375,7 +3391,8 @@ const Management = (function(){
     S.meta.projects[key]=next;
     var ms = S.pcard.missing || [], i = ms.indexOf(k);
     if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
-    if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmField(pn, 'due'); dd.disabled = KC.crmDueAuto(pn); } }
+    if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmScheduledDue(pn); dd.disabled = KC.crmDueAuto(pn); } }
+    if (k==='workDays' && $('#work-days-source')) $('#work-days-source').textContent=workDaysHint(next);
     if (k==='prepay') {
       var hint=$('#prepay-source');
       if (hint) hint.textContent=prepayHint(el.value,projectPaymentData(key).start);
@@ -3544,11 +3561,13 @@ const Management = (function(){
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
         var picker=k==='phone' && !readOnly, value=k==='source'?Channels.source(pm):KC.crmField(pm,k);
+        if (k==='due') value=KC.crmScheduledDue(pm);
         if (k==='sum') value=contractText(payment,value);
         if (k==='prepay' && !value.trim()) value=payment.start;
         var yearHint=(k==='start'||k==='due') && !value && confirmedYears.length;
         var hint=yearHint ? '<small class="project-year" id="cf-'+k+'-year">'+
           esc(confirmedYears.join(', '))+' · год проекта</small>' : '';
+        if (k==='workDays') hint='<small id="work-days-source" class="mu">'+workDaysHint(pm)+'</small>';
         if (k==='prepay') hint='<small id="prepay-source" class="mu">'+prepayHint(KC.crmField(pm,k),payment.start)+'</small>';
         if (k==='sum') hint='<small id="contract-source" class="mu">'+esc(contractHint(payment))+'</small>';
         return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(k==='due'&&KC.crmField(pm,'dueFromOperations')==='yes'?'Дата сдачи':fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '"'+(k==='source'?' list="project-channels"':'')+' type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
@@ -8150,6 +8169,10 @@ const Management = (function(){
     if (t.id === 'pc-to' && S.pcard) S.pcard.to = t.value;
   }
   function onFocusOut(e) {
+    if (S.pcard && !e.target.value?.trim() && (e.target.id==='cf-workDays' || e.target.id==='cf-due')) {
+      var pm=S.meta.projects[pkey()];
+      e.target.value=e.target.id==='cf-workDays'?KC.crmField(pm,'workDays'):KC.crmScheduledDue(pm);
+    }
     // Автодата вычисляется заново, в f.prepay остаётся только ручное значение.
     if (e.target.id==='cf-prepay' && S.pcard && !e.target.value)
       e.target.value=projectPaymentData(pkey()).start;

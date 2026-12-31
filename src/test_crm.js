@@ -59,7 +59,15 @@ const inStage = (page, stage, name) => page.locator('.kst[data-stage="' + stage 
   await page.fill('#cf-contractNo', 'ДГ-0311');
   ok('highlight clears when a field is filled', (await page.locator('#pcard input.bad').count()) === 0);
   await page.fill('#cf-sum', '438000'); await page.fill('#cf-prepay', '2026-10-12');
-  await page.fill('#cf-start', '2026-10-12'); await page.fill('#cf-due', '2026-12-04'); await page.fill('#cf-next', '2026-10-30');
+  ok('35 by default', await page.inputValue('#cf-workDays') === '35');
+  await page.fill('#cf-start', '2026-10-12');
+  ok('default projected due', await page.inputValue('#cf-due') === '2026-11-30');
+  await page.fill('#cf-workDays','10');
+  ok('manual duration wins', await page.inputValue('#cf-due') === '2026-10-26');
+  await page.fill('#cf-workDays','');
+  await page.locator('#cf-workDays').blur();
+  ok('clearing restores default',await page.inputValue('#cf-workDays')==='35' && await page.inputValue('#cf-due')==='2026-11-30');
+  await page.fill('#cf-due', '2026-12-04'); await page.fill('#cf-next', '2026-10-30');
   await page.click('#pcard button[data-act="pc-crm-next"]');
   ok('moves forward when fields are filled', (await stageOf(page, 'Кухня Альфа')) === 6);
   ok('card now shows the new stage', (await page.locator('#pcard >> text=Стадия: Замер').count()) === 1);

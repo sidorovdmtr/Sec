@@ -599,7 +599,8 @@ eq('Date midday unchanged', KC.parseDateInput(new Date(2026, 9, 30, 15, 0, 0)), 
   eq('crm: workdays skip weekend', KC.workDaysBetween('2026-11-06', '2026-11-09'), 1);
   eq('crm: workdays negative', KC.workDaysBetween('2026-11-09', '2026-11-02'), -5);
   eq('crm: workdays bad date', KC.workDaysBetween('', '2026-11-02'), null);
-  eq('crm: timing none', KC.crmTiming({ f: { start: '2026-10-01' } }, '2026-11-02').mode, 'none');
+  eq('crm: no start or due', KC.crmTiming({ f: {} }, '2026-11-02').mode, 'none');
+  eq('crm: timing from default days', KC.crmTiming({ f: { start: '2026-10-01' } }, '2026-11-02').mode, 'ok');
   eq('crm: timing overdue', KC.crmTiming({ f: { start: '2026-10-01', due: '2026-10-30' } }, '2026-11-02'), { mode: 'overdue', pct: 100, days: 1 });
   const tm = KC.crmTiming({ f: { start: '2026-10-26', due: '2026-11-13' } }, '2026-11-02');
   eq('crm: timing ok', [tm.mode, tm.days, tm.pct], ['ok', 9, 36]);
@@ -711,7 +712,10 @@ eq('Date midday unchanged', KC.parseDateInput(new Date(2026, 9, 30, 15, 0, 0)), 
   eq('workdays: 10 spans two weekends', KC.addWorkDays('2026-11-04', 10), '2026-11-18');
   eq('workdays: 0, negative, junk -> null', [KC.addWorkDays('2026-11-02', 0), KC.addWorkDays('2026-11-02', -3), KC.addWorkDays('', 5), KC.addWorkDays('2026-13-45', 5)], [null, null, null, null]);
   let a = KC.crmSetField({ status: 'work' }, 'start', '2026-11-02', NOW);
-  eq('due: start alone does not compute it', [a.f.due, KC.crmDueAuto(a)], [undefined, false]);
+  eq('due: automatic 35 days without overwriting actual dates', [KC.crmField(a,'workDays'),KC.crmScheduledDue(a),a.f.due], ['35','2026-12-21',undefined]);
+  eq('default for old card',KC.crmField({f:{workDays:'  '}},'workDays'),'35');
+  eq('keep previous due',KC.crmScheduledDue({f:{start:'2026-11-02',due:'2026-11-23'}}),'2026-11-23');
+  eq('reset to default',KC.crmScheduledDue(KC.crmSetField(KC.crmSetField(a,'workDays','8',NOW),'workDays','',NOW)),'2026-12-21');
   a = KC.crmSetField(a, 'workDays', '5', NOW);
   eq('due: start + work days computes it', [a.f.due, KC.crmDueAuto(a)], ['2026-11-09', true]);
   a = KC.crmSetField(a, 'workDays', '10', NOW);

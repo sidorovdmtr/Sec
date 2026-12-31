@@ -506,7 +506,12 @@
   function crmFieldLabel(key) { for (var i = 0; i < CRM.FIELDS.length; i++) for (var j = 0; j < CRM.FIELDS[i].fields.length; j++) if (CRM.FIELDS[i].fields[j][0] === key) return CRM.FIELDS[i].fields[j][1]; return key; }
   // закрытый проект всегда «Сдано»; проект без стадии (все прежние) стоит на первой стадии
   function crmStage(pm) { if (pm && pm.status === 'done') return CRM.DONE; var s = pm && pm.stage; return s >= CRM.FIRST && s <= CRM.LAST ? s : CRM.FIRST; }
-  function crmField(pm, k) { var v = pm && pm.f ? pm.f[k] : ''; return v == null ? '' : String(v); }
+  const DEFAULT_WORK_DAYS = 35;
+  function crmField(pm, k) {
+    var v = pm?.f?.[k];
+    if (k === 'workDays' && !String(v ?? '').trim()) return String(DEFAULT_WORK_DAYS);
+    return v == null ? '' : String(v);
+  }
   function crmMissing(pm, from, to) {
     var out = [];
     for (var s = from; s < to; s++) (CRM.REQUIRED[s] || []).forEach(function (k) { if (!crmField(pm, k).trim() && out.indexOf(k) < 0) out.push(k); });
@@ -520,12 +525,20 @@
     return cur.toISOString().slice(0, 10);
   }
   function crmWorkDays(pm) { var raw = crmField(pm, 'workDays').trim(), n = parseInt(raw, 10); return n > 0 && String(n) === raw ? n : 0; }
-  // дата сдачи рассчитывается, когда указаны начало изготовления и срок в рабочих днях; иначе её вводят руками
-  function crmDueAuto(pm) { return crmField(pm,'dueFromOperations')!=='yes' && !!addWorkDays(crmField(pm, 'start'), crmWorkDays(pm)); }
+  // Расчётный срок виден в CRM, но не подменяет фактические даты в отчётах.
+  function crmScheduledDue(pm) {
+    return crmField(pm,'due') || addWorkDays(crmField(pm,'start'),crmWorkDays(pm)) || '';
+  }
+  // При стандартном сроке можно задать дату сдачи отдельно.
+  function crmDueAuto(pm) { return !!String(pm?.f?.workDays ?? '').trim() && crmField(pm,'dueFromOperations')!=='yes' && !!addWorkDays(crmField(pm, 'start'), crmWorkDays(pm)); }
   function crmSetField(pm, key, val, now) {
     var o = Object.assign({ status: 'work' }, pm); o.f = Object.assign({}, o.f); o.f[key] = val; o.updatedAt = now;
     if (key === 'due') delete o.f.dueFromOperations;
-    if ((key === 'start' || key === 'workDays') && o.f.dueFromOperations!=='yes') { var due = addWorkDays(crmField(o, 'start'), crmWorkDays(o)); if (due) o.f.due = due; }
+    if ((key === 'start' || key === 'workDays') && o.f.dueFromOperations!=='yes') {
+      var due = addWorkDays(crmField(o, 'start'), crmWorkDays(o));
+      if (due && String(o.f.workDays ?? '').trim()) o.f.due = due;
+      else if (crmDueAuto(pm) && !String(val ?? '').trim()) delete o.f.due;
+    }
     return o;
   }
   // единая карточка: у каждого проекта из операций есть карточка на первой стадии
@@ -566,7 +579,7 @@
   // срок проекта: mode = none (даты не указаны), overdue, ok
   function crmTiming(pm, todayIso) {
     if (pm && pm.shippingMark && pm.shippingMark.shipped) return { mode: 'shipped', pct: null, days: null };
-    var st = crmField(pm, 'start'), due = crmField(pm, 'due');
+    var st = crmField(pm, 'start'), due = crmScheduledDue(pm);
     if (!validDate(due)) return { mode: 'none', pct: 0, days: null };
     var left = workDaysBetween(todayIso, due);
     if (left < 0) return { mode: 'overdue', pct: 100, days: -left };
@@ -586,7 +599,7 @@
       var pm = projectsMeta && projectsMeta[k];
       if (projectInTrash(pm)) return;
       var isDone = !!(pm && pm.status === 'done'); if (isDone) done++;
-      var f = fin[k] || { income: 0, expense: 0, profit: 0, margin: null }, st = crmStage(pm), card = Object.assign({ key: k, stage: st, income: f.income, expense: f.expense, profit: f.profit, sum: (contracts.get(k)?.total || 0)/100, next: crmField(pm, 'next'), due: crmField(pm, 'due'), closed: isDone, doneAt: isDone ? (pm.doneAt || '') : '', net: isDone && pm.result ? pm.result.net : null }, crmTiming(pm, todayIso));
+      var f = fin[k] || { income: 0, expense: 0, profit: 0, margin: null }, st = crmStage(pm), card = Object.assign({ key: k, stage: st, income: f.income, expense: f.expense, profit: f.profit, sum: (contracts.get(k)?.total || 0)/100, next: crmField(pm, 'next'), due: crmScheduledDue(pm), closed: isDone, doneAt: isDone ? (pm.doneAt || '') : '', net: isDone && pm.result ? pm.result.net : null }, crmTiming(pm, todayIso));
       (byStage[st] = byStage[st] || []).push(card); if (!isDone) total++;
     });
     Object.keys(byStage).forEach(function (s) {
@@ -876,7 +889,7 @@
       if (again) { keepStage = true; f = {}; }
       else if (pm && (pm.status === 'done' || (pm.stage && pm.stage !== CRM.FIRST))) { keepStage = true; if (crmStage(pm) !== stage) notes.push('Стадия в карточке («' + crmStageInfo(crmStage(pm)).name + '») осталась вашей'); }
       var keptF = [];
-      if (pm && !again) Object.keys(f).slice().forEach(function (k) { var cur = crmField(pm, k); if (cur) { if (cur !== f[k]) keptF.push(crmFieldLabel(k)); delete f[k]; } });
+      if (pm && !again) Object.keys(f).slice().forEach(function (k) { var cur = String(pm.f?.[k] ?? '').trim(); if (cur) { if (cur !== f[k]) keptF.push(crmFieldLabel(k)); delete f[k]; } });
       if (keptF.length) notes.push('Оставлены ваши значения: ' + keptF.join(', '));
       var tasks = (p.tasks || []).filter(function (t) { return t && String(t.text || '').trim(); }).map(function (t, ti) {
         var id = 'dash-' + (p._id || 'i' + i) + '-' + (t.id || ti);
@@ -1547,7 +1560,7 @@
   return {
     catalogRows: catalogRows, catalogKey: catalogKey,
     WALLETS: WALLETS, wallet: wallet, parseMoney: parseMoney, formatMoney: formatMoney,
-    contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
+    crmScheduledDue: crmScheduledDue, contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
     uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,

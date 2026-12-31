@@ -671,7 +671,7 @@
     var finances = new Map(KC.projectStats(managedOps()).list.map(function (row) { return [row.project, row]; }));
     var cards = keys.map(function (key) {
       var project = S.meta.projects[key], closed = project.status === 'done';
-      var timing = KC.crmTiming(project, today), due = KC.crmField(project, 'due');
+      var timing = KC.crmTiming(project, today), due = KC.crmScheduledDue(project);
       return { key: key, project: project, closed: closed, timing: timing, due: due,
         sortDate: closed || timing.mode === 'none' || timing.mode === 'shipped' ? '9999-12-31' : due };
     });
@@ -1173,6 +1173,9 @@
     if (cfTimer) clearTimeout(cfTimer);
     cfTimer = setTimeout(function () { cfTimer = null; persist(); }, 500);
   }
+  function workDaysHint(pm) {
+    return String(pm?.f?.workDays ?? '').trim() ? 'Указано вручную' : 'Стандартный срок · можно изменить';
+  }
   function cfInput(k, el) {
     var key = pkey(); if (!key || KC.projectInTrash(S.meta.projects[key])) return;
     var before=S.meta.projects[key];
@@ -1181,7 +1184,8 @@
     S.meta.projects[key]=next;
     var ms = S.pcard.missing || [], i = ms.indexOf(k);
     if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
-    if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmField(pn, 'due'); dd.disabled = KC.crmDueAuto(pn); } }
+    if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmScheduledDue(pn); dd.disabled = KC.crmDueAuto(pn); } }
+    if (k==='workDays' && $('#work-days-source')) $('#work-days-source').textContent=workDaysHint(next);
     if (k==='prepay') {
       var hint=$('#prepay-source');
       if (hint) hint.textContent=prepayHint(el.value,projectPaymentData(key).start);
@@ -1350,11 +1354,13 @@
       return '<div class="glass" style="padding:12px 14px"><div class="bold" style="margin-bottom:8px">' + esc(sec.title) + '</div><div class="cfgrid">' + sec.fields.map(function (fd) {
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
         var picker=k==='phone' && !readOnly, value=k==='source'?Channels.source(pm):KC.crmField(pm,k);
+        if (k==='due') value=KC.crmScheduledDue(pm);
         if (k==='sum') value=contractText(payment,value);
         if (k==='prepay' && !value.trim()) value=payment.start;
         var yearHint=(k==='start'||k==='due') && !value && confirmedYears.length;
         var hint=yearHint ? '<small class="project-year" id="cf-'+k+'-year">'+
           esc(confirmedYears.join(', '))+' · год проекта</small>' : '';
+        if (k==='workDays') hint='<small id="work-days-source" class="mu">'+workDaysHint(pm)+'</small>';
         if (k==='prepay') hint='<small id="prepay-source" class="mu">'+prepayHint(KC.crmField(pm,k),payment.start)+'</small>';
         if (k==='sum') hint='<small id="contract-source" class="mu">'+esc(contractHint(payment))+'</small>';
         return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(k==='due'&&KC.crmField(pm,'dueFromOperations')==='yes'?'Дата сдачи':fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '"'+(k==='source'?' list="project-channels"':'')+' type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
@@ -5396,6 +5402,10 @@
     if (t.id === 'pc-to' && S.pcard) S.pcard.to = t.value;
   }
   function onFocusOut(e) {
+    if (S.pcard && !e.target.value?.trim() && (e.target.id==='cf-workDays' || e.target.id==='cf-due')) {
+      var pm=S.meta.projects[pkey()];
+      e.target.value=e.target.id==='cf-workDays'?KC.crmField(pm,'workDays'):KC.crmScheduledDue(pm);
+    }
     // Автодата вычисляется заново, в f.prepay остаётся только ручное значение.
     if (e.target.id==='cf-prepay' && S.pcard && !e.target.value)
       e.target.value=projectPaymentData(pkey()).start;
