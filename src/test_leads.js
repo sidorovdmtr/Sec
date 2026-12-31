@@ -28,7 +28,7 @@ async function createLead(page, name, phone, source) {
   await page.click('.nav button[data-v="leads"]');
   ok('funnel has four stage zones', (await page.locator('#kb .kst[data-lstage]').count()) === 4);
   ok('funnel stage names', (await page.locator('#kb .kcol .kch b').allInnerTexts()).join('|') === 'Новая заявка|Прогрев на встречу|Встреча назначена|После встречи');
-  ok('three lead counters and sales plan', (await page.locator('button[data-act="ld-mode"]').allInnerTexts()).map(x => x.trim()).join('|') === 'Воронка · 0|Долгострой · 0|Не прошли · 0|План продаж');
+  ok('three lead counters', (await page.locator('button[data-act="ld-mode"]').allInnerTexts()).map(x => x.trim()).join('|') === 'Воронка · 0|Долгострой · 0|Не прошли · 0');
 
   // создание заявки
   await page.click('button[data-act="ld-new"]');

@@ -437,3 +437,8 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .sales-totals{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));font-size:18px}
 .sales-item{display:flex;align-items:center;justify-content:space-between;text-align:left;color:inherit;width:100%;gap:10px;padding:12px 0 0;background:none;border:0;border-top:1px solid var(--div);font-size:15px;flex-wrap:wrap}
 .sales-item b{font-variant-numeric:tabular-nums}
+.sales-list{border-top:1px solid var(--div);padding-top:10px}
+.sales-list summary{cursor:pointer;font-size:14px;font-weight:600;line-height:24px}
+.sales-list>small{margin-top:8px}
+.sales .sales-box>*+*{margin-top:9px}
+.sales .sales-box #sales-error:empty{display:none}

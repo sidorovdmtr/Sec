@@ -453,6 +453,11 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .sales-totals{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));font-size:18px}
 .sales-item{display:flex;align-items:center;justify-content:space-between;text-align:left;color:inherit;width:100%;gap:10px;padding:12px 0 0;background:none;border:0;border-top:1px solid var(--div);font-size:15px;flex-wrap:wrap}
 .sales-item b{font-variant-numeric:tabular-nums}
+.sales-list{border-top:1px solid var(--div);padding-top:10px}
+.sales-list summary{cursor:pointer;font-size:14px;font-weight:600;line-height:24px}
+.sales-list>small{margin-top:8px}
+.sales .sales-box>*+*{margin-top:9px}
+.sales .sales-box #sales-error:empty{display:none}
 
 </style>
 </head>
@@ -877,27 +882,47 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     }
   }
 
-  function salesMonth(projects, plans, month, todayIso) {
-    var rows = [], missing = [], fact = 0;
+  // Одна продажа на проект. Сначала ищем первое поступление за ВСЮ историю.
+  function salesMonth(projects, plans, month, todayIso, leads, records) {
+    var rows = [], missing = [], fact = 0, years = new Set(), first = new Map();
+    var linked = new Set(), won = new Map();
+    Object.values(leads).forEach(function(l) {
+      if (l.status === 'won' && l.projectKey) won.set(l.projectKey,l);
+    });
+    records.forEach(function(r) {
+      if (!r.project || r.deleted || r.planned || isOffReport(r) || !(r.amount > 0) ||
+          !validDate(r.date) || r.date > todayIso || new Date(parseISO(r.date)).toISOString().slice(0,10) !== r.date) return;
+      var prev = first.get(r.project);
+      if (!prev || r.date < prev) first.set(r.project,r.date);
+    });
     Object.keys(projects).forEach(function(name) {
       var card = projects[name];
-      if (!card || projectInTrash(card)) return;
-      var date = crmField(card,'prepay'), amount = parseMoney(crmField(card,'sum'));
-      if (!validDate(date) || new Date(parseISO(date)).toISOString().slice(0,10) !== date) {
-        if (amount > 0) missing.push({name:name, reason:'Нет даты предоплаты · все месяцы'});
+      if (!card) return;
+      var lead = card.lead ? leads[card.lead.id] || card.lead : won.get(name);
+      if (lead) linked.add(lead.id);
+      if (projectInTrash(card)) return;
+      var date = first.get(name), sum = crmField(card,'sum').trim();
+      var amount = parseMoney(sum || leadField(lead,'sum'));
+      if (!date) {
+        if (amount > 0) missing.push({name:name, reason:'Нет поступлений по проекту'});
         return;
       }
-      if (date.slice(0,7) !== month || date > todayIso) return;
+      years.add(date.slice(0,4));
+      if (date.slice(0,7) !== month) return;
       if (!Number.isSafeInteger(amount) || amount <= 0) {
-        missing.push({name:name, reason:'Проверьте сумму договора'});
+        missing.push({name:name, reason:'Укажите полную сумму договора'});
         return;
       }
-      rows.push({name:name, date:date, amount:amount});
+      rows.push({name:name, date:date, amount:amount, source:sum?'Сумма из проекта':'Сумма из лида'});
       fact += amount;
+    });
+    Object.values(leads).forEach(function(l) {
+      if (l.status !== 'lost' && l.status !== 'won' && !linked.has(l.id) && parseMoney(leadField(l,'sum')) > 0)
+        missing.push({name:l.name,leadId:l.id,reason:'Лид ещё не переведён в проект'});
     });
     rows.sort(function(a,b){return b.date.localeCompare(a.date) || a.name.localeCompare(b.name,'ru');});
     var plan = plans[month] ? plans[month].amount : null;
-    return {rows:rows, missing:missing, fact:fact, plan:plan, percent:plan ? fact / plan * 100 : null};
+    return {rows:rows, missing:missing, years:years, fact:fact, plan:plan, percent:plan ? fact / plan * 100 : null};
   }
 
   function crmFieldLabel(key) { for (var i = 0; i < CRM.FIELDS.length; i++) for (var j = 0; j < CRM.FIELDS[i].fields.length; j++) if (CRM.FIELDS[i].fields[j][0] === key) return CRM.FIELDS[i].fields[j][1]; return key; }
@@ -1003,7 +1028,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     // что нужно заполнить, чтобы уйти с этой стадии вперёд (и чтобы создать проект) — черновик
     REQUIRED: { 1: ['phone', 'source'], 2: ['next'], 3: ['address'], 4: ['result', 'priceFrom'] },
     FIELDS: [
-      { title: 'Заявка', fields: [['name', 'Название заявки', 'text'], ['client', 'Клиент', 'text'], ['phone', 'Телефон', 'text'], ['source', 'Источник обращения', 'text'], ['address', 'Адрес объекта', 'text'], ['next', 'Дата следующего контакта', 'date'], ['comment', 'Комментарий', 'text']] },
+      { title: 'Заявка', fields: [['name', 'Название заявки', 'text'], ['client', 'Клиент', 'text'], ['phone', 'Телефон', 'text'], ['source', 'Источник обращения', 'text'], ['address', 'Адрес объекта', 'text'], ['next', 'Дата следующего контакта', 'date'], ['sum', 'Сумма договора, ₽', 'text'], ['comment', 'Комментарий', 'text']] },
       { title: 'Заполнить во время разговора', fields: [['urgency', 'Срочность', 'text'], ['features', 'Особенности, которые нужно учесть', 'text'], ['important', 'Что важно при выборе', 'text'], ['size', 'Размер в расчёте цены', 'text'], ['materials', 'Материалы в расчёте цены', 'text'], ['priceFrom', 'Наша цена от, ₽', 'text'], ['priceTo', 'Наша цена до, ₽', 'text'], ['budget', 'Максимальный бюджет заказчика, ₽', 'text'], ['ready', 'Готовность к встрече', 'text'], ['result', 'Итог встречи', 'text']] }
     ]
   };
@@ -1044,7 +1069,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     if (projectsMeta && projectsMeta[key]) return { error: 'Проект «' + key + '» уже есть: выберите другое название' };
     var miss = leadMissing(l, leadStage(l), 5);
     if (miss.length) return { error: 'Чтобы создать проект, заполните: ' + miss.map(leadFieldLabel).join(', '), missing: miss };
-    var f = {}; ['client', 'phone', 'address', 'next', 'contactId', 'source'].forEach(function (k) { var v = leadField(l, k); if (v) f[k] = v; });
+    var f = {}; ['client', 'phone', 'address', 'next', 'contactId', 'source', 'sum'].forEach(function (k) { var v = leadField(l, k); if (v) f[k] = v; });
     var project = { status: 'work', stage: CRM.FIRST, f: f, lead: { id: l.id, name: l.name, f: Object.assign({}, l.f) }, hist: [{ at: now, t: 'Создан из лида «' + (l.name || '') + '»' }].concat(l.hist || []).slice(0, 60), updatedAt: now };
     var lead = Object.assign({}, l); lead.status = 'won'; lead.projectKey = key; lead.updatedAt = now; leadPush(lead, 'Создан проект «' + key + '»', now);
     return { lead: lead, project: project };
@@ -2810,17 +2835,14 @@ const Management = (function(){
     }).join('') || '<p class="mu">Отмеченных проектов не найдено.</p>') + '</div>';
   }
 
-  // Общий план CRM доступен из проектов и воронки лидов.
+  // План продаж над воронкой, независимо от поиска и фильтра лидов.
   var salesPeriod = '', salesEdit = null;
   function salesView() {
     var today=KC.today(), current=today.slice(0,7), month=salesPeriod || current;
-    var year=month.slice(0,4), d=KC.salesMonth(S.meta.projects,S.meta.salesPlans,month,today);
+    var year=month.slice(0,4), d=KC.salesMonth(S.meta.projects,S.meta.salesPlans,month,today,S.meta.leads,S.records);
     var years=new Set([year,current.slice(0,4)]);
     Object.keys(S.meta.salesPlans).forEach(function(m){years.add(m.slice(0,4));});
-    Object.values(S.meta.projects).forEach(function(p){
-      var date=KC.crmField(p,'prepay');
-      if(KC.validDate(date))years.add(date.slice(0,4));
-    });
+    d.years.forEach(function(y){years.add(y);});
     for(var i=-5;i<=2;i++)years.add(String(Number(current.slice(0,4))+i));
     var months=Array.from({length:12},function(_,i){
       var m=String(i+1).padStart(2,'0');
@@ -2831,8 +2853,9 @@ const Management = (function(){
       (d.fact>d.plan?'Сверх плана · ':'Осталось · ')+money(Math.abs(d.plan-d.fact));
     var edit=salesEdit && salesEdit.month===month && salesEdit.mode===S.mode;
     function project(row) {
-      return '<button type="button" class="sales-item" data-act="sales-open" data-p="'+esc(row.name)+'"><span>'+
-        esc(row.name)+'<small>'+esc(row.reason || ruDate(row.date))+'</small></span>'+
+      return '<button type="button" class="sales-item" '+
+        (row.leadId?'data-act="ld-open" data-id="'+esc(row.leadId)+'"':'data-act="sales-open" data-p="'+esc(row.name)+'"')+'><span>'+
+        esc(row.name)+'<small>'+esc(row.reason || ('Первое поступление '+ruDate(row.date)+' · '+row.source))+'</small></span>'+
         (row.amount?'<b>'+money(row.amount)+'</b>':'›')+'</button>';
     }
     return '<section class="sales" aria-label="План продаж">'+
@@ -2849,10 +2872,10 @@ const Management = (function(){
       (edit?'<label>План на '+KC.monthLabel(month)+', ₽<input class="input" id="sales-value" inputmode="decimal" value="'+esc(salesEdit.value)+'" aria-describedby="sales-error"></label><div class="neg" id="sales-error" role="alert"></div>'+
         '<div class="row gap8 wrap"><button class="btn main" data-act="sales-save">Сохранить</button><button class="btn" data-act="sales-cancel">Отмена</button></div>':
         '<button class="btn" data-act="sales-edit">'+(d.plan===null?'Задать':'Изменить')+' план</button>')+
-      '</div><div class="glass sales-box"><b>Продажи за месяц · '+d.rows.length+'</b>'+
-      '<small>Весь договор учитывается один раз по дате предоплаты из карточки проекта.</small>'+
-      (d.rows.map(project).join('') || '<div class="mu">За этот месяц продаж нет</div>')+'</div>'+
-      (d.missing.length?'<details class="glass sales-box"><summary>Не вошли в расчёт · '+d.missing.length+'</summary>'+d.missing.map(project).join('')+'</details>':'')+'</section>';
+      '<details class="sales-list"><summary>Продажи за месяц · '+d.rows.length+'</summary>'+
+      '<small>Полная сумма договора из лида или проекта. Продажа учитывается один раз по первому поступлению в операциях проекта.</small>'+
+      (d.rows.map(project).join('') || '<div class="mu">За этот месяц продаж нет</div>')+'</details>'+
+      (d.missing.length?'<details class="sales-list"><summary>Не вошли в расчёт · '+d.missing.length+'</summary>'+d.missing.map(project).join('')+'</details>':'')+'</div></section>';
   }
   function salesAction(a,t) {
     var month=salesPeriod || KC.today().slice(0,7), old=S.meta.salesPlans[month];
@@ -2891,9 +2914,8 @@ const Management = (function(){
       '<input id="project-new-name" class="input" type="text" required autocomplete="off" style="margin:8px 0">' +
       '<div class="row gap8 wrap"><button type="submit" class="btn main">Создать</button>' +
       '<button type="button" class="btn" data-act="project-new-cancel">Отмена</button></div></form>';
-    if (S.projMode !== 'sales') out += '<div class="searchbox">' + svg('search', 18) + '<input id="pq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию" value="' + esc(S.projQuery) + '" autocomplete="off"></div>';
-    out += '<div class="wsel" role="group" aria-label="Вид проектов">' + [['board', 'Доска'], ['list', 'Список'], ['focus', 'Фокус · ' + focusKeys.length], ['sales', 'План продаж']].map(function (x) { return '<button type="button" class="chip ' + (S.projMode === x[0] ? 'on' : '') + '" data-act="projmode" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
-    if (S.projMode === 'sales') return out + salesView();
+    out += '<div class="searchbox">' + svg('search', 18) + '<input id="pq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию" value="' + esc(S.projQuery) + '" autocomplete="off"></div>';
+    out += '<div class="wsel" role="group" aria-label="Вид проектов">' + [['board', 'Доска'], ['list', 'Список'], ['focus', 'Фокус · ' + focusKeys.length]].map(function (x) { return '<button type="button" class="chip ' + (S.projMode === x[0] ? 'on' : '') + '" data-act="projmode" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
     if (S.projMode === 'focus') return out + projectFocusList(focusKeys.filter(function (key) {
       return !q || key.toLowerCase().includes(q);
     })) + projectTrashHtml();
@@ -3498,9 +3520,9 @@ const Management = (function(){
   function viewLeads() {
     var b = KC.leadsBoard(S.meta.leads, { query: S.leadQuery, today: KC.today() }), L = KC.LEADS;
     var out = '<div class="row between"><div class="h2" style="margin:0">Лиды</div><button type="button" class="iconbtn glass" data-act="theme" aria-label="Сменить тему">' + svg(S.theme === 'dark' ? 'sun' : 'moon') + '</button></div>';
-    if (S.leadMode !== 'sales') out += '<div class="searchbox">' + svg('search', 18) + '<input id="lq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию, клиенту, телефону" value="' + esc(S.leadQuery) + '" autocomplete="off"></div>';
-    out += '<div class="wsel" role="group" aria-label="Вид лидов">' + [['funnel', 'Воронка', b.total], ['later', 'Долгострой', b.later.length], ['lost', 'Не прошли', b.lost.length], ['sales', 'План продаж']].map(function (x) { return '<button type="button" class="chip ' + (S.leadMode === x[0] ? 'on' : '') + '" data-act="ld-mode" data-v="' + x[0] + '">' + x[1] + (x[2] == null ? '' : ' · ' + x[2]) + '</button>'; }).join('') + '</div>';
-    if (S.leadMode === 'sales') return out + salesView();
+    out += salesView();
+    out += '<div class="searchbox">' + svg('search', 18) + '<input id="lq" class="input" type="search" enterkeyhint="search" placeholder="Поиск по названию, клиенту, телефону" value="' + esc(S.leadQuery) + '" autocomplete="off"></div>';
+    out += '<div class="wsel" role="group" aria-label="Вид лидов">' + [['funnel', 'Воронка', b.total], ['later', 'Долгострой', b.later.length], ['lost', 'Не прошли', b.lost.length]].map(function (x) { return '<button type="button" class="chip ' + (S.leadMode === x[0] ? 'on' : '') + '" data-act="ld-mode" data-v="' + x[0] + '">' + x[1] + ' · ' + x[2] + '</button>'; }).join('') + '</div>';
     out += '<button type="button" class="btn main" data-act="ld-new">+ Новая заявка</button>';
     var body;
     if (S.leadMode === 'later') {
@@ -4689,7 +4711,7 @@ const Management = (function(){
       cfFlush(); S.pcard = null; renderPCard();
       return setProjectTrash(key, true);
     }
-    if (a === 'pc-close') { cfFlush(); S.pcard = null; renderPCard(); if (S.view === 'projects') render(); return; }
+    if (a === 'pc-close') { cfFlush(); S.pcard = null; renderPCard(); if (S.view === 'projects' || S.view === 'leads') render(); return; }
     if (a === 'pc-ops') { S.project = key || '__none__'; S.view = 'ops'; S.query = ''; S.pcard = null; renderPCard(); return render(); }
     if (a === 'pc-settings') { S.pcard = null; renderPCard(); S.view = 'settings'; S.settingsTab = 'articles'; return render(); }
     if (a === 'pc-done') { p.step = 'period'; p.custom = false; p.from = ''; p.to = ''; return renderPCard(); }

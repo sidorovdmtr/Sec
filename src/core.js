@@ -415,27 +415,47 @@
     }
   }
 
-  function salesMonth(projects, plans, month, todayIso) {
-    var rows = [], missing = [], fact = 0;
+  // Одна продажа на проект. Сначала ищем первое поступление за ВСЮ историю.
+  function salesMonth(projects, plans, month, todayIso, leads, records) {
+    var rows = [], missing = [], fact = 0, years = new Set(), first = new Map();
+    var linked = new Set(), won = new Map();
+    Object.values(leads).forEach(function(l) {
+      if (l.status === 'won' && l.projectKey) won.set(l.projectKey,l);
+    });
+    records.forEach(function(r) {
+      if (!r.project || r.deleted || r.planned || isOffReport(r) || !(r.amount > 0) ||
+          !validDate(r.date) || r.date > todayIso || new Date(parseISO(r.date)).toISOString().slice(0,10) !== r.date) return;
+      var prev = first.get(r.project);
+      if (!prev || r.date < prev) first.set(r.project,r.date);
+    });
     Object.keys(projects).forEach(function(name) {
       var card = projects[name];
-      if (!card || projectInTrash(card)) return;
-      var date = crmField(card,'prepay'), amount = parseMoney(crmField(card,'sum'));
-      if (!validDate(date) || new Date(parseISO(date)).toISOString().slice(0,10) !== date) {
-        if (amount > 0) missing.push({name:name, reason:'Нет даты предоплаты · все месяцы'});
+      if (!card) return;
+      var lead = card.lead ? leads[card.lead.id] || card.lead : won.get(name);
+      if (lead) linked.add(lead.id);
+      if (projectInTrash(card)) return;
+      var date = first.get(name), sum = crmField(card,'sum').trim();
+      var amount = parseMoney(sum || leadField(lead,'sum'));
+      if (!date) {
+        if (amount > 0) missing.push({name:name, reason:'Нет поступлений по проекту'});
         return;
       }
-      if (date.slice(0,7) !== month || date > todayIso) return;
+      years.add(date.slice(0,4));
+      if (date.slice(0,7) !== month) return;
       if (!Number.isSafeInteger(amount) || amount <= 0) {
-        missing.push({name:name, reason:'Проверьте сумму договора'});
+        missing.push({name:name, reason:'Укажите полную сумму договора'});
         return;
       }
-      rows.push({name:name, date:date, amount:amount});
+      rows.push({name:name, date:date, amount:amount, source:sum?'Сумма из проекта':'Сумма из лида'});
       fact += amount;
+    });
+    Object.values(leads).forEach(function(l) {
+      if (l.status !== 'lost' && l.status !== 'won' && !linked.has(l.id) && parseMoney(leadField(l,'sum')) > 0)
+        missing.push({name:l.name,leadId:l.id,reason:'Лид ещё не переведён в проект'});
     });
     rows.sort(function(a,b){return b.date.localeCompare(a.date) || a.name.localeCompare(b.name,'ru');});
     var plan = plans[month] ? plans[month].amount : null;
-    return {rows:rows, missing:missing, fact:fact, plan:plan, percent:plan ? fact / plan * 100 : null};
+    return {rows:rows, missing:missing, years:years, fact:fact, plan:plan, percent:plan ? fact / plan * 100 : null};
   }
 
   function crmFieldLabel(key) { for (var i = 0; i < CRM.FIELDS.length; i++) for (var j = 0; j < CRM.FIELDS[i].fields.length; j++) if (CRM.FIELDS[i].fields[j][0] === key) return CRM.FIELDS[i].fields[j][1]; return key; }
@@ -541,7 +561,7 @@
     // что нужно заполнить, чтобы уйти с этой стадии вперёд (и чтобы создать проект) — черновик
     REQUIRED: { 1: ['phone', 'source'], 2: ['next'], 3: ['address'], 4: ['result', 'priceFrom'] },
     FIELDS: [
-      { title: 'Заявка', fields: [['name', 'Название заявки', 'text'], ['client', 'Клиент', 'text'], ['phone', 'Телефон', 'text'], ['source', 'Источник обращения', 'text'], ['address', 'Адрес объекта', 'text'], ['next', 'Дата следующего контакта', 'date'], ['comment', 'Комментарий', 'text']] },
+      { title: 'Заявка', fields: [['name', 'Название заявки', 'text'], ['client', 'Клиент', 'text'], ['phone', 'Телефон', 'text'], ['source', 'Источник обращения', 'text'], ['address', 'Адрес объекта', 'text'], ['next', 'Дата следующего контакта', 'date'], ['sum', 'Сумма договора, ₽', 'text'], ['comment', 'Комментарий', 'text']] },
       { title: 'Заполнить во время разговора', fields: [['urgency', 'Срочность', 'text'], ['features', 'Особенности, которые нужно учесть', 'text'], ['important', 'Что важно при выборе', 'text'], ['size', 'Размер в расчёте цены', 'text'], ['materials', 'Материалы в расчёте цены', 'text'], ['priceFrom', 'Наша цена от, ₽', 'text'], ['priceTo', 'Наша цена до, ₽', 'text'], ['budget', 'Максимальный бюджет заказчика, ₽', 'text'], ['ready', 'Готовность к встрече', 'text'], ['result', 'Итог встречи', 'text']] }
     ]
   };
@@ -582,7 +602,7 @@
     if (projectsMeta && projectsMeta[key]) return { error: 'Проект «' + key + '» уже есть: выберите другое название' };
     var miss = leadMissing(l, leadStage(l), 5);
     if (miss.length) return { error: 'Чтобы создать проект, заполните: ' + miss.map(leadFieldLabel).join(', '), missing: miss };
-    var f = {}; ['client', 'phone', 'address', 'next', 'contactId', 'source'].forEach(function (k) { var v = leadField(l, k); if (v) f[k] = v; });
+    var f = {}; ['client', 'phone', 'address', 'next', 'contactId', 'source', 'sum'].forEach(function (k) { var v = leadField(l, k); if (v) f[k] = v; });
     var project = { status: 'work', stage: CRM.FIRST, f: f, lead: { id: l.id, name: l.name, f: Object.assign({}, l.f) }, hist: [{ at: now, t: 'Создан из лида «' + (l.name || '') + '»' }].concat(l.hist || []).slice(0, 60), updatedAt: now };
     var lead = Object.assign({}, l); lead.status = 'won'; lead.projectKey = key; lead.updatedAt = now; leadPush(lead, 'Создан проект «' + key + '»', now);
     return { lead: lead, project: project };

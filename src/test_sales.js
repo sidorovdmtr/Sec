@@ -14,12 +14,37 @@ const old={amount:10000000,updatedAt:'2026-01-01T10:00:00.000Z'};
 const newer={amount:25000000,updatedAt:'2026-01-02T10:00:00.000Z'};
 const plans=KC.mergeSalesPlans({'2026-01':newer},{'2026-01':old,'2026-02':old});
 assert.deepEqual(plans,{'2026-01':newer,'2026-02':old});
-const data=KC.salesMonth(projects,plans,'2026-01','2026-01-31');
+const records=[
+  {project:'Кухня',date:'2026-03-01',amount:10000050},
+  {project:'Кухня',date:'2026-01-04',amount:2000000},
+  {project:'Шкаф',date:'2026-01-02',amount:1000000},
+  {project:'Удалён',date:'2026-01-08',amount:10000},
+  {project:'Нет суммы',date:'2026-01-08',amount:10000},
+  {project:'Другой год',date:'2025-01-01',amount:10000},
+  ...[{deleted:true},{planned:true},{kind:'transfer_in'},{article:'Корректировка остатка'},{amount:-50}]
+    .map(x=>({project:'Кухня',date:'2025-12-10',amount:10000,...x}))
+];
+const sales=(month,today='2026-03-31')=>KC.salesMonth(projects,plans,month,today,{},records);
+const data=sales('2026-01');
 assert.equal(data.fact,20000000);
+assert.equal(data.rows[0].date,'2026-01-04');
 assert.equal(data.percent,80);
 assert.equal(data.missing.length,2);
-assert.equal(KC.salesMonth(projects,plans,'2026-01','2026-01-02').fact,7999950);
-assert.equal(KC.salesMonth(projects,plans,'2025-12','2026-01-31').fact,0);
+assert.equal(sales('2026-01','2026-01-03').fact,7999950);
+assert.equal(sales('2025-12').fact,0);
+assert.equal(sales('2026-03').fact,0);
+const lead=KC.newLead('Заявка',{sum:'1000000',priceFrom:'1',result:'да'},old.updatedAt);
+lead.stage=4;
+const converted=KC.leadConvert(lead,'Заказ',{},newer.updatedAt);
+assert.equal(converted.project.f.sum,'1000000');
+const check=month=>KC.salesMonth({'Заказ':converted.project},plans,month,'2026-03-31',
+  {[lead.id]:converted.lead},[{project:'Заказ',date:'2026-01-04',amount:20000000},{project:'Заказ',date:'2026-03-10',amount:80000000}]);
+assert.equal(check('2026-01').fact,100000000);
+assert.equal(check('2026-03').fact,0);
+converted.project.f.sum='900000';
+assert.equal(check('2026-01').fact,90000000);
+delete converted.project.f.sum;
+assert.equal(check('2026-01').fact,100000000);
 (async()=>{
  const b=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
  try{
@@ -31,15 +56,21 @@ assert.equal(KC.salesMonth(projects,plans,'2025-12','2026-01-31').fact,0);
   await page.route('**/*',r=>r.request().url()===url?r.fulfill({path:require('node:path').join(__dirname,'dist/artifact.html'),contentType:'text/html'}):r.abort());
   await page.goto(url);
   await page.waitForFunction(()=>window.KCApp);
-  await page.evaluate(cards=>{KCApp.S.meta.projects=cards;KCApp.render();},projects);
+  await page.evaluate(({projects,records})=>{
+    KCApp.S.meta.projects=projects;
+    KCApp.S.records=records.map((r,i)=>({...r,id:'op'+i}));
+    KCApp.render();
+  },{projects,records});
   const click=a=>page.click('[data-act="sales-'+a+'"]');
   async function visit(tab){
     await page.click('.nav button[data-v="'+tab+'"]');
-    await page.click('[data-v="sales"]');
+    assert.equal(await page.locator('[data-v="sales"]').count(),0);
     await page.selectOption('#sales-year','2026');
     await page.selectOption('#sales-month','01');
   }
-  await visit('projects');
+  await page.click('.nav button[data-v="projects"]');
+  assert.equal(await page.locator('.sales').count(),0);
+  await visit('leads');
   assert.equal(await page.locator('.sales strong').innerText(),'—');
   await click('edit');
   await page.fill('#sales-value','-500');
@@ -65,9 +96,10 @@ assert.equal(KC.salesMonth(projects,plans,'2025-12','2026-01-31').fact,0);
   await page.reload();await page.waitForFunction(()=>window.KCApp);
   await visit('leads');
   assert.equal(await page.locator('.sales strong').innerText(),'80 %');
+  await page.locator('.sales-list summary').first().click();
   await page.locator('.sales-item').first().click();
   assert.equal(await page.inputValue('#cf-prepay'),'2026-01-03');
   assert.deepEqual(errors,[]);
-  console.log('Sales: prepayment, totals, month boundaries, edit, reload, sync merge, mobile, both entry points passed');
+  console.log('Sales: prepayment, totals, month boundaries, edit, reload, sync merge, mobile, inline leads passed');
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
