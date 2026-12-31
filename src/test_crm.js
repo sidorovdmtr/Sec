@@ -52,11 +52,12 @@ const inStage = (page, stage, name) => page.locator('.kst[data-stage="' + stage 
   await page.click('#pcard button[data-act="pc-crm-next"]');
   ok('blocked: stage unchanged', (await stageOf(page, 'Кухня Альфа')) === 5);
   const warn = (await page.locator('#pcard .banner[role="alert"]').innerText()).replace(/ /g, ' ');
-  ok('blocked: message names missing fields', /Номер договора/.test(warn) && !/Сумма договора/.test(warn) && /Дата предоплаты/.test(warn), warn);
+  ok('blocked: message names missing fields', /Номер договора/.test(warn) && !/Сумма договора/.test(warn) && !/Дата предоплаты/.test(warn), warn);
   ok('sum derived from income', await page.inputValue('#cf-sum') === '10000');
-  ok('blocked: fields highlighted', (await page.locator('#pcard input.bad').count()) === 2);
+  ok('prepayment from first receipt', await page.inputValue('#cf-prepay') === '2026-10-05');
+  ok('blocked: only contract number highlighted', (await page.locator('#pcard input.bad').count()) === 1 && await page.locator('#cf-contractNo.bad').count()===1);
   await page.fill('#cf-contractNo', 'ДГ-0311');
-  ok('highlight clears when a field is filled', (await page.locator('#pcard input.bad').count()) === 1);
+  ok('highlight clears when a field is filled', (await page.locator('#pcard input.bad').count()) === 0);
   await page.fill('#cf-sum', '438000'); await page.fill('#cf-prepay', '2026-10-12');
   await page.fill('#cf-start', '2026-10-12'); await page.fill('#cf-due', '2026-12-04'); await page.fill('#cf-next', '2026-10-30');
   await page.click('#pcard button[data-act="pc-crm-next"]');
@@ -145,7 +146,7 @@ const inStage = (page, stage, name) => page.locator('.kst[data-stage="' + stage 
   ok('phone: hint says stages change in the card', /кнопками в карточке/.test(await mp.locator('#projlist').innerText()));
   await mp.locator('.kcard[data-key="Шкаф Бета"]').click();
   await mp.click('#pcard button[data-act="pc-crm-next"]');
-  ok('phone: next is blocked and highlights fields', (await mp.inputValue('#cf-sum')) === '5000' && (await mp.locator('#pcard input.bad').count()) === 2 && (await stageOf(mp, 'Шкаф Бета')) === 5);
+  ok('phone: next is blocked and highlights fields', (await mp.inputValue('#cf-sum')) === '5000' && (await mp.inputValue('#cf-prepay')) === '2026-10-05' && (await mp.locator('#pcard input.bad').count()) === 1 && (await stageOf(mp, 'Шкаф Бета')) === 5);
   await mp.click('#pcard button[data-act="pc-crm-force"]');
   ok('phone: force works', (await stageOf(mp, 'Шкаф Бета')) === 6);
   await mctx.close();

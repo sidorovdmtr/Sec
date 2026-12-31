@@ -1182,6 +1182,10 @@
     var ms = S.pcard.missing || [], i = ms.indexOf(k);
     if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
     if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmField(pn, 'due'); dd.disabled = KC.crmDueAuto(pn); } }
+    if (k==='prepay') {
+      var hint=$('#prepay-source');
+      if (hint) hint.textContent=prepayHint(el.value,projectPaymentData(key).start);
+    }
     if (k==='sum') {
       var payments = $('#project-payments');
       var payment=projectPaymentData(key);
@@ -1217,7 +1221,10 @@
     var C = KC.CRM, pm = S.meta.projects[key], from = KC.crmStage(pm), wasDone = !!(pm && pm.status === 'done');
     if (!key || KC.projectInTrash(pm) || to === from || to < C.FIRST || to > C.LAST) return { ok: false };
     var miss = to > from ? KC.crmMissing(pm, from, to) : [];
-    if (miss.includes('sum') && projectPaymentData(key).total) miss=miss.filter(k=>k!=='sum');
+    if (miss.includes('sum') || miss.includes('prepay')) {
+      var payment=projectPaymentData(key);
+      miss=miss.filter(k=>!(k==='sum' && payment.total) && !(k==='prepay' && payment.start));
+    }
     if (miss.length && !force) return { ok: false, missing: miss };
     var prev = pm ? JSON.parse(JSON.stringify(pm)) : KC.crmNewCard(KC.nowISO()), now = KC.nowISO(), out = { ok: true, reopened: wasDone };
     var base = pm ? Object.assign({}, pm) : null;
@@ -1344,9 +1351,11 @@
         var k = fd[0], bad = miss.indexOf(k) >= 0, need = req.indexOf(k) >= 0;
         var picker=k==='phone' && !readOnly, value=k==='source'?Channels.source(pm):KC.crmField(pm,k);
         if (k==='sum') value=contractText(payment,value);
+        if (k==='prepay' && !value.trim()) value=payment.start;
         var yearHint=(k==='start'||k==='due') && !value && confirmedYears.length;
         var hint=yearHint ? '<small class="project-year" id="cf-'+k+'-year">'+
           esc(confirmedYears.join(', '))+' · год проекта</small>' : '';
+        if (k==='prepay') hint='<small id="prepay-source" class="mu">'+prepayHint(KC.crmField(pm,k),payment.start)+'</small>';
         if (k==='sum') hint='<small id="contract-source" class="mu">'+esc(contractHint(payment))+'</small>';
         return (picker?'<div class="contact-field">':'')+'<label class="cflabel"><span>' + esc(k==='due'&&KC.crmField(pm,'dueFromOperations')==='yes'?'Дата сдачи':fd[1]) + (need ? ' <span class="' + (bad ? 'neg bold' : '') + '">· нужно для перехода</span>' : '') + '</span><input class="input' + (bad ? ' bad' : '') + '" id="cf-' + k + '"'+(k==='source'?' list="project-channels"':'')+' type="' + fd[2] + '" value="' + esc(value) + '"' + (k === 'due' && KC.crmDueAuto(pm) ? ' disabled' : '') + (readOnly ? ' readonly' : '') + (yearHint?' aria-describedby="cf-'+k+'-year"':'') + ' autocomplete="off">'+hint+'</label>' + (picker?contactPickButton('project',null,pm.f?.contactId)+'</div>':'');
       }).join('') + '</div></div>';
@@ -1575,6 +1584,9 @@
   }
   function projectPaymentData(key) {
     return KC.projectPayments(S.records,key,S.meta.projects[key],S.meta.leads,KC.today());
+  }
+  function prepayHint(manual,first) {
+    return manual.trim() ? 'Указано вручную' : first ? 'По первому поступлению без отметки «Авансовый платёж»' : 'Ожидается предоплата';
   }
   function contractText(p,raw) {
     return p.total ? money(p.total).replace(/[\s₽]/g,'') : raw;
@@ -5384,6 +5396,9 @@
     if (t.id === 'pc-to' && S.pcard) S.pcard.to = t.value;
   }
   function onFocusOut(e) {
+    // Автодата вычисляется заново, в f.prepay остаётся только ручное значение.
+    if (e.target.id==='cf-prepay' && S.pcard && !e.target.value)
+      e.target.value=projectPaymentData(pkey()).start;
     if (e.target.id==='cf-sum' && S.pcard) e.target.value=contractText(projectPaymentData(pkey()),e.target.value);
     if (S.pcard && S.pcard.estimateRefresh && e.target.closest('#pcard')) {
       var card = S.pcard;
