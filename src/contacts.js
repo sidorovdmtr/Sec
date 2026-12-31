@@ -24,6 +24,40 @@
     }
     return true;
   }
+  function phoneKey(value) {
+    const digits=String(value||'').replace(/\D/g,'');
+    if (digits.length<7) return '';
+    return digits.length===10?'7'+digits:digits.replace(/^8(?=\d{10}$)/,'7');
+  }
+  function nearby(rows,aliases,value) {
+    const key=nameKey(value), cmp=comparisonKey(value), digits=key.replace(/\D/g,'');
+    if (!key) return [];
+    const alias=Object.hasOwn(aliases,key)?aliases[key]:'';
+    return rows.map(c=>{
+      const name=nameKey(c.name), other=comparisonKey(name);
+      const score=c.id===alias||name===key||(phoneKey(key)&&phoneKey(c.phone)===phoneKey(key))?4:
+        digits.length>=3&&String(c.phone||'').replace(/\D/g,'').includes(digits)?3:
+        name.includes(key)||cmp.length>=2&&other.includes(cmp)?2:similarNames(cmp,other)?1:0;
+      return {c,score};
+    }).filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,6).map(x=>x.c);
+  }
+  function resolveContact(rows,aliases,name,phone) {
+    const key=nameKey(name), number=phoneKey(phone);
+    const byPhone=number?rows.filter(c=>phoneKey(c.phone)===number):[];
+    const alias=key&&Object.hasOwn(aliases,key)?aliases[key]:'';
+    const byName=key?rows.filter(c=>alias?c.id===alias:nameKey(c.name)===key):[];
+    const conflict=()=>{throw new Error('Проверьте имя и телефон. Выберите нужную карточку через «Выбрать или добавить контакт».');};
+    if (alias&&!byName.length) conflict();
+    if (byPhone.length) {
+      const both=byPhone.filter(c=>byName.includes(c));
+      if (both.length===1) return both[0];
+      if (byPhone.length===1&&(!key||(!byName.length&&byPhone[0].name===byPhone[0].phone))) return byPhone[0];
+      conflict();
+    }
+    if (byName.length>1) conflict();
+    if (byName.length && number && byName[0].phone && phoneKey(byName[0].phone)!==number) conflict();
+    return byName[0]||null;
+  }
   function counterpartiesPlan(records, existing, aliases) {
     const rows=new Map();
     const contacts=existing.map(c=>({id:c.id,name:c.name,key:nameKey(c.name),comparison:comparisonKey(c.name)}));
@@ -92,9 +126,33 @@
     function previouslyChanged(current, before) {
       if ((current?.revision || 0) !== (before?.revision || 0)) throw new Error('Контакт изменился. Откройте свежую карточку.');
     }
-    async function save(before, values) {
-      const row = {...values,id:before?.id || crypto.randomUUID()};
+    async function ensure(rows,links,{name='',phone='',type},current) {
+      name=name.trim();phone=phone.trim();
+      const number=phoneKey(phone);
+      if (!name&&!number) return null;
+      if (name.length>300||phone.length>300) throw new Error('Имя или телефон длиннее 300 символов.');
+      if (!current()) throw new Error('Карточка изменилась.');
+      const match=resolveContact(rows,links,name,phone);
+      if (match) {
+        if (type==='supplierOnly'&&match.type!=='supplier') throw new Error('Для сметы выберите поставщика.');
+        if (name && match.name===match.phone && number) return save(match,{...match,name});
+        if (!match.phone && number) return save(match,{...match,phone});
+        return match;
+      }
+      const id=await counterpartyId(name?nameKey(name):'phone:'+number);
+      if (!current()) throw new Error('Карточка изменилась. Повторите сохранение.');
+      const values={name:name||phone,phone,type:type==='supplierOnly'?'supplier':type,
+        messenger:'',address:'',apartment:'',intercom:'',floor:'',features:''};
+      return save(null,values,id,type==='supplierOnly');
+    }
+    async function save(before, values, automaticId, supplierOnly) {
+      const row = {...values,id:before?.id || automaticId || crypto.randomUUID()};
       function next(current) {
+        if (automaticId && current) {
+          if (current.type!=='supplier' && supplierOnly) throw new Error('Для сметы выберите поставщика.');
+          if (resolveContact([current],{},row.name,row.phone)) return current;
+          throw new Error('Контакт изменился. Обновите справочник.');
+        }
         previouslyChanged(current,before);
         if (current && (current.type==='supplier') !== (row.type==='supplier')) {
           throw new Error('Создайте отдельную карточку для поставщика.');
@@ -110,7 +168,7 @@
       return fs.runTransaction(db,async tx => {
         const ref=contactRef(row.id), current=(await tx.get(ref)).data();
         const result=next(current);
-        tx.set(ref,result);
+        if (result!==current) tx.set(ref,result);
         return result;
       });
     }
@@ -221,7 +279,7 @@
         return result.job;
       });
     }
-    return {list:()=>list(contacts,'contacts'), jobs:()=>list(jobs,'contact_jobs'), save, aliases, importCounterparties, mention, requestProfile, respond};
+    return {list:()=>list(contacts,'contacts'), jobs:()=>list(jobs,'contact_jobs'), save, ensure, aliases, importCounterparties, mention, requestProfile, respond};
   }
-  window.KCContacts={createRepository,nameKey,counterpartiesPlan,importDecisions};
+  window.KCContacts={createRepository,nameKey,nearby,phoneKey,counterpartiesPlan,importDecisions};
 }());

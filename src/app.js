@@ -1021,7 +1021,10 @@
   }
   function formKind() { return S.form.type === 'expense' ? -1 : 1; }
   function suggestionsFor(id, text) {
-    if (id === 'f-cp') return KC.suggestCounterparties(S.records, text, 6);
+    if (id === 'f-cp') {
+      var names=contactPage.mode===S.mode?KCContacts.nearby(contactPage.rows,contactPage.aliases||{},text).map(c=>c.name):[];
+      return Array.from(new Set(names.concat(KC.suggestCounterparties(S.records,text,6)))).slice(0,8);
+    }
     if (id === 'f-art') return KC.suggestCatalog(S.meta.articles, S.records, text, formKind(), 8);
     if (id === 'f-proj') return KC.suggestProjectNames(S.records, S.meta.projects, text, 8);
     return [];
@@ -1089,7 +1092,7 @@
     }
     if (id === 'f-cp' || id === 'f-proj') {
       var inp = e.target, v = inp.value.trim(), box = $('#sug-' + id), first = box && box.classList.contains('open') ? box.querySelector('button') : null;
-      if (v.length >= 1 && first && first.getAttribute('data-v').toLowerCase().indexOf(v.toLowerCase()) === 0) setField(id, first.getAttribute('data-v'));
+      if (v.length >= 1 && first && (id!=='f-cp'||!operationContact(v)&&KC.suggestCounterparties(S.records,v,6).includes(first.dataset.v)) && first.getAttribute('data-v').toLowerCase().indexOf(v.toLowerCase()) === 0) setField(id, first.getAttribute('data-v'));
       else if (id === 'f-cp') { setOperationCounterparty(v); autoArticle(); }
       hideSug(id);
     }
@@ -1110,7 +1113,7 @@
     else if (id === 'f-desc') f.description = v;
     else if (id === 'f-date') f.date = v;
   }
-  function saveForm() {
+  async function saveForm() {
     var f = S.form; if (!f) return;
     var amt = KC.parseMoney(f.amount), errs, t = f.date;
     if (f.type === 'transfer') {
@@ -1135,7 +1138,18 @@
     }
     var pj = f.project.trim(), canon = pj ? KC.findProjectName(S.records, S.meta.projects, pj) : null, canonNote = canon && canon !== pj ? canon : '';
     if (canonNote) pj = canonNote;
-    var contactId=f.contactId||operationContact(f.counterparty)?.id||'';
+    var contactId=f.contactId||'',raw=f.counterparty;
+    if (!contactId && raw.trim()) {
+      if (f.linking) return;
+      f.linking=true;
+      var snapshot=JSON.stringify(f);
+      try {
+        var contact=await autoContact({name:KCReports.nameAfter(raw.trim(),reportSettings.names),type:signed>0?'client':'supplier'},
+          ()=>S.form===f && JSON.stringify(f)===snapshot);
+        contactId=contact?.id||'';
+      } catch (error) {if (S.form===f) {f.errors=[error.message];renderErrs();}return;}
+      finally {delete f.linking;}
+    }
     var fields = { salesAdvance:!!f.salesAdvance && KC.furnitureSale(f.article) && signed>0, contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: KCReports.nameAfter(f.counterparty.trim(),reportSettings.names), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
     if (f.editId) {
       var rec = byId(f.editId), patch = { contactId:contactId, counterparty: fields.counterparty, article: fields.article, project: fields.project, description: fields.description, planned: fields.planned, autofill: fields.autofill };
@@ -1183,7 +1197,7 @@
     var affectsDue=['prepay','start','workDays','due'].includes(k);
     var first=affectsDue ? projectPaymentData(key).start : '';
     var next=KC.crmSetField(before,k,el.value,KC.nowISO(),first);
-    if (k==='phone' && el.value!==KC.crmField(before,'phone')) next.f.contactId='';
+    if (['client','phone'].includes(k) && el.value!==KC.crmField(before,k)) {next.f.contactId=''; S.pcard.contactDirty=true;}
     S.meta.projects[key]=next;
     var ms = S.pcard.missing || [], i = ms.indexOf(k);
     if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
@@ -1403,7 +1417,7 @@
   function ldInput(k, el) {
     var l = ldCur(); if (!l) return;
     var now = KC.nowISO(), updated = KC.leadSetField(l,k,el.value,now);
-    if (k==='phone' && el.value!==KC.leadField(l,'phone')) updated.f.contactId='';
+    if (['client','phone'].includes(k) && el.value!==KC.leadField(l,k)) {updated.f.contactId=''; S.lcard.contactDirty=true;}
     S.meta.leads[l.id] = updated;
     if ((k === 'next' || (k === 'name' && S.meta.tasks['lead-contact:' + l.id])) &&
         KC.scheduleLeadContact(S.meta.tasks,updated,now)) {
@@ -1495,7 +1509,7 @@
     return head + tasksBlock('lead', l.id) + ldFieldHtml(l, miss, l.status === 'lead' ? req : []) + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История</div>' + hist + '</div>' : '');
   }
   function ldNewForm() {
-    return '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><label class="cflabel"><span>Название заявки</span><input class="input" id="lp-name" placeholder="Например: Кухня Иванова" autocomplete="off"></label><label class="cflabel"><span>Телефон</span><input class="input" id="lp-phone" autocomplete="off"></label>' + contactPickButton('leadNew',null,S.lcard?.contact?.id) + '<label class="cflabel"><span>Источник обращения</span><input class="input" id="lp-source" list="lead-channels" placeholder="Сайт, Авито, звонок…" autocomplete="off"></label><button type="button" class="btn main" data-act="ld-new-save">Создать заявку</button></div>';
+    return '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><label class="cflabel"><span>Название заявки</span><input class="input" id="lp-name" placeholder="Например: Кухня Иванова" autocomplete="off"></label><label class="cflabel"><span>Клиент</span><input class="input" id="lp-client" placeholder="Имя или организация" autocomplete="off"></label><label class="cflabel"><span>Телефон</span><input class="input" id="lp-phone" autocomplete="off"></label>' + contactPickButton('leadNew',null,S.lcard?.contact?.id) + '<label class="cflabel"><span>Источник обращения</span><input class="input" id="lp-source" list="lead-channels" placeholder="Сайт, Авито, звонок…" autocomplete="off"></label><button type="button" class="btn main" data-act="ld-new-save">Создать заявку</button></div>';
   }
   function renderLCard() {
     var c = S.lcard, host = $('#lcard');
@@ -1507,8 +1521,11 @@
     host.innerHTML = '<div class="sheet" style="z-index:40"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="ld-close" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px;text-align:center">' + esc(title) + '</div>' + pill + '</div>' + channelList('lead-channels') + body + '</div></div>';
     if (prev) host.querySelector('.sheet').scrollTop = top;
   }
-  function ldAction(a, t) {
+  async function ldAction(a, t) {
     var c = S.lcard, now = KC.nowISO(), val = function (sel) { return (($(sel) || {}).value || '').trim(); };
+    if (c?.contactDirty && ['ld-close','ld-win-do','ld-openproject','ld-next','ld-prev'].includes(a) && !await finishPerson(c,true)) {
+      if (a!=='ld-close'||c.linking||c!==S.lcard||!confirm('Контакт не привязан. Закрыть заявку без привязки?')) return;
+    }
     if (a === 'ld-mode') { S.leadMode = t.getAttribute('data-v'); return render(); }
     if (a === 'ld-new') { S.lcard = { id: null, isNew: true, missing: [], panel: '' }; return renderLCard(); }
     if (a === 'ld-open') { S.lcard = { id: t.getAttribute('data-id'), missing: [], panel: '' }; return renderLCard(); }
@@ -1516,7 +1533,22 @@
     if (a === 'ld-new-save') {
       var nm = val('#lp-name'); if (!nm) return toast('Введите название заявки');
       var f = {}; if (val('#lp-phone')) f.phone = val('#lp-phone'); if (val('#lp-source')) f.source = val('#lp-source');
-      if (c.contact && f.phone===c.contact.phone) {f.contactId=c.contact.id;f.client=c.contact.name;}
+      var client=val('#lp-client');
+      if (client) f.client=client;
+      if (c.contact) f.contactId=c.contact.id;
+      else if (client||f.phone) {
+        if (c.linking) return;
+        c.linking=true;
+        try {
+          var found=await autoContact({name:client,phone:f.phone,type:'lead'},()=>S.lcard===c&&!c.contact&&val('#lp-client')===client&&val('#lp-phone')===(f.phone||'')&&val('#lp-name')===nm&&val('#lp-source')===(f.source||''));
+          if (found) {
+            f.contactId=found.id;
+            if (!client && found.name!==found.phone) f.client=found.name;
+            if (!f.phone && found.phone) f.phone=found.phone;
+          }
+        } catch (error) {return toast(error.message);}
+        finally {c.linking=false;}
+      }
       var nl = KC.newLead(nm, f, now); S.meta.leads[nl.id] = nl; addLog('lead', 'Новая заявка «' + nm + '»', ''); persist();
       S.lcard = { id: nl.id, missing: [], panel: '' }; render(); return toast('Заявка создана');
     }
@@ -2233,9 +2265,10 @@
   function estimateSupplierHistoryKey() {
     return pref() + 'recent-estimate-suppliers.' + (Remote.user ? Remote.user.uid : 'local');
   }
-  function estimateSupplierOptions(estimate) {
+  function estimateSupplierOptions(estimate,query) {
     var seen = new Set(), options = [];
-    recentEstimateSuppliers(estimateSupplierHistoryKey()).concat(estimate.items.map(function (row) { return row.supplier; })).forEach(function (name) {
+    var matches=contactPage.mode===S.mode?KCContacts.nearby(contactPage.rows.filter(c=>c.type==='supplier'),contactPage.aliases||{},query).map(c=>c.name):[];
+    matches.concat(recentEstimateSuppliers(estimateSupplierHistoryKey()),estimate.items.map(function (row) { return row.supplier; })).forEach(function (name) {
       var key = estimateSupplierKey(name);
       if (!key || seen.has(key) || options.length >= 12) return;
       seen.add(key);
@@ -2243,19 +2276,27 @@
     });
     return options.join('');
   }
-  function changeEstimateSupplier(input) {
+  async function changeEstimateSupplier(input) {
     var key = projectEstimateKey(), estimate = projectEstimates.get(key), index = +input.getAttribute('data-estimate-supplier');
     if (!estimate) return;
     var supplier = input.value.trim().replace(/\s+/g, ' '), historyKey = estimateSupplierHistoryKey();
     var revision = input.closest('.project-estimate').getAttribute('data-estimate-revision');
+    var project=pkey(), original=estimate.items[index], contactId=original.supplier===supplier?original.supplierContactId:'';
+    if (supplier&&!contactId) {
+      try {
+        contactId=(await autoContact({type:'supplierOnly',name:supplier},()=>S.pcard&&projectEstimateKey()===key&&input.value.trim().replace(/\s+/g,' ')===supplier)).id;
+      } catch (error) {input.value=original.supplier;return toast(error.message);}
+    }
     return updateEstimate(key, revision, function (latest) {
       var item = latest.items[index];
+      if (item.supplier!==original.supplier) throw new Error('Контрагент уже изменён. Откройте смету заново.');
       if (item.status[estimateAssembly] || item.inStock) throw new Error('Контрагент этой позиции сейчас недоступен для изменения.');
-      if (item.supplier!==supplier) item.supplierContactId='';
+      item.supplierContactId=contactId||'';
       item.supplier = supplier;
       return latest;
     }).then(function () {
       if (supplier) {
+        if (contactId) contactRepo().mention(contactId,project).catch(()=>toast('Не удалось обновить историю контакта.'));
         var supplierKey = estimateSupplierKey(supplier);
         var recent = recentEstimateSuppliers(historyKey).filter(function (name) { return estimateSupplierKey(name) !== supplierKey; });
         lsSet(historyKey, JSON.stringify([supplier].concat(recent).slice(0, 12)));
@@ -2369,11 +2410,19 @@
     }).join('') + contactPickButton('supplierDraft',null,draft.supplierContactId) + '<button type="button" class="btn main" data-act="pc-estimate-save"' + (draft.busy ? ' disabled' : '') + '>' + (draft.original ? 'Сохранить' : 'Добавить') + '</button>' +
       '<button type="button" class="btn" data-act="pc-estimate-cancel"' + (draft.busy ? ' disabled' : '') + '>Отмена</button><div id="estimate-catalog-suggestions" class="estimate-catalog-suggestions" aria-label="Подсказки из каталога" hidden></div></div>';
   }
-  function saveEstimateItem() {
+  async function saveEstimateItem() {
     var card = S.pcard, draft = card.estimateDraft, key = projectEstimateKey();
     if (!draft || draft.busy) return;
     var name = draft.name.trim(), quantity = draft.quantity.trim();
     if (!name || !quantity) return toast('Введите наименование и количество.');
+    if (draft.supplier.trim()&&!draft.supplierContactId) {
+      var value=draft.supplier;
+      draft.busy=true;
+      try {
+        draft.supplierContactId=(await autoContact({name:value,type:'supplierOnly'},()=>S.pcard===card&&card.estimateDraft===draft&&draft.supplier===value&&!draft.supplierContactId)).id;
+      } catch (error) {return toast(error.message);}
+      finally {draft.busy=false;}
+    }
     var item = { name: name, quantity: quantity, article: draft.article.trim(), unit: draft.unit.trim(), supplier: draft.supplier.trim(), supplierContactId:draft.supplierContactId||'',
       manual: true, inStock: false, loaded: false, notes: estimateCatalogNotes(draft.catalogItem), cancellations: [], status: estimateStages.map(function () { return false; }) };
     var revision = KC.uid();
@@ -2607,8 +2656,11 @@
     }
     host.querySelectorAll('[data-project-scroll]').forEach(function (el, i) { el.scrollTop = offsets[i] || 0; });
   }
-  function pcAction(a, t) {
+  async function pcAction(a, t) {
     var p = S.pcard, key = pkey();
+    if (p?.contactDirty && ['pc-close','pc-ops','pc-settings','pc-estimate-tab','pc-crm-next','pc-crm-prev'].includes(a) && !await finishPerson(p,false)) {
+      if (a!=='pc-close'||p.linking||p!==S.pcard||!confirm('Контакт не привязан. Закрыть проект без привязки?')) return;
+    }
     if (a === 'pc-estimate-export') return exportProjectEstimate();
     if (a === 'pc-estimate-copy') return copyEstimateOrder(t.getAttribute('data-supplier'));
     if (a === 'pc-estimate-tab') { cfFlush(); p.step = t.getAttribute('data-v'); return renderPCard(); }
@@ -4518,6 +4570,76 @@
   }
 
   var contactTypes = {client:'Клиент',lead:'Лид',supplier:'Контрагент'};
+  function cacheContact(c) {
+    if (!c) return;
+    var index=contactPage.rows.findIndex(row=>row.id===c.id);
+    if (index<0) contactPage.rows.push(c);
+    else contactPage.rows[index]=c;
+  }
+  async function autoContact(values,unchanged) {
+    var scope=agentScope(), repo=contactRepo();
+    var current=()=>scope===agentScope()&&(!CFG.firebase||Remote.ready)&&unchanged();
+    if (contactPage.mode!==S.mode || contactPage.loading || contactPage.error ||
+        (CFG.firebase && Date.now()-contactPage.loadedAt>60000)) await loadContacts();
+    if (!current()) throw new Error('Данные изменились. Повторите сохранение.');
+    if (contactPage.mode!==S.mode || contactPage.error) throw new Error('Не удалось проверить контакты. Повторите сохранение.');
+    var c=await repo.ensure(contactPage.rows,contactPage.aliases||{},values,current);
+    if (!current()) throw new Error('Данные изменились. Повторите сохранение.');
+    cacheContact(c);
+    return c;
+  }
+  async function finishPerson(card,lead) {
+    if (card.linking) return false;
+    var entity=()=>lead?ldCur():S.meta.projects[card.project];
+    var fields=entity()?.f;
+    if (!fields || fields.contactId || (!fields.client&&!fields.phone)) {card.contactDirty=false;return true;}
+    var name=fields.client||'',phone=fields.phone||'';
+    card.linking=true;
+    try {
+      var c=await autoContact({type:lead?'lead':'client',name,phone},()=>{
+        var f=entity()?.f;
+        return card===(lead?S.lcard:S.pcard)&&f&&!f.contactId&&(f.client||'')===name&&(f.phone||'')===phone;
+      });
+      if (c) {
+        var set=lead?KC.leadSetField:KC.crmSetField,now=KC.nowISO();
+        var next=set(entity(),'contactId',c.id,now);
+        if (!name && c.name!==c.phone) next=set(next,'client',c.name,now);
+        if (!phone && c.phone) next=set(next,'phone',c.phone,now);
+        if (lead) S.meta.leads[card.id]=next;
+        else S.meta.projects[card.project]=next;
+        persist();
+      }
+      card.contactDirty=false;
+      return true;
+    } catch (error) {
+      if (card!==(lead?S.lcard:S.pcard)) return false;
+      toast(error.message);
+      return false;
+    } finally {card.linking=false;}
+  }
+  function contactHints(el) {
+    if (!el || el.readOnly) return;
+    var person=/^(cf|lf|lp)-(client|phone)$/.test(el.id);
+    var supplier=el.matches('[data-estimate-supplier],[data-estimate-field="supplier"]');
+    if (!person&&!supplier&&el.id!=='f-cp') return;
+    if (contactPage.mode!==S.mode || (CFG.firebase && Date.now()-contactPage.loadedAt>60000 && !contactPage.error)) {
+      if (!contactPage.loading) loadContacts();
+      return;
+    }
+    if (el.id==='f-cp') return showSug(el.id);
+    if (supplier) {
+      var options=$('#estimate-supplier-suggestions');
+      if (options) options.innerHTML=estimateSupplierOptions(projectEstimates.get(projectEstimateKey())||emptyEstimate(),el.value);
+      return;
+    }
+    $('#inline-contacts')?.remove();
+    var rows=KCContacts.nearby(contactPage.rows,contactPage.aliases||{},el.value);
+    if (!rows.length) return;
+    var box=document.createElement('div');
+    box.id='inline-contacts';box.className='list';
+    box.innerHTML=rows.map(c=>'<button type="button" class="btn" data-act="contact-suggest" data-source="'+el.id.slice(0,2)+'" data-id="'+esc(c.id)+'">'+esc(c.name)+(c.phone&&c.phone!==c.name?' · '+esc(c.phone):'')+'</button>').join('');
+    el.closest('label').after(box);
+  }
   function operationContact(name) {
     var key=KCContacts.nameKey(name);
     if (!key || contactPage.mode!==S.mode) return null;
@@ -4715,17 +4837,27 @@
       }
     }});
   }
-  async function loadContacts() {
+  var directoryRead;
+  function loadContacts() {
+    var scope=agentScope();
+    if (directoryRead?.scope===scope) return directoryRead.promise;
+    var request={scope:scope};
+    directoryRead=request;
+    request.promise=readDirectory().finally(()=>{if (directoryRead===request) directoryRead=null;});
+    return request.promise;
+  }
+  async function readDirectory() {
     var mode=S.mode, user=Remote.user;
     contactPage.loading=true; contactPage.error='';
     try {
       var repo=contactRepo(), data=await Promise.all([repo.list(),repo.aliases()]);
-      if (mode===S.mode && user===Remote.user) {contactPage.rows=data[0];contactPage.aliases=data[1];contactPage.mode=mode;}
+      if (mode===S.mode && user===Remote.user && (!CFG.firebase||Remote.ready)) {contactPage.rows=data[0];contactPage.aliases=data[1];contactPage.mode=mode;contactPage.loadedAt=Date.now();}
     } catch (error) {contactPage.error=error.message;}
     finally {
       contactPage.loading=false;
       if (S.view==='contacts') render();
       if (contactPicker) renderContactPicker();
+      else if (contactPage.mode===S.mode && !contactPage.error) contactHints(document.activeElement);
     }
   }
   function contactSearch(query,type) {
@@ -4867,10 +4999,9 @@
       }
     } else if (pick.source==='operation' && S.form && S.form.type!=='transfer') {
       setField('f-cp',c.name);S.form.contactId=c.id;
-    } else if (c.type==='supplier') throw new Error('Выберите клиента или лида.');
-    else if (pick.source==='leadNew' && S.lcard?.isNew) {
+    } else if (pick.source==='leadNew' && S.lcard?.isNew) {
       S.lcard.contact=c;
-      $('#lp-phone').value=c.phone;
+      $('#lp-phone').value=c.phone;$('#lp-client').value=c.name;
     } else if (pick.source==='lead' && ldCur()?.id===pick.key) {
       var lead=KC.leadSetField(ldCur(),'contactId',c.id,now);
       lead=KC.leadSetField(lead,'phone',c.phone,now);
@@ -4887,13 +5018,22 @@
     if (pick.source==='project'||pick.source.startsWith('supplier')) renderPCard();
   }
   async function contactAction(action,button) {
+    if (action==='contact-suggest') {
+      var row=contactPage.rows.find(c=>c.id===button.dataset.id);
+      if (!row) return;
+      var origin=button.dataset.source;
+      contactPicker={source:{lp:'leadNew',cf:'project',lf:'lead'}[origin],key:origin==='cf'?pkey():ldCur()?.id};
+      $('#inline-contacts')?.remove();
+      try {await bindContact(row);} catch (error) {closeContactPicker();toast(error.message);}
+      return;
+    }
     if (action==='contact-import') return prepareContactImport();
     if (action.startsWith('contact-import-')) return contactImportAction(action,button);
     if (action==='contact-picker-close') return closeContactPicker();
     if (action==='contact-picker') {
       var source=button.dataset.source, supplier=source.startsWith('supplier'), idx=Number(button.dataset.index);
       var estimate=supplier&&projectEstimates.get(projectEstimateKey()), row=estimate?.items?.[idx];
-      contactPicker={source:source,index:idx,type:supplier?'supplier':source==='operation'?'':'person',
+      contactPicker={source:source,index:idx,type:supplier?'supplier':'',
         key:supplier?projectEstimateKey():source==='project'?pkey():ldCur()?.id,revision:estimate?.revision,
         project:supplier?pkey():'',original:row?.supplier||'',query:''};
       var sourceInput=source==='supplierDraft'?$('[data-estimate-field="supplier"]'):source==='supplier'?$('[data-estimate-supplier="'+idx+'"]'):
@@ -4905,7 +5045,7 @@
       contactPicker.creating=true;
       var seed=contactPicker.query||contactPicker.seed;
       draftContact(contactPicker.type==='supplier'?'supplier':contactPicker.source==='project'||contactPicker.source==='operation'&&S.form?.type==='income'?'client':contactPicker.source==='operation'?'supplier':'lead',
-        contactPicker.type==='supplier'||contactPicker.source==='operation'?seed:'',contactPicker.type==='person'?seed:'');
+        contactPicker.type==='supplier'||contactPicker.source==='operation'?seed:'',['leadNew','lead','project'].includes(contactPicker.source)?seed:'');
       return renderContactPicker();
     }
     if (action==='contact-link') {
@@ -4937,7 +5077,7 @@
       if (action==='contact-profile' && !values.features) throw new Error('Заполните поле «Особенности».');
       var repo=contactRepo(), c=contactPage.before;
       if (!c || Object.keys(values).some(function (key) {return c[key]!==values[key];})) c=await repo.save(c,values);
-      contactPage.before=c;contactPage.draft=Object.assign({},c);
+      cacheContact(c);contactPage.before=c;contactPage.draft=Object.assign({},c);
       if (contactPicker) return await bindContact(c);
       if (action==='contact-profile') {
         var job=await repo.requestProfile(c);
@@ -5274,6 +5414,8 @@
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    if (['lp-client','lp-phone'].includes(e.target.id)&&S.lcard) S.lcard.contact=null;
+    if (e.target.id!=='f-cp') contactHints(e.target);
     if(e.target.id==='sales-value' && salesEdit){salesEdit.value=e.target.value;$('#sales-error').textContent='';return;}
     if(['year','person','month'].includes(e.target.dataset.payFilter)&&canUseReports()){
       payState[e.target.dataset.payFilter]=e.target.value;
@@ -5476,7 +5618,10 @@
       setTimeout(function () { if (S.pcard === card && card.estimateRefresh) refreshEstimateCard(projectEstimateKey()); }, 180);
     }
     var id = e.target && e.target.id; if (id && (id === 'f-cp' || id === 'f-art' || id === 'f-proj')) setTimeout(function () { hideSug(id); if (id === 'f-art' && S.form) { var el = $('#f-art'); if (el && document.activeElement !== el) el.value = S.form.article; } }, 150); }
-  function onFocusIn(e) { var id = e.target && e.target.id; if (id && (id === 'f-cp' || id === 'f-art' || id === 'f-proj')) showSug(id); }
+  function onFocusIn(e) {
+    if (!e.target.closest('#inline-contacts')) $('#inline-contacts')?.remove();
+    if (e.target.id!=='f-cp') contactHints(e.target);
+    var id = e.target && e.target.id; if (id && (id === 'f-cp' || id === 'f-art' || id === 'f-proj')) showSug(id); }
 
   function init() {
     var view = new URLSearchParams(location.search).get('view');
