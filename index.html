@@ -882,6 +882,31 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     }
   }
 
+  // Одинаковый отбор платежей в карточке и в плане продаж.
+  function projectReceipt(r, todayIso) {
+    return r.project && !r.deleted && !r.planned && !isOffReport(r) &&
+      Number.isSafeInteger(r.amount) && r.amount > 0 && exactProjectDate(r.date) && r.date <= todayIso;
+  }
+  function contractAmount(card, lead) {
+    var amount = parseMoney(crmField(card,'sum').trim() || leadField(lead,'sum'));
+    return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+  }
+  function projectPayments(records, name, card, leads, todayIso) {
+    var lead = card?.lead ? leads[card.lead.id] || card.lead :
+      Object.values(leads).find(l => l.status === 'won' && l.projectKey === name);
+    var total = contractAmount(card,lead), paid = 0, end = '';
+    var receipts = records.filter(r => r.project === name && projectReceipt(r,todayIso))
+      .sort((a,b) => a.date.localeCompare(b.date));
+    receipts.forEach(function(r) {
+      paid += r.amount;
+      if (!end && total && paid >= total) end = r.date;
+    });
+    return {start:receipts[0]?.date || '', end:end, total:total, paid:paid,
+      remaining:total ? Math.max(0,total-paid) : null,
+      over:total ? Math.max(0,paid-total) : null,
+      percent:total ? paid/total*100 : null};
+  }
+
   // Одна продажа на проект. Сначала ищем первое поступление за ВСЮ историю.
   function salesMonth(projects, plans, month, todayIso, leads, records) {
     var rows = [], missing = [], fact = 0, years = new Set(), first = new Map();
@@ -890,8 +915,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       if (l.status === 'won' && l.projectKey) won.set(l.projectKey,l);
     });
     records.forEach(function(r) {
-      if (!r.project || r.deleted || r.planned || isOffReport(r) || !(r.amount > 0) ||
-          !validDate(r.date) || r.date > todayIso || new Date(parseISO(r.date)).toISOString().slice(0,10) !== r.date) return;
+      if (!projectReceipt(r,todayIso)) return;
       var prev = first.get(r.project);
       if (!prev || r.date < prev) first.set(r.project,r.date);
     });
@@ -902,7 +926,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
       if (lead) linked.add(lead.id);
       if (projectInTrash(card)) return;
       var date = first.get(name), sum = crmField(card,'sum').trim();
-      var amount = parseMoney(sum || leadField(lead,'sum'));
+      var amount = contractAmount(card,lead);
       if (!date) {
         if (amount > 0) missing.push({name:name, reason:'Нет поступлений по проекту'});
         return;
@@ -1968,7 +1992,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   return {
     catalogRows: catalogRows, catalogKey: catalogKey,
     WALLETS: WALLETS, wallet: wallet, parseMoney: parseMoney, formatMoney: formatMoney,
-    salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
+    projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
     uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,
@@ -3307,6 +3331,10 @@ const Management = (function(){
     var ms = S.pcard.missing || [], i = ms.indexOf(k);
     if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
     if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmField(pn, 'due'); dd.disabled = KC.crmDueAuto(pn); } }
+    if (k==='sum') {
+      var payments = $('#project-payments');
+      if (payments) payments.innerHTML = paymentHtml(key);
+    }
     if (['start','due','workDays'].includes(k)) {
       var period = $('#project-operation-period');
       if (period) period.innerHTML = projectPeriodHtml(key);
@@ -3471,6 +3499,7 @@ const Management = (function(){
     var focusEditor = readOnly ? '' : '<div class="glass project-focus-editor">' +
       '<label class="cflabel"><span>Причина особого внимания</span><input class="input" type="text" id="project-focus-note" maxlength="240" value="' +
       esc(focusNote) + '"></label></div>';
+    head += '<section id="project-payments" class="glass report-panel">'+paymentHtml(key)+'</section>';
     head += '<section id="project-operation-period" class="glass report-panel">'+projectPeriodHtml(key)+'</section>';
     return head + channelList('project-channels') + '<div class="project-field-groups">' + focusEditor + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
   }
@@ -3687,6 +3716,22 @@ const Management = (function(){
     else if (key) h += '<button type="button" class="btn danger wide" data-act="pc-trash">Удалить карточку</button>';
     return h + '</div>';
   }
+  function paymentHtml(key) {
+    var p=KC.projectPayments(S.records,key,S.meta.projects[key],S.meta.leads,KC.today());
+    var percent=p.percent===null?'—':p.percent.toLocaleString('ru-RU',{maximumFractionDigits:2})+' %';
+    if (p.remaining && p.percent>=99.995) percent='< 100 %';
+    if (p.over && p.percent<100.005) percent='> 100 %';
+    function date(value,empty){return value?esc(ruDateFull(value)):empty;}
+    return '<div class="row between wrap gap8"><b>Оплата договора</b><strong class="num">'+esc(percent)+'</strong></div>'+
+      (p.total?'<div class="sales-track" aria-hidden="true"><span style="width:'+Math.min(100,p.percent)+'%"></span></div>':'')+
+      '<div>'+frow('Сумма договора',p.total?money(p.total):'Не указана')+
+      frow('Оплачено',money(p.paid),'pos',true)+
+      frow('Осталось оплатить',p.total?money(p.remaining):'—','',true)+
+      (p.over?frow('Переплата',money(p.over)):'')+'</div>'+
+      '<div class="report-form"><div>Начало проекта<br><b>'+date(p.start,'Нет поступлений')+'</b></div>'+
+      '<div>Конец проекта<br><b>'+date(p.end,p.total?'Ожидается оплата':'—')+'</b></div></div>'+
+      '<small class="mu">'+(p.total?'По первому поступлению и полной оплате договора.':'Укажите сумму договора для расчёта остатка и даты полной оплаты.')+'</small>';
+  }
   function projectCostPeriod(key) {
     return KC.projectPeriod(S.meta.projects[key], KC.projectOperationBounds(S.records,key).get(key));
   }
@@ -3696,7 +3741,7 @@ const Management = (function(){
     function display(date) {return date?esc(ruDateFull(date)):'—';}
     return '<div class="report-form"><div>Первая операция<br><b>'+display(dates.first)+'</b></div>'+
       '<div>Последняя операция<br><b>'+display(dates.last)+'</b></div></div>'+
-      (dates.valid ? '<div class="small">Срок проекта · '+(dates.fromCard?'по карточке':'по операциям')+
+      (dates.valid ? '<div class="small">Период для расчёта расходов · '+(dates.fromCard?'по карточке':'по операциям')+
        '<br><b>'+display(dates.from)+' — '+display(dates.to)+' · '+dates.days+' кал. дн.</b></div>'+costRangeHtml(months.from,months.to)
        : '<div class="small mu">Срок пока не определён</div>');
   }

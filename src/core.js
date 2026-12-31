@@ -415,6 +415,31 @@
     }
   }
 
+  // Одинаковый отбор платежей в карточке и в плане продаж.
+  function projectReceipt(r, todayIso) {
+    return r.project && !r.deleted && !r.planned && !isOffReport(r) &&
+      Number.isSafeInteger(r.amount) && r.amount > 0 && exactProjectDate(r.date) && r.date <= todayIso;
+  }
+  function contractAmount(card, lead) {
+    var amount = parseMoney(crmField(card,'sum').trim() || leadField(lead,'sum'));
+    return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+  }
+  function projectPayments(records, name, card, leads, todayIso) {
+    var lead = card?.lead ? leads[card.lead.id] || card.lead :
+      Object.values(leads).find(l => l.status === 'won' && l.projectKey === name);
+    var total = contractAmount(card,lead), paid = 0, end = '';
+    var receipts = records.filter(r => r.project === name && projectReceipt(r,todayIso))
+      .sort((a,b) => a.date.localeCompare(b.date));
+    receipts.forEach(function(r) {
+      paid += r.amount;
+      if (!end && total && paid >= total) end = r.date;
+    });
+    return {start:receipts[0]?.date || '', end:end, total:total, paid:paid,
+      remaining:total ? Math.max(0,total-paid) : null,
+      over:total ? Math.max(0,paid-total) : null,
+      percent:total ? paid/total*100 : null};
+  }
+
   // Одна продажа на проект. Сначала ищем первое поступление за ВСЮ историю.
   function salesMonth(projects, plans, month, todayIso, leads, records) {
     var rows = [], missing = [], fact = 0, years = new Set(), first = new Map();
@@ -423,8 +448,7 @@
       if (l.status === 'won' && l.projectKey) won.set(l.projectKey,l);
     });
     records.forEach(function(r) {
-      if (!r.project || r.deleted || r.planned || isOffReport(r) || !(r.amount > 0) ||
-          !validDate(r.date) || r.date > todayIso || new Date(parseISO(r.date)).toISOString().slice(0,10) !== r.date) return;
+      if (!projectReceipt(r,todayIso)) return;
       var prev = first.get(r.project);
       if (!prev || r.date < prev) first.set(r.project,r.date);
     });
@@ -435,7 +459,7 @@
       if (lead) linked.add(lead.id);
       if (projectInTrash(card)) return;
       var date = first.get(name), sum = crmField(card,'sum').trim();
-      var amount = parseMoney(sum || leadField(lead,'sum'));
+      var amount = contractAmount(card,lead);
       if (!date) {
         if (amount > 0) missing.push({name:name, reason:'Нет поступлений по проекту'});
         return;
@@ -1501,7 +1525,7 @@
   return {
     catalogRows: catalogRows, catalogKey: catalogKey,
     WALLETS: WALLETS, wallet: wallet, parseMoney: parseMoney, formatMoney: formatMoney,
-    salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
+    projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
     uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,

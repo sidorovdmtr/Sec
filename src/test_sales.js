@@ -33,6 +33,19 @@ assert.equal(data.missing.length,2);
 assert.equal(sales('2026-01','2026-01-03').fact,7999950);
 assert.equal(sales('2025-12').fact,0);
 assert.equal(sales('2026-03').fact,0);
+const paid=(sum,day='2026-03-31',ops=records)=>KC.projectPayments(ops,'Кухня',{f:{sum}},{},day);
+assert.deepEqual(paid('120000,50','2026-02-01'),{
+  start:'2026-01-04',end:'',total:12000050,paid:2000000,remaining:10000050,over:0,percent:2000000/12000050*100
+});
+assert.equal(paid('120000,50').end,'2026-03-01');
+assert.equal(paid('120000,51').end,'');
+assert.equal(paid('120000,51').remaining,1);
+assert.equal(paid('20000').end,'2026-01-04');
+assert.equal(paid('20000').over,10000050);
+assert.equal(paid('').remaining,null);
+assert.equal(paid('').end,'');
+assert.equal(paid('100','2026-03-31',[]).start,'');
+assert.equal(paid('120000,50','2026-03-31',records.slice(1)).end,'');
 const lead=KC.newLead('Заявка',{sum:'1000000',priceFrom:'1',result:'да'},old.updatedAt);
 lead.stage=4;
 const converted=KC.leadConvert(lead,'Заказ',{},newer.updatedAt);
@@ -99,6 +112,13 @@ assert.equal(check('2026-01').fact,100000000);
   await page.locator('.sales-list summary').first().click();
   await page.locator('.sales-item').first().click();
   assert.equal(await page.inputValue('#cf-prepay'),'2026-01-03');
+  const panel=page.locator('#project-payments');
+  assert.match(await panel.innerText(),/100 %.*04.01.2026.*01.03.2026/s);
+  await page.fill('#cf-sum','240001');
+  assert.match(await panel.innerText(),/50 %.*Осталось оплатить\s+120\s000,50.*Ожидается оплата/s);
+  assert.equal(await page.inputValue('#cf-prepay'),'2026-01-03');
+  await page.setViewportSize({width:320,height:844});
+  assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.deepEqual(errors,[]);
   console.log('Sales: prepayment, totals, month boundaries, edit, reload, sync merge, mobile, inline leads passed');
  }finally{await b.close();}

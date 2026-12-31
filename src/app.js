@@ -1163,6 +1163,10 @@
     var ms = S.pcard.missing || [], i = ms.indexOf(k);
     if (i >= 0 && el.value.trim()) { ms.splice(i, 1); el.classList.remove('bad'); }
     if (k === 'start' || k === 'workDays') { var pn = S.meta.projects[key], dd = $('#cf-due'); if (dd) { dd.value = KC.crmField(pn, 'due'); dd.disabled = KC.crmDueAuto(pn); } }
+    if (k==='sum') {
+      var payments = $('#project-payments');
+      if (payments) payments.innerHTML = paymentHtml(key);
+    }
     if (['start','due','workDays'].includes(k)) {
       var period = $('#project-operation-period');
       if (period) period.innerHTML = projectPeriodHtml(key);
@@ -1327,6 +1331,7 @@
     var focusEditor = readOnly ? '' : '<div class="glass project-focus-editor">' +
       '<label class="cflabel"><span>Причина особого внимания</span><input class="input" type="text" id="project-focus-note" maxlength="240" value="' +
       esc(focusNote) + '"></label></div>';
+    head += '<section id="project-payments" class="glass report-panel">'+paymentHtml(key)+'</section>';
     head += '<section id="project-operation-period" class="glass report-panel">'+projectPeriodHtml(key)+'</section>';
     return head + channelList('project-channels') + '<div class="project-field-groups">' + focusEditor + tasksBlock('project', key, readOnly) + secs + (hist ? '<div class="glass" style="padding:12px 14px;display:flex;flex-direction:column;gap:4px"><div class="bold">История стадий</div>' + hist + '</div>' : '') + '</div>';
   }
@@ -1543,6 +1548,22 @@
     else if (key) h += '<button type="button" class="btn danger wide" data-act="pc-trash">Удалить карточку</button>';
     return h + '</div>';
   }
+  function paymentHtml(key) {
+    var p=KC.projectPayments(S.records,key,S.meta.projects[key],S.meta.leads,KC.today());
+    var percent=p.percent===null?'—':p.percent.toLocaleString('ru-RU',{maximumFractionDigits:2})+' %';
+    if (p.remaining && p.percent>=99.995) percent='< 100 %';
+    if (p.over && p.percent<100.005) percent='> 100 %';
+    function date(value,empty){return value?esc(ruDateFull(value)):empty;}
+    return '<div class="row between wrap gap8"><b>Оплата договора</b><strong class="num">'+esc(percent)+'</strong></div>'+
+      (p.total?'<div class="sales-track" aria-hidden="true"><span style="width:'+Math.min(100,p.percent)+'%"></span></div>':'')+
+      '<div>'+frow('Сумма договора',p.total?money(p.total):'Не указана')+
+      frow('Оплачено',money(p.paid),'pos',true)+
+      frow('Осталось оплатить',p.total?money(p.remaining):'—','',true)+
+      (p.over?frow('Переплата',money(p.over)):'')+'</div>'+
+      '<div class="report-form"><div>Начало проекта<br><b>'+date(p.start,'Нет поступлений')+'</b></div>'+
+      '<div>Конец проекта<br><b>'+date(p.end,p.total?'Ожидается оплата':'—')+'</b></div></div>'+
+      '<small class="mu">'+(p.total?'По первому поступлению и полной оплате договора.':'Укажите сумму договора для расчёта остатка и даты полной оплаты.')+'</small>';
+  }
   function projectCostPeriod(key) {
     return KC.projectPeriod(S.meta.projects[key], KC.projectOperationBounds(S.records,key).get(key));
   }
@@ -1552,7 +1573,7 @@
     function display(date) {return date?esc(ruDateFull(date)):'—';}
     return '<div class="report-form"><div>Первая операция<br><b>'+display(dates.first)+'</b></div>'+
       '<div>Последняя операция<br><b>'+display(dates.last)+'</b></div></div>'+
-      (dates.valid ? '<div class="small">Срок проекта · '+(dates.fromCard?'по карточке':'по операциям')+
+      (dates.valid ? '<div class="small">Период для расчёта расходов · '+(dates.fromCard?'по карточке':'по операциям')+
        '<br><b>'+display(dates.from)+' — '+display(dates.to)+' · '+dates.days+' кал. дн.</b></div>'+costRangeHtml(months.from,months.to)
        : '<div class="small mu">Срок пока не определён</div>');
   }
