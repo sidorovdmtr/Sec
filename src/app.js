@@ -490,6 +490,7 @@
     }
     var miss = KC.missingFields(r);
     if (miss.length) p.push('<span class="pill bad">не заполнено: ' + esc(miss.join(', ')) + '</span>');
+    if (KC.isSalesAdvance(r)) p.push('<span class="pill warn">Авансовый платёж</span>');
     if (r.autofill === 'suggested') p.push('<span class="pill warn">статья подставлена</span>');
     return p.join('');
   }
@@ -711,7 +712,7 @@
     function project(row) {
       return '<button type="button" class="sales-item" '+
         (row.leadId?'data-act="ld-open" data-id="'+esc(row.leadId)+'"':'data-act="sales-open" data-p="'+esc(row.name)+'"')+'><span>'+
-        esc(row.name)+'<small>'+esc(row.reason || ('Первое поступление '+ruDate(row.date)+' · '+row.source))+'</small></span>'+
+        esc(row.name)+'<small>'+esc(row.reason || ('Предоплата '+ruDate(row.date)+' · '+row.source))+'</small></span>'+
         (row.amount?'<b>'+money(row.amount)+'</b>':'›')+'</button>';
     }
     return '<section class="sales" aria-label="План продаж">'+
@@ -729,7 +730,7 @@
         '<div class="row gap8 wrap"><button class="btn main" data-act="sales-save">Сохранить</button><button class="btn" data-act="sales-cancel">Отмена</button></div>':
         '<button class="btn" data-act="sales-edit">'+(d.plan===null?'Задать':'Изменить')+' план</button>')+
       '<details class="sales-list"><summary>Продажи за месяц · '+d.rows.length+'</summary>'+
-      '<small>Полная сумма договора из лида или проекта. Продажа учитывается один раз по первому поступлению в операциях проекта.</small>'+
+      '<small>Полная сумма договора из лида или проекта. Продажа учитывается один раз по первому поступлению без отметки «Авансовый платёж».</small>'+
       (d.rows.map(project).join('') || '<div class="mu">За этот месяц продаж нет</div>')+'</details>'+
       (d.missing.length?'<details class="sales-list"><summary>Не вошли в расчёт · '+d.missing.length+'</summary>'+d.missing.map(project).join('')+'</details>':'')+'</div></section>';
   }
@@ -969,7 +970,7 @@
     var f = newForm();
     if (rec) {
       f.editId = rec.id; f.type = KC.isTransfer(rec) ? 'transfer' : (rec.amount < 0 ? 'expense' : 'income');
-      f.amount = String(Math.abs(rec.amount) / 100).replace('.', ','); f.wallet = rec.wallet; f.counterparty = rec.counterparty; f.contactId = rec.contactId || ''; f.article = rec.article; f.project = rec.project;
+      f.amount = String(Math.abs(rec.amount) / 100).replace('.', ','); f.wallet = rec.wallet; f.counterparty = rec.counterparty; f.contactId = rec.contactId || ''; f.article = rec.article; f.salesAdvance = KC.isSalesAdvance(rec); f.project = rec.project;
       f.description = rec.description; f.date = rec.date; f.planned = rec.planned; f.artSuggested = rec.autofill === 'suggested'; f.locked = rec.source === 'bank' || !!rec.bankKey;
     }
     S.form = f; renderForm();
@@ -999,6 +1000,8 @@
         '<div class="field"><label>Со счёта</label>' + walletBtns(f.wallet, 'wallet') + '</div>' +
         '<div class="field"><label for="f-cp">Контрагент</label><input id="f-cp" class="input" type="text" enterkeyhint="next" autocomplete="off" value="' + esc(f.counterparty) + '"><div class="sug" id="sug-f-cp"></div>' + contactPickButton('operation',null,f.contactId || operationContact(f.counterparty)?.id) + '</div>' +
         '<div class="field"><label for="f-art">Статья</label><input id="f-art" class="input ' + (f.artSuggested ? 'suggested' : '') + '" type="text" enterkeyhint="next" autocomplete="off" placeholder="Выберите из списка" value="' + esc(f.article) + '"><div class="sug" id="sug-f-art"></div><div class="tiny" id="arthint" style="color:var(--warntx)">' + (!S.meta.articles.filter(function (x) { return !x.system && !x.archived; }).length ? 'Справочник статей пуст: добавьте статьи в Настройках. ' : '') + (f.artSuggested ? 'Предложена по контрагенту. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '') + '</div></div>' +
+        '<div id="advance-field" hidden><label class="row gap8"><input type="checkbox" id="f-advance"'+(f.salesAdvance?' checked':'')+'>Авансовый платёж</label>'+
+        '<div class="tiny mu">Уменьшает остаток к оплате. Срок и продажа начнутся с первого поступления без этой отметки.</div></div>'+
         '<div class="field"><label for="f-proj">Проект</label><input id="f-proj" class="input" type="text" enterkeyhint="next" autocomplete="off" placeholder="Поиск по буквам" value="' + esc(f.project) + '"><div class="sug" id="sug-f-proj"></div></div>' +
         '<div class="field"><label for="f-desc">Описание</label><input id="f-desc" class="input" type="text" enterkeyhint="done" autocomplete="off" placeholder="Что оплатили" value="' + esc(f.description) + '"></div>' +
         '<div class="field"><label for="f-date">Когда</label><input id="f-date" class="input" type="date" value="' + esc(f.date) + '"' + lock + '></div>';
@@ -1011,6 +1014,7 @@
     if (!f.editId) h += '<div class="tiny mu">Кнопка «Далее» в поле «Описание» сохраняет запись и закрывает окно: дата по умолчанию сегодня, план выключен. Сохранить можно и с одной суммой и кошельком, незаполненное попадёт в счётчик «не заполнено».</div>';
     h += '</div></div>';
     host.innerHTML = h;
+    refreshAdvance();
     if (!f.editId) { var a = $('#f-amount', host); if (a) a.focus(); }
   }
   function formKind() { return S.form.type === 'expense' ? -1 : 1; }
@@ -1043,7 +1047,15 @@
     if (a) { f.article = a; f.artSuggested = true; var inp = $('#f-art'); if (inp) inp.value = a; refreshArt(); }
     else if (f.artSuggested) { f.article = ''; f.artSuggested = false; var i2 = $('#f-art'); if (i2) i2.value = ''; refreshArt(); }
   }
+  function refreshAdvance() {
+    var field = $('#advance-field'), f = S.form;
+    if (!field || !f) return;
+    field.hidden = f.type !== 'income' || !KC.furnitureSale(f.article);
+    if (field.hidden) f.salesAdvance = false;
+    $('#f-advance').checked = !!f.salesAdvance;
+  }
   function refreshArt() {
+    refreshAdvance();
     var f = S.form, inp = $('#f-art'), hint = $('#arthint'); if (!inp) return;
     inp.classList.toggle('suggested', f.artSuggested);
     if (hint) hint.innerHTML = f.artSuggested ? 'Предложена по контрагенту. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '';
@@ -1086,7 +1098,12 @@
     var v = e.target.value;
     if (id === 'f-amount') f.amount = v;
     else if (id === 'f-cp') { setOperationCounterparty(v); showSug(id); }
-    else if (id === 'f-art') { showSug(id); }
+    else if (id === 'f-advance') f.salesAdvance = e.target.checked;
+    else if (id === 'f-art') {
+      var match = KC.furnitureSale(v) && KC.findArticle(S.meta.articles,v.trim());
+      if (match && !match.archived && match.kind==='income' && f.type==='income') setField(id,match.name);
+      showSug(id);
+    }
     else if (id === 'f-proj') { f.project = v; showSug(id); }
     else if (id === 'f-desc') f.description = v;
     else if (id === 'f-date') f.date = v;
@@ -1117,9 +1134,10 @@
     var pj = f.project.trim(), canon = pj ? KC.findProjectName(S.records, S.meta.projects, pj) : null, canonNote = canon && canon !== pj ? canon : '';
     if (canonNote) pj = canonNote;
     var contactId=f.contactId||operationContact(f.counterparty)?.id||'';
-    var fields = { contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: KCReports.nameAfter(f.counterparty.trim(),reportSettings.names), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
+    var fields = { salesAdvance:!!f.salesAdvance && KC.furnitureSale(f.article) && signed>0, contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: KCReports.nameAfter(f.counterparty.trim(),reportSettings.names), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
     if (f.editId) {
       var rec = byId(f.editId), patch = { contactId:contactId, counterparty: fields.counterparty, article: fields.article, project: fields.project, description: fields.description, planned: fields.planned, autofill: fields.autofill };
+      if (fields.salesAdvance || rec.salesAdvance) patch.salesAdvance = fields.salesAdvance;
       if (!f.locked) { patch.amount = signed; patch.wallet = f.wallet; patch.date = f.date; if (rec.wallet !== f.wallet) patch.bankState = KC.defaultBankState(f.wallet, rec.source); }
       commit({ patches: [{ id: rec.id, patch: patch }] }, 'update', 'Изменена операция ' + money(signed) + (fields.article ? ' (' + fields.article + ')' : ''), rec.id);
       closeForm(); toast(saveNote('Изменения сохранены', canonNote)); return render();
@@ -1560,9 +1578,9 @@
       frow('Оплачено',money(p.paid),'pos',true)+
       frow('Осталось оплатить',p.total?money(p.remaining):'—','',true)+
       (p.over?frow('Переплата',money(p.over)):'')+'</div>'+
-      '<div class="report-form"><div>Начало проекта<br><b>'+date(p.start,'Нет поступлений')+'</b></div>'+
-      '<div>Конец проекта<br><b>'+date(p.end,p.total?'Ожидается оплата':'—')+'</b></div></div>'+
-      '<small class="mu">'+(p.total?'По первому поступлению и полной оплате договора.':'Укажите сумму договора для расчёта остатка и даты полной оплаты.')+'</small>';
+      '<div class="report-form"><div>Начало проекта<br><b>'+date(p.start,p.paid?'Только аванс':'Нет поступлений')+'</b></div>'+
+      '<div>Конец проекта<br><b>'+date(p.end,p.start && p.total?'Ожидается оплата':'—')+'</b></div></div>'+
+      '<small class="mu">'+(p.paid && !p.start?'Договор не запущен. Ждём предоплату.':p.total?'По предоплате и полной оплате договора.':'Укажите сумму договора для расчёта остатка и даты полной оплаты.')+'</small>';
   }
   function projectCostPeriod(key) {
     return KC.projectPeriod(S.meta.projects[key], KC.projectOperationBounds(S.records,key).get(key));
@@ -4050,12 +4068,12 @@
   function renderProjectDateReview() {
     var review=report.dateReview;
     return '<section class="glass report-panel"><h3>Даты проектов · '+esc(review.year)+'</h3>'+
-      '<p class="small mu">Предложения по первой и последней фактической операции за год. Если операций нет, даты можно указать вручную. Заполненные даты защищены.</p>'+
+      '<p class="small mu">Даты по первой и последней операции за год без авансовых платежей. Если операций нет, даты можно указать вручную. Заполненные даты защищены.</p>'+
       '<div class="row gap8 wrap"><button class="btn" data-act="report-dates-close">Назад</button>'+
       '<button class="btn main" data-act="report-dates-stage"'+(!review.rows.length?' disabled':'')+'>Добавить даты в черновик</button></div>'+
       (review.rows.length?review.rows.map(function (row,index) {
         return '<article class="report-article"><b>'+esc(row.name)+'</b><small>'+esc(row.first?row.first===row.last?'Операции: '+ruDateFull(row.first):
-          'Операции: '+ruDateFull(row.first)+' — '+ruDateFull(row.last):'Нет фактических операций за год')+'</small>'+
+          'Операции: '+ruDateFull(row.first)+' — '+ruDateFull(row.last):'Нет операций для расчёта дат за год')+'</small>'+
           '<div class="report-form"><label>Дата начала<input class="input" type="date" data-report-date="proposedStart" data-row="'+index+
           '" value="'+esc(row.proposedStart)+'"'+(row.start?' readonly':'')+'></label>'+
           '<label>Дата окончания<input class="input" type="date" data-report-date="proposedDue" data-row="'+index+
@@ -5067,7 +5085,7 @@
     if (a.indexOf('art-') === 0) { e.preventDefault(); if (a === 'art-open') return openArtSheet(t.getAttribute('data-id')); return artAction(a, t); }
     if (a === 'closeform') return closeForm();
     if (a === 'saveform') return saveForm();
-    if (a === 'ftype') { var f = S.form; f.type = t.getAttribute('data-v'); f.errors = []; var cur = f.article ? KC.findArticle(S.meta.articles, f.article) : null; if (f.type === 'transfer' || f.artSuggested || (cur && (cur.kind === 'expense') !== (f.type === 'expense'))) { f.article = ''; f.artSuggested = false; } renderForm(); return; }
+    if (a === 'ftype') { var f = S.form; f.type = t.getAttribute('data-v'); f.errors = []; var cur = f.article ? KC.findArticle(S.meta.articles, f.article) : null; if (f.type !== 'income') f.salesAdvance=false; if (f.type === 'transfer' || f.artSuggested || (cur && (cur.kind === 'expense') !== (f.type === 'expense'))) { f.article = ''; f.artSuggested = false; } renderForm(); return; }
     if (a === 'wallet') { var k = t.getAttribute('data-k'); S.form[k] = t.getAttribute('data-v'); renderForm(); return; }
     if (a === 'planned') { S.form.planned = !S.form.planned; renderForm(); return; }
     if (a === 'deleterec') return deleteRec(S.form.editId);

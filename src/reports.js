@@ -101,7 +101,7 @@
     return next;
   }
   function projectDateSuggestions(records,projects,selected) {
-    const bounds=KC.projectOperationBounds(records);
+    const bounds=KC.projectOperationBounds(records.filter(r=>!KC.isSalesAdvance(r)));
     return selected.flatMap(name=>{
       const project=projects[name];
       if (!project||KC.projectInTrash(project)) return [];

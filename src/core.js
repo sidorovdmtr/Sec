@@ -109,11 +109,20 @@
     if (source === 'bank' || source === 'import') return 'confirmed';
     return 'unconfirmed';
   }
+  // Каноническая статья и её исторические варианты в справочнике.
+  function furnitureSale(article) {
+    return ['продажа мебели','продажи мебель','продажа мебель без ндс','продажа мебель с ндс']
+      .includes(String(article || '').trim().toLowerCase().replace(/\s+/g,' '));
+  }
+  function isSalesAdvance(r) {
+    return r.salesAdvance === true && r.amount > 0 && !isTransfer(r) && furnitureSale(r.article);
+  }
   function newRecord(f) {
     var amt = Math.round(f.amount || 0), now = nowISO();
     return {
       id: f.id || uid(),
       kind: f.kind || (amt < 0 ? 'expense' : 'income'),
+      ...(isSalesAdvance(f) ? {salesAdvance:true} : {}),
       wallet: f.wallet, amount: amt, date: f.date || today(), planned: !!f.planned,
       counterparty: (f.counterparty || '').trim(), ...(f.contactId ? {contactId:f.contactId} : {}), article: (f.article || '').trim(), project: (f.project || '').trim(),
       description: (f.description || '').trim(), accrualDate: f.accrualDate || '', docNo: f.docNo || '', order: f.order || '',
@@ -427,14 +436,15 @@
   function projectPayments(records, name, card, leads, todayIso) {
     var lead = card?.lead ? leads[card.lead.id] || card.lead :
       Object.values(leads).find(l => l.status === 'won' && l.projectKey === name);
-    var total = contractAmount(card,lead), paid = 0, end = '';
+    var total = contractAmount(card,lead), paid = 0, start = '', end = '';
     var receipts = records.filter(r => r.project === name && projectReceipt(r,todayIso))
       .sort((a,b) => a.date.localeCompare(b.date));
     receipts.forEach(function(r) {
       paid += r.amount;
-      if (!end && total && paid >= total) end = r.date;
+      if (!start && !isSalesAdvance(r)) start = r.date;
+      if (start && !end && total && paid >= total) end = r.date;
     });
-    return {start:receipts[0]?.date || '', end:end, total:total, paid:paid,
+    return {start:start, end:end, total:total, paid:paid,
       remaining:total ? Math.max(0,total-paid) : null,
       over:total ? Math.max(0,paid-total) : null,
       percent:total ? paid/total*100 : null};
@@ -443,12 +453,13 @@
   // Одна продажа на проект. Сначала ищем первое поступление за ВСЮ историю.
   function salesMonth(projects, plans, month, todayIso, leads, records) {
     var rows = [], missing = [], fact = 0, years = new Set(), first = new Map();
-    var linked = new Set(), won = new Map();
+    var linked = new Set(), won = new Map(), advances = new Set();
     Object.values(leads).forEach(function(l) {
       if (l.status === 'won' && l.projectKey) won.set(l.projectKey,l);
     });
     records.forEach(function(r) {
       if (!projectReceipt(r,todayIso)) return;
+      if (isSalesAdvance(r)) { advances.add(r.project); return; }
       var prev = first.get(r.project);
       if (!prev || r.date < prev) first.set(r.project,r.date);
     });
@@ -461,7 +472,7 @@
       var date = first.get(name), sum = crmField(card,'sum').trim();
       var amount = contractAmount(card,lead);
       if (!date) {
-        if (amount > 0) missing.push({name:name, reason:'Нет поступлений по проекту'});
+        if (advances.has(name) || amount > 0) missing.push({name:name, reason:advances.has(name)?'Только аванс · ждём предоплату':'Нет поступлений по проекту'});
         return;
       }
       years.add(date.slice(0,4));
@@ -1525,7 +1536,7 @@
   return {
     catalogRows: catalogRows, catalogKey: catalogKey,
     WALLETS: WALLETS, wallet: wallet, parseMoney: parseMoney, formatMoney: formatMoney,
-    projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
+    furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
     uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,

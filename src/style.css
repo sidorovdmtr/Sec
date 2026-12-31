@@ -442,3 +442,6 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .sales-list>small{margin-top:8px}
 .sales .sales-box>*+*{margin-top:9px}
 .sales .sales-box #sales-error:empty{display:none}
+#advance-field:not([hidden]){padding:10px 14px;background:var(--pillbg)}
+#advance-field label{min-height:44px;font-weight:600;cursor:pointer}
+#f-advance{width:20px;height:20px;accent-color:var(--acc1);flex-shrink:0}
