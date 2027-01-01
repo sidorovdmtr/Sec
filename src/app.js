@@ -86,7 +86,7 @@
     S.log = jparse(lsGet(pref() + 'log'), []);
     S.decisions = jparse(lsGet(pref() + 'decisions'), []);
     var meta = jparse(lsGet(pref() + 'meta'), {});
-    S.meta = { salesPlans: KC.mergeSalesPlans(meta.salesPlans), ignoredKeys: meta.ignoredKeys || [], dirty: meta.dirty || {}, lastBackupAt: meta.lastBackupAt || '', statements: meta.statements || [], lastPull: meta.lastPull || '', stmUrl: meta.stmUrl || '', stmUrlAt: meta.stmUrlAt || '', stmFiles: meta.stmFiles || {}, stmCheckedAt: meta.stmCheckedAt || '', projects: meta.projects || {}, leads: meta.leads || {}, tasks: meta.tasks || {}, articles: meta.articles || [], deletedArticles: meta.deletedArticles || [], synced: meta.synced || {} };
+    S.meta = { materialLocks:KC.mergeMaterialLocks(meta.materialLocks), salesPlans: KC.mergeSalesPlans(meta.salesPlans), ignoredKeys: meta.ignoredKeys || [], dirty: meta.dirty || {}, lastBackupAt: meta.lastBackupAt || '', statements: meta.statements || [], lastPull: meta.lastPull || '', stmUrl: meta.stmUrl || '', stmUrlAt: meta.stmUrlAt || '', stmFiles: meta.stmFiles || {}, stmCheckedAt: meta.stmCheckedAt || '', projects: meta.projects || {}, leads: meta.leads || {}, tasks: meta.tasks || {}, articles: meta.articles || [], deletedArticles: meta.deletedArticles || [], synced: meta.synced || {} };
     if (!S.records.length) S.meta.lastPull = ''; // на устройстве записей нет: берём всё из облака
     ensureCatalogNow(true); persist();
   }
@@ -127,7 +127,13 @@
       if (article) {record.article=article.name;record.autofill='';}
     }
     (ch.newRecords || []).forEach(function (r) {
-      if (action==='reconcile') applyStatementRule(r);
+      if (action==='reconcile') {
+        applyStatementRule(r);
+        if(!r.deleted&&r.amount<0&&!KC.isTransfer(r)&&KC.materialArticle(r.article)&&!KC.materialKey(r)){
+          const category=supplierRule(r);
+          if(category)r.materialCategory=category;
+        }
+      }
       S.records.push(r); S.meta.dirty[r.id] = 1; ensureCard(r.project); });
     (ch.patches || []).forEach(function (p) { var r = byId(p.id); if (r) { Object.assign(r, p.patch, { updatedAt: now }); if (action==='reconcile') applyStatementRule(r); S.meta.dirty[r.id] = 1; if (p.patch.project) ensureCard(p.patch.project); } });
     if (action) addLog(action, summary, recId);
@@ -369,10 +375,11 @@
       });
     }).then(function () {
       // ссылка скрипта выписок и список прочитанных файлов: общие для всех устройств (в облаке доступны только вам)
-      return syncDoc('settings', function () { return { salesPlans: S.meta.salesPlans, stmUrl: S.meta.stmUrl, stmUrlAt: S.meta.stmUrlAt, stmFiles: S.meta.stmFiles }; }, function (r) {
+      return syncDoc('settings', function () { return { materialLocks:S.meta.materialLocks, salesPlans: S.meta.salesPlans, stmUrl: S.meta.stmUrl, stmUrlAt: S.meta.stmUrlAt, stmFiles: S.meta.stmFiles }; }, function (r) {
         // ссылка: побеждает более позднее действие (в том числе удаление); у старых записей без отметки времени ссылка берётся, только если своей нет
         var rAt = r.stmUrlAt || '', lAt = S.meta.stmUrlAt || '';
         if (rAt > lAt || (!rAt && !lAt && !S.meta.stmUrl && r.stmUrl)) { S.meta.stmUrl = r.stmUrl || ''; S.meta.stmUrlAt = rAt; }
+        S.meta.materialLocks=KC.mergeMaterialLocks(S.meta.materialLocks,r.materialLocks);
         S.meta.salesPlans = KC.mergeSalesPlans(S.meta.salesPlans,r.salesPlans);
         S.meta.stmFiles = KC.mergeProcessed(S.meta.stmFiles, r.stmFiles || {});
       });
@@ -1003,8 +1010,9 @@
         '<div class="field"><label>Со счёта</label>' + walletBtns(f.wallet, 'wallet') + '</div>' +
         '<div class="field"><label for="f-cp">Контрагент</label><input id="f-cp" class="input" type="text" enterkeyhint="next" autocomplete="off" value="' + esc(f.counterparty) + '"><div class="sug" id="sug-f-cp"></div>' + contactPickButton('operation',null,f.contactId || operationContact(f.counterparty)?.id) + '</div>' +
         '<div class="field"><label for="f-art">Статья</label><input id="f-art" class="input ' + (f.artSuggested ? 'suggested' : '') + '" type="text" enterkeyhint="next" autocomplete="off" placeholder="Выберите из списка" value="' + esc(f.article) + '"><div class="sug" id="sug-f-art"></div><div class="tiny" id="arthint" style="color:var(--warntx)">' + (!S.meta.articles.filter(function (x) { return !x.system && !x.archived; }).length ? 'Справочник статей пуст: добавьте статьи в Настройках. ' : '') + (f.artSuggested ? 'Предложена по контрагенту. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '') + '</div></div>' +
-        (f.type==='expense'?'<div class="field"><label for="f-material">Категория материала</label><select class="input" id="f-material">'+
-          reportOptions([['','Без категории'],...Object.entries(KC.materialCategories)],f.materialCategory||'')+'</select></div>':'')+
+        (f.type==='expense'?'<div id="material-field" class="field"><label for="f-material">Категория материала</label><div class="row gap8">'+
+          '<select class="input" style="min-width:0" id="f-material">'+reportOptions(Object.entries(KC.materialCategories),'otherMaterials')+'</select>'+
+          '<button type="button" class="btn" id="material-lock" data-act="material-lock"></button></div><div class="tiny mu" id="material-hint"></div></div>':'')+
         '<div id="advance-field" hidden><label class="row gap8"><input type="checkbox" id="f-advance"'+(f.salesAdvance?' checked':'')+'>Авансовый платёж</label>'+
         '<div class="tiny mu">Уменьшает остаток к оплате. Срок и продажа начнутся с первого поступления без этой отметки.</div></div>'+
         '<div class="field"><label for="f-proj">Проект</label><input id="f-proj" class="input" type="text" enterkeyhint="next" autocomplete="off" placeholder="Поиск по буквам" value="' + esc(f.project) + '"><div class="sug" id="sug-f-proj"></div></div>' +
@@ -1055,7 +1063,57 @@
     if (a) { f.article = a; f.artSuggested = true; var inp = $('#f-art'); if (inp) inp.value = a; refreshArt(); }
     else if (f.artSuggested) { f.article = ''; f.artSuggested = false; var i2 = $('#f-art'); if (i2) i2.value = ''; refreshArt(); }
   }
+  function supplierName(value){
+    return KCContacts.nameKey(KCReports.nameAfter(value||'',reportSettings.names));
+  }
+  function supplierRule(r){
+    const name=supplierName(r.counterparty);
+    if(!name)return '';
+    const id=r.contactId||operationContact(name)?.id;
+    let found;
+    for(const entry of Object.values(S.meta.materialLocks||{})){
+      const matches=id&&entry.contactId?entry.contactId===id:supplierName(entry.name)===name;
+      if(matches&&(!found||entry.updatedAt>found.updatedAt))found=entry;
+    }
+    return found?.category||'';
+  }
+  function materialValue(f){
+    if(f.type!=='expense'||!KC.materialArticle(f.article))return '';
+    if(f.materialCategory)return f.materialCategory;
+    const original=f.editId&&byId(f.editId);
+    if(original&&KC.materialArticle(original.article)&&supplierName(original.counterparty)===supplierName(f.counterparty))return '';
+    return supplierRule(f);
+  }
+  function refreshMaterial(){
+    const f=S.form,box=$('#material-field');
+    if(!box||!f)return;
+    const visible=f.type==='expense'&&KC.materialArticle(f.article);
+    box.style.display=visible?'':'none';
+    if(!visible)return;
+    const select=$('#f-material'),button=$('#material-lock');
+    const saved=supplierRule(f),pending=f.materialLock,rule=pending??saved;
+    select.value=materialValue(f)||'otherMaterials';
+    button.disabled=!supplierName(f.counterparty);
+    button.setAttribute('aria-pressed',String(!!rule));
+    button.textContent=rule?'🔒':'🔓';
+    button.title=rule?'Снять закрепление':'Закрепить за поставщиком';
+    button.setAttribute('aria-label',button.title);
+    $('#material-hint').textContent=button.disabled?'Укажите поставщика для закрепления.':
+      pending!=null?(rule?'После сохранения закрепится «'+KC.materialCategories[rule]+'».':'После сохранения закрепление снимется.'):
+      rule?'У поставщика закреплено «'+KC.materialCategories[rule]+'». Изменить правило можно через замок.':
+      'Замок закрепит категорию за поставщиком для новых покупок.';
+  }
+  function toggleMaterialLock(){
+    const f=S.form;
+    if(!f||!supplierName(f.counterparty)||!KC.materialArticle(f.article))return;
+    const current=supplierRule(f);
+    const next=(f.materialLock??current)?'':$('#f-material').value;
+    f.materialLock=next===current?undefined:next;
+    if(next)f.materialCategory=next;
+    refreshMaterial();
+  }
   function refreshAdvance() {
+    refreshMaterial();
     var field = $('#advance-field'), f = S.form;
     if (!field || !f) return;
     field.hidden = f.type !== 'income' || !KC.furnitureSale(f.article);
@@ -1106,11 +1164,12 @@
     var v = e.target.value;
     if (id === 'f-amount') f.amount = v;
     else if (id === 'f-cp') { setOperationCounterparty(v); showSug(id); }
-    else if (id === 'f-material') f.materialCategory=v;
+    else if (id === 'f-material') {f.materialCategory=v;if(f.materialLock)f.materialLock=v;refreshMaterial();}
     else if (id === 'f-advance') f.salesAdvance = e.target.checked;
     else if (id === 'f-art') {
-      var match = KC.furnitureSale(v) && KC.findArticle(S.meta.articles,v.trim());
-      if (match && !match.archived && match.kind==='income' && f.type==='income') setField(id,match.name);
+      var match = (KC.furnitureSale(v)||KC.materialArticle(v)) && KC.findArticle(S.meta.articles,v.trim());
+      if (match && !match.archived && !match.system && match.kind===f.type) setField(id,match.name);
+      else if(f.type==='expense'&&$('#material-field'))$('#material-field').style.display='none';
       showSug(id);
     }
     else if (id === 'f-proj') { f.project = v; showSug(id); }
@@ -1154,7 +1213,11 @@
       } catch (error) {if (S.form===f) {f.errors=[error.message];renderErrs();}return;}
       finally {delete f.linking;}
     }
-    var fields = { materialCategory:signed<0?f.materialCategory||'':'', salesAdvance:!!f.salesAdvance && KC.furnitureSale(f.article) && signed>0, contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: KCReports.nameAfter(f.counterparty.trim(),reportSettings.names), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
+    if(f.type==='expense'&&KC.materialArticle(f.article)&&supplierName(raw)&&f.materialLock!=null){
+      const name=supplierName(raw);
+      S.meta.materialLocks['supplier:'+name]={name,contactId,category:f.materialLock,updatedAt:KC.nowISO()};
+    }
+    var fields = { materialCategory:materialValue(f), salesAdvance:!!f.salesAdvance && KC.furnitureSale(f.article) && signed>0, contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: KCReports.nameAfter(f.counterparty.trim(),reportSettings.names), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
     if (f.editId) {
       var rec = byId(f.editId), patch = { contactId:contactId, counterparty: fields.counterparty, article: fields.article, project: fields.project, description: fields.description, planned: fields.planned, autofill: fields.autofill };
       if(fields.materialCategory||rec.materialCategory)patch.materialCategory=fields.materialCategory;
@@ -2962,7 +3025,7 @@
   function backupBase() { return 'kubcrafter-dengi-' + S.mode + '-' + KC.today(); }
   function markBackup() { S.meta.lastBackupAt = KC.nowISO(); addLog('backup', 'Сделана копия (' + S.records.length + ' записей)'); persist(); render(); }
   function doBackupJson() {
-    var obj = KC.backupObject({ records: S.records, log: S.log, decisions: S.decisions, meta: { salesPlans: S.meta.salesPlans, ignoredKeys: S.meta.ignoredKeys, statements: S.meta.statements, projects: S.meta.projects, leads: S.meta.leads, tasks: S.meta.tasks, articles: S.meta.articles }, namespace: S.mode });
+    var obj = KC.backupObject({ records: S.records, log: S.log, decisions: S.decisions, meta: { materialLocks:S.meta.materialLocks, salesPlans: S.meta.salesPlans, ignoredKeys: S.meta.ignoredKeys, statements: S.meta.statements, projects: S.meta.projects, leads: S.meta.leads, tasks: S.meta.tasks, articles: S.meta.articles }, namespace: S.mode });
     var name = backupBase() + '.json', text = JSON.stringify(obj);
     var file = null;
     try { file = new File([text], name, { type: 'application/json' }); } catch (e) {}
@@ -2997,6 +3060,7 @@
       if (err) return toast(err);
       if (!confirm('Заменить текущие данные (' + S.records.length + ' записей) данными из копии (' + o.records.length + ' записей)?')) return;
       S.records = o.records; S.log = o.log || []; S.decisions = o.decisions || [];
+      S.meta.materialLocks=KC.mergeMaterialLocks(o.meta?.materialLocks);
       S.meta.salesPlans = KC.mergeSalesPlans(o.meta && o.meta.salesPlans);
       S.meta.ignoredKeys = (o.meta && o.meta.ignoredKeys) || []; S.meta.statements = (o.meta && o.meta.statements) || []; S.meta.projects = (o.meta && o.meta.projects) || {}; S.meta.leads = (o.meta && o.meta.leads) || {}; S.meta.tasks = (o.meta && o.meta.tasks) || {}; S.meta.articles = (o.meta && o.meta.articles) || []; ensureCatalogNow(true);
       S.records.forEach(function (r) { S.meta.dirty[r.id] = 1; });
@@ -4666,8 +4730,12 @@
     return matches.length===1 ? matches[0] : null;
   }
   function setOperationCounterparty(value) {
-    if (KCContacts.nameKey(S.form.counterparty)!==KCContacts.nameKey(value)) S.form.contactId='';
-    S.form.counterparty=value;
+    if (KCContacts.nameKey(S.form.counterparty)!==KCContacts.nameKey(value)) {
+      S.form.contactId='';
+      S.form.materialLock=undefined;
+      if(S.form.counterparty)S.form.materialCategory='';
+    }
+    S.form.counterparty=value;refreshMaterial();
   }
   function canImportCounterparties() {return S.mode==='prod' && teamOwner() && Remote.ready;}
   var contactImport = null;
@@ -5418,6 +5486,7 @@
     var a = t.getAttribute('data-act');
     if (teamEnabled && a.indexOf('team-') === 0) return teamClick(a, t);
     if (teamEnabled && !Remote.ready && a !== 'signin') return;
+    if(a==='material-lock')return toggleMaterialLock();
     if (a.indexOf('sales-')===0)return salesAction(a,t);
     if (a.indexOf('pay-')===0)return payAction(a,t);
     if (a.indexOf('report-') === 0) return reportAction(a,t);
@@ -5743,7 +5812,7 @@
       var card = S.pcard;
       setTimeout(function () { if (S.pcard === card && card.estimateRefresh) refreshEstimateCard(projectEstimateKey()); }, 180);
     }
-    var id = e.target && e.target.id; if (id && (id === 'f-cp' || id === 'f-art' || id === 'f-proj')) setTimeout(function () { hideSug(id); if (id === 'f-art' && S.form) { var el = $('#f-art'); if (el && document.activeElement !== el) el.value = S.form.article; } }, 150); }
+    var id = e.target && e.target.id; if (id && (id === 'f-cp' || id === 'f-art' || id === 'f-proj')) setTimeout(function () { hideSug(id); if (id === 'f-art' && S.form) { var el = $('#f-art'); if (el && document.activeElement !== el) {el.value = S.form.article; refreshMaterial();} } }, 150); }
   function onFocusIn(e) {
     if (!e.target.closest('#inline-contacts')) $('#inline-contacts')?.remove();
     if (e.target.id!=='f-cp') contactHints(e.target);

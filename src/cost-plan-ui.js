@@ -86,7 +86,7 @@
       return '<div class="plan-row"><b>'+esc(label)+'</b><span>'+(plan==null&&percent?'':fmt(plan))+percent+'</span><span>'+fmt(fact)+'</span><span>'+(diff>0?'+':'')+fmt(diff)+'</span></div>';
     }
     const choices=[['','Автоматически'],...result.rows.filter(r=>!['profit','fixed','unmatched'].includes(r.id)).map(r=>[r.id,r.label]),['unmatched','Оставить на сверку']];
-    const pending=result.assignments.filter(a=>a.id==='unmatched'||a.id==='unspecified').length;
+    const pending=result.assignments.filter(a=>a.id==='unmatched').length;
     return '<div class="plan-comparison"><strong>План и факт · весь проект</strong>'+
       '<div class="plan-row mu"><span>План</span><span>Факт</span><span>Факт − план</span></div>'+
       row('Прямые расходы',c.total,result.total)+

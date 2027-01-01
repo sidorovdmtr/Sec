@@ -4,13 +4,13 @@ const KCCostPlan = (function(){
   const areaLabel=v=>/^(общая |суммарная )?площадь( всех)? листов(ого|ых)?( материал[а-я]*)?( м2| кв м)?$/.test(norm(v));
   const metrics={fixed:'Доля постоянных расходов',profit:'Чистая прибыль',tax:'Налог',drr:'ДРР'};
   const direct={...KC.materialCategories,production:'Производство',design:'Проектирование'};
-  const materialLabels={...KC.materialCategories,unspecified:'Материалы без категории'};
+  const materialLabels=KC.materialCategories;
   function materialGroup(op){
     const explicit=KC.materialKey(op);
     if(explicit)return explicit;
     const inferred=category(op.article);
     if(Object.hasOwn(KC.materialCategories,inferred))return inferred;
-    return /^(закупка |покупка |приобретение )?(листовы[ех] |листовой |строительные )?материал(ы|а|ов)?( |$)|^(лдсп|мдф|дсп)$/.test(norm(op.article))?'unspecified':'';
+    return /^(закупка |покупка |приобретение )?(листовы[ех] |листовой |строительные )?материал(ы|а|ов)?( |$)|^(лдсп|мдф|дсп)$/.test(norm(op.article))?'otherMaterials':'';
   }
   function category(name,description=''){
     const a=norm(name);
@@ -48,7 +48,8 @@ const KCCostPlan = (function(){
       if(!op.amount)continue;
       spent-=op.amount;
       const inferred=category(op.article,op.description);
-      const assigned=d.links?.[op.id];
+      const link=d.links?.[op.id];
+      const assigned=link==='unspecified'?'otherMaterials':link;
       const explicit=KC.materialKey(op);
       const id=explicit?explicit:assigned&&rows.has(assigned)&&assigned!=='profit'&&assigned!=='fixed'?assigned:
         rows.has(inferred)&&!['fixed','profit'].includes(inferred)?inferred:materialGroup(op)||'unmatched';

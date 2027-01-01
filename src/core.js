@@ -121,6 +121,18 @@
     body:'Корпусной материал',front:'Фасад',top:'Столешница',hardware:'Фурнитура',
     supplies:'Расходники',otherMaterials:'Прочие материалы'
   });
+  function materialArticle(article){
+    return /^(?:(?:закупка|покупка|приобретение) )?материал(?:ы|а|ов)?$/.test(normText(article));
+  }
+  function mergeMaterialLocks(...sources){
+    const out={};
+    for(const source of sources)for(const [key,entry] of Object.entries(source||{})){
+      if(!key.startsWith('supplier:')||typeof entry?.name!=='string'||typeof entry.updatedAt!=='string')continue;
+      if(entry.category!==''&&!Object.hasOwn(materialCategories,entry.category))continue;
+      if(!out[key]||entry.updatedAt>out[key].updatedAt)out[key]=entry;
+    }
+    return out;
+  }
   function materialKey(r){
     return r.amount<0&&!isTransfer(r)&&Object.hasOwn(materialCategories,r.materialCategory)?r.materialCategory:'';
   }
@@ -1590,7 +1602,7 @@
     crmManualDue: crmManualDue, crmScheduledDue: crmScheduledDue, contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesPlanAmount: salesPlanAmount, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
-    uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, materialCategories, materialKey, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,
+    uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, materialCategories, materialArticle, mergeMaterialLocks, materialKey, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,
     missingFields: missingFields, unfilledCount: unfilledCount, unpairedTransfers: unpairedTransfers, defaultBankState: defaultBankState,
     balances: balances, matchQuery: matchQuery, filterRecords: filterRecords, groupByDay: groupByDay,
     suggestCounterparties: suggestCounterparties, suggestArticles: suggestArticles, suggestProjects: suggestProjects, suggestArticleFor: suggestArticleFor,
