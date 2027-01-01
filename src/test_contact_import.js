@@ -38,8 +38,28 @@ const fs=require('node:fs');
     const decisions=await page.evaluate(()=>window.decisions());
     assert.equal(decisions.length,23);
     assert.equal(decisions.find(d=>d.name==='Общий контакт').keys.length,2);
+    // Приостановим второй шаг до записи. Проверяем настоящий промежуточный экран.
+    await page.evaluate(()=>{
+      const digest=crypto.subtle.digest.bind(crypto.subtle);
+      let calls=0;
+      crypto.subtle.digest=async(...args)=>{
+        if (++calls===2) await new Promise(resolve=>{window.resumeImport=resolve;});
+        return digest(...args);
+      };
+    });
     await act('confirm').click();
+    await page.waitForFunction(()=>window.resumeImport!==undefined);
+    const panel=page.locator('#contact-import-progress');
+    assert.match(await panel.innerText(),/Обработано 1 из 23/);
+    assert.match(await panel.innerText(),/Создано 1/);
+    assert.equal(await panel.locator('progress').getAttribute('value'),'1');
+    assert.equal(await panel.locator('progress').getAttribute('max'),'23');
+    assert.equal(await act('confirm').count(),0);
+    await page.evaluate(()=>KCApp.render());
+    assert.match(await panel.innerText(),/Обработано 1 из 23/);
+    await page.evaluate(()=>window.resumeImport());
     await page.getByText(/Создано контактов: 23/).waitFor();
+    assert.equal(await panel.count(),0);
     assert.equal(await act('next').count(),0);
     await page.evaluate(()=>window.fixture());
     await act('next').click();

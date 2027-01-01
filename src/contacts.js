@@ -204,7 +204,7 @@
     async function aliases() {
       return fs ? ((await fs.getDocFromServer(aliasesRef)).data()?.links || {}) : read('contact_aliases');
     }
-    async function importCounterparties(decisions,current) {
+    async function importCounterparties(decisions,current,onProgress) {
       const result={created:0,linked:0,failed:0};
       for (const decision of decisions) {
         if (!current()) throw new Error('Импорт остановлен: изменился аккаунт или база.');
@@ -241,6 +241,8 @@
           }
           result[created?'created':'linked']++;
         } catch (_) {result.failed++;}
+        // Firestore может повторить транзакцию. Считаем только её окончательный исход.
+        onProgress?.({...result,total:decisions.length});
       }
       return result;
     }

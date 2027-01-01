@@ -448,3 +448,5 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 #f-advance{width:20px;height:20px;accent-color:var(--acc1);flex-shrink:0}
 #contact-profile{display:grid;gap:14px}
 .contact-form textarea.input,.agent-fields textarea.input{height:auto;min-height:84px;padding:10px;resize:vertical}
+#contact-import-progress{display:grid;gap:12px;padding:16px;font-variant-numeric:tabular-nums}
+#contact-import-progress progress{width:100%;height:14px;accent-color:var(--acc1)}

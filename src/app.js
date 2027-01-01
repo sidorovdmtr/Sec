@@ -4494,6 +4494,7 @@
         groups=groups.concat(KCContacts.counterpartiesPlan(candidates,data[1],{})).sort(function (a,b) {
           return a.rows[0].name.localeCompare(b.rows[0].name,'ru');
         });
+        if (contactPage.importing) throw new Error('Дождитесь завершения импорта контактов.');
         contactImport={purpose:'reports',user:user,mode:mode,page:0,existing:data[1],groups:groups};
         saveReportReview();
       } else if (action==='report-preview') await prepareReportPreview();
@@ -4668,23 +4669,55 @@
     } catch (error) {contactPage.error=error.message;}
     finally {contactPage.importing=false;if (S.view==='contacts') render();}
   }
+  function importProgressHtml(p) {
+    var done=p.created+p.linked+p.failed;
+    var percent=Math.floor(100*done/p.total);
+    var seconds=Math.floor((Date.now()-p.lastStep)/1000);
+    var status=done===p.total?'Обновляем список контактов…':
+      !navigator.onLine?'Нет связи. Проверьте подключение к интернету.':
+      seconds>=15?'Ждём подтверждения текущей записи · '+seconds+' с':'Сохраняем контакты…';
+    return '<div class="row between gap8"><b>Обработано '+done+' из '+p.total+'</b><b>'+percent+'%</b></div>'+
+      '<progress aria-label="Обработано контактов" max="'+p.total+'" value="'+done+'"></progress>'+
+      '<div class="row wrap gap12"><span>Создано '+p.created+'</span><span>Связано '+p.linked+'</span>'+
+      '<span class="'+(p.failed?'neg':'mu')+'">Ошибок '+p.failed+'</span></div>'+
+      '<div class="small mu" role="status">'+status+'</div>';
+  }
+  function updateImportProgress(plan) {
+    if (S.view!=='contacts'||plan!==contactImport) return;
+    var panel=$('#contact-import-progress');
+    if (panel) panel.innerHTML=importProgressHtml(plan.progress);
+  }
   async function confirmContactImport() {
     if (!contactImport || contactPage.importing) return;
-    var plan=contactImport, valid=function () {return Remote.user===plan.user && canImportCounterparties();};
+    var plan=contactImport, timer;
+    var valid=()=>contactImport===plan && Remote.user===plan.user && canImportCounterparties();
     try {
       if (!valid()) throw new Error('Войдите под аккаунтом владельца рабочей базы.');
       if (plan.groups.some(needsContactReview)) return showPendingContacts();
       var decisions=KCContacts.importDecisions(plan.groups);
       if (!decisions.length) throw new Error('В импорте нет выбранных контактов.');
+      plan.progress={total:decisions.length,created:0,linked:0,failed:0,lastStep:Date.now()};
       contactPage.importing=true;contactPage.error='';render();
-      var result=await contactRepo().importCounterparties(decisions,valid);
+      $('#contact-import-progress')?.scrollIntoView({block:'nearest'});
+      timer=setInterval(function () {
+        if (Date.now()-plan.progress.lastStep>=15000 || !navigator.onLine || plan.offline) updateImportProgress(plan);
+        plan.offline=!navigator.onLine;
+      },1000);
+      var result=await contactRepo().importCounterparties(decisions,valid,function (counts) {
+        plan.progress={...counts,lastStep:Date.now()};
+        updateImportProgress(plan);
+      });
       if (!valid()) return;
       contactPage.importReport='Создано контактов: '+result.created+'. Связано с существующими: '+result.linked+'.'+
         (result.failed?' Не перенесено: '+result.failed+'. Можно открыть новую сверку.':'');
-      contactImport=null;
       await loadContacts();
-    } catch (error) {contactPage.error=error.message;}
-    finally {contactPage.importing=false;if (S.view==='contacts') render();}
+      if (contactImport===plan) contactImport=null;
+    } catch (error) {if (contactImport===plan) contactPage.error=error.message;}
+    finally {
+      clearInterval(timer);
+      contactPage.importing=false;
+      if (S.view==='contacts') render();
+    }
   }
   function contactImportTargets(matches,target,id) {
     var unique=new Map(matches.map(function (c) {return [c.id,c];}));
@@ -4984,7 +5017,9 @@
   function viewContacts() {
     var title='<div class="row gap8"><h1 class="h2" style="margin:0">Контакты</h1><button class="iconbtn task-add" data-act="contact-new" aria-label="Новый контакт">'+svg('plus',22)+'</button></div>';
     var error=contactPage.error?'<p class="banner warn" role="alert">'+esc(contactPage.error)+'</p>':'';
-    if (contactImport) return title+error+(contactPage.importing?'<p role="status">Сохраняем импорт…</p>':importReview());
+    if (contactPage.importing && contactImport?.progress) return '<h1 class="h2">Импорт контактов</h1>'+
+      '<section class="glass" id="contact-import-progress">'+importProgressHtml(contactImport.progress)+'</section>';
+    if (contactImport) return title+error+importReview();
     if (contactPage.draft && !contactPicker) {
       var c=contactPage.before;
       if (c) queueMicrotask(()=>showProfile(c));
