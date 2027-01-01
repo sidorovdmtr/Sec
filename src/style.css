@@ -450,3 +450,13 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .contact-form textarea.input,.agent-fields textarea.input{height:auto;min-height:84px;padding:10px;resize:vertical}
 #contact-import-progress{display:grid;gap:12px;padding:16px;font-variant-numeric:tabular-nums}
 #contact-import-progress progress{width:100%;height:14px;accent-color:var(--acc1)}
+.cost-plan,.cost-plan fieldset,.cost-plan label,.cost-lines{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;overflow-wrap:anywhere}
+.cost-plan{padding:14px}.cost-plan fieldset{margin:0;padding:0;border:none}
+.cost-plan .input{min-width:0}.cost-plan label{font-size:13px;gap:4px}
+.cost-plan summary{cursor:pointer;padding:7px 0;font-weight:600}
+.cost-plan label.row{display:flex;align-items:center}
+.cost-grid,.cost-line{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.cost-line{border-top:1px solid var(--div);padding-top:8px;align-items:center;grid-template-columns:28px 1fr 1fr}
+.cost-line [data-line=name]{grid-column:span 2}.cost-line [data-line=value]{grid-column:span 2}
+.cost-scroll,.cost-lines{overflow:auto;max-height:42vh}.cost-scroll td{padding:6px;border:1px solid var(--div);white-space:pre}
+.cost-plan .input{padding:0 7px}.cost-plan .num{flex-shrink:0}

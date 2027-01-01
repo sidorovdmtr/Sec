@@ -245,6 +245,27 @@ service cloud.firestore {
         && request.resource.data.years is map
         && (!('reviewed' in request.resource.data) || request.resource.data.reviewed is map);
 
+      match /cost_plans/{project} {
+        function canPlan() { return mode in ['test','prod'] && owner(); }
+        function validPlan() {
+          let data = request.resource.data;
+          return data.keys().hasOnly(['project','version','revision','at','payload'])
+            && data.project is string && data.project.size() > 0
+            && data.version == 1 && data.revision is int && data.at is string
+            && data.payload is string && data.payload.size() <= 850000;
+        }
+        allow get: if canPlan();
+        allow create: if canPlan() && validPlan() && request.resource.data.revision == 1;
+        allow update: if canPlan() && validPlan()
+          && request.resource.data.project == resource.data.project
+          && request.resource.data.revision == resource.data.revision + 1;
+        match /versions/{revision} {
+          allow get, list: if canPlan();
+          allow create: if canPlan() && request.resource.data ==
+            get(/databases/$(database)/documents/kubcrafter_report_settings/$(mode)/cost_plans/$(project)).data;
+        }
+      }
+
       match /journal/{id} {
         allow get, list: if mode in ['test','prod'] && owner();
         allow create: if mode in ['test','prod'] && owner()

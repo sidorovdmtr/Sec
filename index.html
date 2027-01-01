@@ -466,6 +466,16 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .contact-form textarea.input,.agent-fields textarea.input{height:auto;min-height:84px;padding:10px;resize:vertical}
 #contact-import-progress{display:grid;gap:12px;padding:16px;font-variant-numeric:tabular-nums}
 #contact-import-progress progress{width:100%;height:14px;accent-color:var(--acc1)}
+.cost-plan,.cost-plan fieldset,.cost-plan label,.cost-lines{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;overflow-wrap:anywhere}
+.cost-plan{padding:14px}.cost-plan fieldset{margin:0;padding:0;border:none}
+.cost-plan .input{min-width:0}.cost-plan label{font-size:13px;gap:4px}
+.cost-plan summary{cursor:pointer;padding:7px 0;font-weight:600}
+.cost-plan label.row{display:flex;align-items:center}
+.cost-grid,.cost-line{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.cost-line{border-top:1px solid var(--div);padding-top:8px;align-items:center;grid-template-columns:28px 1fr 1fr}
+.cost-line [data-line=name]{grid-column:span 2}.cost-line [data-line=value]{grid-column:span 2}
+.cost-scroll,.cost-lines{overflow:auto;max-height:42vh}.cost-scroll td{padding:6px;border:1px solid var(--div);white-space:pre}
+.cost-plan .input{padding:0 7px}.cost-plan .num{flex-shrink:0}
 
 </style>
 </head>
@@ -2071,6 +2081,106 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
+// План в копейках. Прогноз не создаёт операции и не изменяет закупочную смету.
+const KCCostPlan = (function(){
+  const norm=v=>String(v??'').toLowerCase().replace(/ё/g,'е').replace(/²/g,'2').replace(/[^а-яa-z0-9]+/g,' ').trim();
+  const areaLabel=v=>/^(общая |суммарная )?площадь( всех)? листов(ого|ых)?( материал[а-я]*)?( м2| кв м)?$/.test(norm(v));
+  function locate(rows){
+    let best={header:0,article:0,amount:1,area:-1,score:0};
+    rows.slice(0,40).forEach((row,header)=>{
+      const cells=row.map(norm);
+      const article=cells.findIndex(v=>/^(статья|статья затрат|статья расходов|статьи расходов|категория|вид расходов|вид затрат|наименование|расходы|затраты)$/.test(v));
+      const amount=cells.findIndex(v=>/^(плановая |общая )?(сумма|стоимость|итого|план|затраты|всего)( по статье| расходов| затрат)?( руб| р| рублей)?$/.test(v));
+      const score=Number(article>=0)+Number(amount>=0&&amount!==article);
+      if(score>best.score) best={header,article:article<0?0:article,amount:amount<0?1:amount,area:row.findIndex(areaLabel),score};
+    });
+    return best;
+  }
+  function workbook(X,file,bytes){
+    if (!X) throw Error('Модуль Excel не загрузился. Проверьте соединение и обновите приложение.');
+    if(bytes.byteLength>8*1024*1024) throw Error('Файл больше 8 МБ. Выгрузите таблицы без изображений.');
+    const book=X.read(bytes,{type:'array',cellNF:true,cellHTML:false,bookVBA:false,sheetRows:2001});
+    let cells=0;
+    const sheets=[];
+    for(const name of book.SheetNames){
+      const ws=book.Sheets[name];
+      if(!ws?.['!ref'])continue;
+      const range=X.utils.decode_range(ws['!fullref']||ws['!ref']);
+      const width=range.e.c-range.s.c+1,height=range.e.r-range.s.r+1;
+      cells+=width*height;
+      if(width>80||height>2000||cells>50000)throw Error('Слишком большая таблица. До 2 000 строк и 80 столбцов на лист, всего до 50 000 ячеек.');
+      const rows=Array.from({length:height},(_,i)=>Array.from({length:width},(_,j)=>{
+        const cell=ws[X.utils.encode_cell({r:i+range.s.r,c:j+range.s.c})];
+        if(!cell)return '';
+        if(cell.t==='e'||(cell.f&&cell.v==null))return '⚠ Нет значения';
+        return typeof cell.v==='number'&&!X.SSF.is_date(cell.z||'')?cell.v:String(cell.w??cell.v??'');
+      }));
+      sheets.push({name,rows,offset:range.s.r});
+    }
+    if(!sheets.length)throw Error('В файле нет заполненных листов.');
+    const index=Math.max(0,sheets.findIndex(s=>locate(s.rows).score===2));
+    return {file,sheets,index};
+  }
+  function mapSheet(d,reset=true){
+    const sheet=d.sheets[d.index],rows=sheet.rows;
+    if(reset)Object.assign(d,locate(rows));
+    const description=rows[d.header].findIndex(x=>/^(описание|комментарий|назначение|примечание)$/.test(norm(x)));
+    d.lines=[];d.areaText='';
+    for(const [i,row] of rows.entries()){
+      const pos=row.findIndex(areaLabel);
+      if(pos>=0&&i!==d.header){
+        const value=row.slice(pos+1).find(x=>x!=='');
+        if(value!=null)d.areaText=String(value);
+        continue;
+      }
+      if(i<=d.header)continue;
+      const name=String(row[d.article]??'').trim(),value=String(row[d.amount]??'').trim();
+      const area=d.area<0?'':String(row[d.area]??'').trim();
+      if(!name&&!value&&!area)continue;
+      const total=/^(итог|всего|подытог|общая стоимость|сумма договора|прибыль|наценка|рентабельность|цена продажи)/.test(norm(name));
+      const designLabel=/^(проект|проектирование|проектировщик|услуги проектировщика)( |$)/;
+      const designer=designLabel.test(norm(name))||
+        (/^услуги подрядчик(а|ов)$/.test(norm(name))&&designLabel.test(norm(row[description])));
+      d.lines.push({row:i+sheet.offset+1,name,value,area,kind:total?'skip':designer?'design':'cost'});
+    }
+    d.included=false;
+  }
+  function calculate(d,contract,parse){
+    const errors=[],items=[],file=!!d.file;
+    let sum=0,explicit=null,area=0,hasArea=false;
+    if(file && (d.article===d.amount||[d.article,d.amount].includes(d.area)))errors.push('Выберите разные столбцы.');
+    const names=new Map();
+    for(const l of d.lines){
+      if(l.kind==='skip')continue;
+      const amount=parse(l.value);
+      if(!l.name.trim()||!Number.isSafeInteger(amount)||amount<0){
+        errors.push('Строка '+l.row+' — укажите статью и сумму или исключите строку.');continue;
+      }
+      if(l.kind==='design')explicit=(explicit??0)+amount;
+      sum+=amount;
+      names.set(l.name.trim(),(names.get(l.name.trim())||0)+amount);
+      if(!d.areaText.trim()&&l.area.trim()){
+        const n=Number(l.area.trim().replace(',','.'));
+        if(!Number.isFinite(n)||n<0)errors.push('Строка '+l.row+' — проверьте площадь.');
+        else {area+=n;hasArea=true;}
+      }
+    }
+    if(d.areaText.trim()){area=Number(d.areaText.trim().replace(',','.'));hasArea=true;}
+    if(hasArea&&(!Number.isFinite(area)||area<0||area>1000000))errors.push('Проверьте площадь листового материала.');
+    const byArea=hasArea?Math.round(area*50000):null;
+    const design=explicit??byArea??({kitchen:2500000,wardrobe:1500000}[d.type]??null);
+    if(file&&!names.size)errors.push('Выберите лист со статьями и суммами.');
+    if(!file&&contract)sum=Math.round(contract/2);
+    const add=file&&explicit===null&&!d.included;
+    if(add&&design!=null){sum+=design;names.set('Проектирование',(names.get('Проектирование')||0)+design);}
+    if(!Number.isSafeInteger(sum))errors.push('Проверьте итоговую сумму.');
+    if(!file&&sum&&design>sum)errors.push('Проектирование превышает норматив прямых расходов. Проверьте договор.');
+    for(const [article,amount] of names)items.push({article,amount});
+    return {total:errors.length||(!file&&!contract)?null:sum,items,design,byArea,explicit,area:hasArea?area:null,errors,add};
+  }
+  return {workbook,mapSheet,calculate};
+})();
+
 // Атрибуция по календарным событиям. Бюджет — аналитика, не дополнительное списание.
 const Channels=(()=>{
   const clean=v=>String(v||'').trim().replace(/\s+/g,' ');
@@ -4264,6 +4374,172 @@ const Management = (function(){
       toast(error instanceof Error ? error.message : 'Не удалось сохранить фото в справочнике.');
     }).finally(function () { URL.revokeObjectURL(url); });
   }
+    function planRepository(name){
+    const mode=S.mode, user=Remote.user, key='kc.'+mode+'.costPlan.'+encodeURIComponent(name);
+    const fs=CFG.firebase&&Remote.fs;
+    const ref=fs&&fs.doc(reportRef(),'cost_plans',encodeURIComponent(name));
+    function check(){
+      if(mode!==S.mode||user!==Remote.user||!canUseReports())throw Error('Для расчёта требуется доступ владельца.');
+    }
+    function unpack(doc){
+      if(!doc)return null;
+      if(doc.project!==name||doc.version!==1)throw Error('Проверьте версию и проект расчёта.');
+      return {...JSON.parse(doc.payload),revision:doc.revision,at:doc.at};
+    }
+    async function read(){
+      check();
+      const doc=fs?(await fs.getDocFromServer(ref)).data():jparse(lsGet(key),null);
+      check();return unpack(doc);
+    }
+    async function write(plan,revision){
+      check();
+      const payload=JSON.stringify(plan);
+      if(new TextEncoder().encode(payload).length>850000)throw Error('Данные превышают 850 КБ. Уберите лишние листы.');
+      const doc={version:1,project:name,revision:revision+1,at:KC.nowISO(),payload};
+      function verify(old){
+        if((old?.revision||0)!==revision)throw Error('Расчёт уже изменён. Откройте карточку заново.');
+      }
+      if(fs){
+        await fs.runTransaction(Remote.db,async tx=>{
+          const old=(await tx.get(ref)).data();check();verify(old);
+          if(old)tx.set(fs.doc(ref,'versions',String(old.revision)),old);
+          tx.set(ref,doc);
+        });
+      }else{
+        const old=jparse(lsGet(key),null);verify(old);
+        if((old&&!lsSet(key+'.v'+revision,JSON.stringify(old)))||!lsSet(key,JSON.stringify(doc)))throw Error('Не хватает места для расчёта.');
+      }
+      check();return unpack(doc);
+    }
+    return {read,write};
+  }
+  function blankCost(type=''){return {type,file:'',lines:[],areaText:'',included:false};}
+  function planError(e){
+    return e.code==='permission-denied'?'Нет доступа к плановым расчётам. Проверьте права владельца и правила Firestore.':e.message;
+  }
+  async function openCost(p){
+    const state=p.cost={busy:true,scope:agentScope()};
+    try{
+      state.repo=planRepository(p.project);
+      state.saved=await state.repo.read();
+      state.draft=structuredClone(state.saved||blankCost());
+    }catch(e){state.error=planError(e);}
+    finally{state.busy=false;if(S.pcard===p&&p.step==='cost')renderPCard();}
+  }
+  async function uploadCost(file){
+    const p=S.pcard,s=p?.cost;
+    if(!s?.draft||s.busy||!canUseReports()||p.fromTrash)return;
+    s.busy=true;s.error='';renderPCard();
+    try{
+      if(!/\.xlsx?$/i.test(file.name)||file.size>8388608)throw Error('Выберите Excel .xlsx или .xls до 8 МБ.');
+      const data=KCCostPlan.workbook(window.XLSX,file.name,await file.arrayBuffer());
+      const next={...blankCost(s.draft.type),...data};
+      KCCostPlan.mapSheet(next);
+      s.draft=next;s.dirty=true;
+    }catch(e){s.error='Загрузка не выполнена. '+planError(e);}
+    finally{s.busy=false;if(S.pcard===p&&p.step==='cost')renderPCard();}
+  }
+  function planNumbers(d){
+    return KCCostPlan.calculate(d,projectPaymentData(pkey()).total,KC.parseMoney);
+  }
+  function costSummary(d){
+    const c=planNumbers(d),contract=projectPaymentData(pkey()),fmt=n=>n==null?'—':money(n);
+    const notices=[...c.errors];
+    if(!d.file&&!contract.total)notices.push('Для расчёта 50% укажите сумму договора.');
+    if(!d.file&&contract.total&&!contract.entered)notices.push('Сумма договора оценена по поступлениям. Проверьте полную цену.');
+    if(c.design===null)notices.push('Для оплаты проектировщика укажите площадь или выберите тип изделия.');
+    if(c.byArea!==null&&c.explicit!==null&&c.byArea!==c.explicit)notices.push('В файле другая сумма проектирования. В итог вошла сумма строки Excel. Проверьте её перед сохранением.');
+    return '<div class="tiny mu">'+(d.file?'По данным Excel':'Норматив · 50% договора')+'</div>'+
+      frow('Прямые расходы',fmt(c.total),'',true)+
+      (contract.total&&c.total!=null?frow('Доля договора',(c.total/contract.total*100).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%'):'')+
+      (c.area!=null&&Number.isFinite(c.area)?frow(c.area.toLocaleString('ru-RU')+' м² × 500 ₽',fmt(c.byArea)):'')+
+      frow('Проектировщик',fmt(c.design))+
+      '<div class="small mu">'+(c.explicit!==null?'Учтён в строках Excel.':!d.file?'Входит в 50% прямых расходов.':d.included?'Уже входит в суммы файла.':c.design!=null?'Добавлен к статьям файла один раз.':'Сумма проектирования пока не определена.')+'</div>'+
+      notices.slice(0,4).map(n=>'<p class="small warn">'+esc(n)+'</p>').join('')+
+      (c.items.length&&!c.errors.length?'<details><summary>По статьям · '+c.items.length+'</summary>'+c.items.map(r=>frow(esc(r.article),fmt(r.amount))).join('')+'</details>':'');
+  }
+  function costSelect(key,label,values,selected){
+    return '<label>'+label+'<select class="input" data-cost="'+key+'">'+reportOptions(values,selected)+'</select></label>';
+  }
+  function costTable(d){
+    const sheet=d.sheets[d.index],rows=sheet.rows,head=rows[d.header];
+    const cols=head.map((v,i)=>[i,(i+1)+' · '+String(v||'Без названия').slice(0,60)]);
+    return '<b>'+esc(d.file)+'</b>'+
+      costSelect('index','Лист расходов',d.sheets.map((v,i)=>[i,v.name]),d.index)+
+      '<details class="cost-raw"><summary>Все данные Excel · '+d.sheets.length+' л.</summary>'+d.sheets.map((sh,i)=>
+        '<details data-cost-sheet="'+i+'"><summary>'+esc(sh.name)+' · '+sh.rows.length+' строк</summary><div class="cost-scroll"></div></details>').join('')+'</details>'+
+      '<details '+(d.score<2?'open':'')+'><summary>Настроить столбцы</summary><div class="cost-grid">'+
+      costSelect('header','Строка заголовков',rows.map((r,i)=>[i,i+sheet.offset+1]),d.header)+
+      costSelect('article','Статья',cols,d.article)+costSelect('amount','Сумма, ₽',cols,d.amount)+
+      costSelect('area','Площадь по строкам',[[ -1,'Нет столбца'],...cols],d.area)+'</div></details>'+
+      '<p class="small mu">В итог входят только отмеченные расходы выбранного листа. Проверьте итоги, подытоги и проектирование. Смена листа или столбцов заново заполнит строки.</p>'+
+      '<details open><summary>Строки расчёта · '+d.lines.length+'</summary><div class="cost-lines">'+d.lines.map((l,i)=>
+        '<div class="cost-line" data-cost-index="'+i+'"><small>№ '+l.row+'</small>'+
+        '<input class="input" data-line="name" aria-label="Статья" value="'+esc(l.name)+'">'+
+        '<input class="input" data-line="value" aria-label="Сумма в рублях" inputmode="decimal" value="'+esc(l.value)+'">'+
+        '<select class="input" data-line="kind" aria-label="Назначение строки">'+reportOptions([['cost','Расход'],['design','Проектирование'],['skip','Не учитывать']],l.kind)+'</select></div>').join('')+'</div></details>'+
+      '<label class="row gap8"><input type="checkbox" data-cost="included" '+(d.included?'checked':'')+'>Проектирование уже входит в другие строки</label>';
+  }
+  function costView(p,readOnly){
+    const s=p.cost;
+    if(!canUseReports()||!s||s.scope!==agentScope())return '<p>Нет доступа к расчёту.</p>';
+    if(s.busy)return '<p role="status">Обрабатываем расчёт…</p>';
+    const d=s.draft, error=s.error?'<div role="alert" class="banner warn">'+esc(s.error)+'</div>':'';
+    if(!d)return error+'<button class="btn" data-act="pc-cost-reload">Повторить загрузку</button>';
+    return '<section class="cost-plan glass"><div class="row between wrap gap8"><b>Плановый расчёт</b><small class="pill">'+(s.dirty?'Предпросмотр':s.saved?'Сохранено · v'+s.saved.revision:'Норматив')+'</small></div>'+error+
+      '<div id="cost-summary">'+costSummary(d)+'</div>'+
+      (!readOnly?'<label class="estimate-upload">Загрузить расчёт Excel<input id="cost-file" type="file" accept=".xlsx,.xls"></label>':'')+
+      '<fieldset '+(readOnly?'disabled':'')+'>'+(d.file?costTable(d):'')+
+      '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','Не выбран'],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽']],d.type)+
+      '<label>Листовой материал, м²<input class="input" data-cost="areaText" placeholder="По строкам или вручную" inputmode="decimal" value="'+esc(d.areaText)+'"></label></div></fieldset>'+
+      (!readOnly?'<div class="row wrap gap8"><button class="btn main" data-act="pc-cost-save" '+(!s.dirty||planNumbers(d).errors.length?'disabled':'')+'>Сохранить расчёт</button>'+
+      '<button class="btn" data-act="pc-cost-cancel" '+(s.dirty?'':'hidden')+'>Отменить правки</button>'+
+      (d.file?'<button class="btn" data-act="pc-cost-reset">К нормативам</button>':'')+'</div>':'')+'</section>';
+  }
+  function editCost(t){
+    const s=S.pcard?.cost,d=s?.draft;
+    if(!d||s.busy||!canUseReports()||S.pcard.fromTrash)return;
+    const key=t.dataset.cost;
+    if(t.dataset.line)d.lines[+t.closest('[data-cost-index]').dataset.costIndex][t.dataset.line]=t.value;
+    else if(['index','header','article','amount','area'].includes(key)){
+      d[key]=Number(t.value);KCCostPlan.mapSheet(d,key==='index');
+      s.dirty=true;s.error='';renderPCard();
+      if(key!=='index')$('[data-cost="header"]').closest('details').open=true;
+      return;
+    }else d[key]=key==='included'?t.checked:t.value;
+    s.dirty=true;s.error='';
+    $('#cost-summary').innerHTML=costSummary(d);
+    $('[data-act="pc-cost-cancel"]').hidden=false;
+    $('.cost-plan .pill').textContent='Предпросмотр';
+    $('[data-act="pc-cost-save"]').disabled=!!planNumbers(d).errors.length;
+  }
+  async function costAction(a,p){
+    const s=p.cost;
+    if(!s||s.busy||!canUseReports()||p.fromTrash||s.scope!==agentScope())return;
+    if(a==='pc-cost-reload')return openCost(p);
+    if(a==='pc-cost-reset'){s.draft=blankCost(s.draft.type);s.dirty=true;}
+    if(a==='pc-cost-cancel'){s.draft=structuredClone(s.saved||blankCost());s.dirty=false;}
+    s.error='';
+    if(a==='pc-cost-save'&&s.dirty){
+      const summary=planNumbers(s.draft);
+      if(summary.errors.length)return;
+      s.busy=true;renderPCard();
+      try{
+        const {revision,at,...values}=s.draft;
+        s.saved=await s.repo.write({...values,summary},s.saved?.revision||0);
+        s.draft=structuredClone(s.saved);s.dirty=false;
+      }catch(e){s.error=planError(e);}
+      finally{s.busy=false;}
+    }
+    if(S.pcard===p)renderPCard();
+  }
+  document.addEventListener('toggle',function(e){
+    const el=e.target;
+    if(!el.isConnected||!el.open||!el.hasAttribute('data-cost-sheet')||!canUseReports())return;
+    const sh=S.pcard.cost.draft.sheets[+el.dataset.costSheet];
+    el.querySelector('div').innerHTML='<table>'+sh.rows.map((r,i)=>'<tr><th>'+(sh.offset+i+1)+'</th>'+r.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</table>';
+  },true);
+
   function estimateToolbar(estimate, readOnly) {
     var syncMessage = CFG.firebase && (!Remote.ready ? 'Войдите в Google в настройках, чтобы открыть общую смету.' :
       estimateWatch && estimateWatch.error ? 'Не удалось открыть общую смету. Проверьте доступ к базе.' :
@@ -4274,8 +4550,10 @@ const Management = (function(){
       return '<button type="button" class="chip' + (active ? ' on' : '') + '" aria-pressed="' + active + '" data-act="pc-estimate-tab" data-v="' + step + '">' + label + '</button>';
     }
     var tabs = '<div class="row gap8 wrap" role="group" aria-label="Разделы карточки">' + tab('view', 'Карточка') +
+      (canUseReports()?tab('cost','Плановый расчёт'):'')+
       (!readOnly || (estimate && estimate.items.length) ? tab('estimate', estimate && estimate.items.length ? 'Смета · ' + estimate.items.length : 'Смета') : '') +
       tab('shipment', 'Отгрузка') + '</div>';
+    if(S.pcard.step==='cost')return tabs;
     var upload = readOnly || syncMessage || S.pcard.step === 'shipment' || (estimate && estimate.invoiceDraft && estimate.invoiceDraft.busy) ? '' : '<label class="estimate-upload"><span>' + (estimate && estimate.name ? 'Заменить смету Excel' : 'Загрузить смету Excel') + '</span><input id="project-estimate-file" type="file" accept=".xlsx,.xls"></label>';
     return tabs || upload || syncMessage ? '<div class="project-estimate-toolbar row between wrap gap8">' + tabs + upload +
       (syncMessage ? '<span class="small mu" role="status">' + esc(syncMessage) + '</span>' : '') + '</div>' : '';
@@ -4857,12 +5135,13 @@ const Management = (function(){
     var key = pkey(), title = key || 'Без проекта', pm = S.meta.projects[key], done = pm && pm.status === 'done';
     syncEstimateWatch(key ? projectEstimateKey() : null);
     var estimate = key && projectEstimates.get(projectEstimateKey()), estimateOpen = key && p.step === 'estimate';
+    var costOpen=key && p.step==='cost';
     var shipmentOpen = key && p.step === 'shipment';
     var estimateReadOnly = inTrash || !!(CFG.firebase && (!Remote.ready || !S.online || !estimateWatch || estimateWatch.error || !estimateWatch.loaded));
-    var body = shipmentOpen ? shipmentView(estimate, estimateReadOnly) : estimateOpen ? estimateView(estimate || emptyEstimate(), estimateReadOnly) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
+    var body = costOpen ? costView(p,inTrash) : shipmentOpen ? shipmentView(estimate, estimateReadOnly) : estimateOpen ? estimateView(estimate || emptyEstimate(), estimateReadOnly) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
     var overview = !estimateOpen && !shipmentOpen && (inTrash || p.step === 'view');
-    var toolbar = key && (overview || estimateOpen || shipmentOpen) ? estimateToolbar(estimate, inTrash) : '';
+    var toolbar = key && (overview || estimateOpen || shipmentOpen || costOpen) ? estimateToolbar(estimate, inTrash) : '';
     var search = $('#estimate-search', host), searchFocused = search && search === document.activeElement;
     var openMenus = Array.from(host.querySelectorAll('.estimate-stage-menu[open], .estimate-history[open]'), function (menu) {
       return [menu.closest('.estimate-item').getAttribute('data-estimate-index'), menu.classList.contains('estimate-stage-menu') ? '.estimate-stage-menu' : '.estimate-history'];
@@ -4892,9 +5171,15 @@ const Management = (function(){
     if (p?.contactDirty && ['pc-close','pc-ops','pc-settings','pc-estimate-tab','pc-crm-next','pc-crm-prev'].includes(a) && !await finishPerson(p,false)) {
       if (a!=='pc-close'||p.linking||p!==S.pcard||!confirm('Контакт не привязан. Закрыть проект без привязки?')) return;
     }
+    if (a.startsWith('pc-cost-'))return costAction(a,p);
+    if (a==='pc-close' && p?.cost?.dirty && !confirm('Закрыть проект без сохранения изменений расчёта?')) return;
     if (a === 'pc-estimate-export') return exportProjectEstimate();
     if (a === 'pc-estimate-copy') return copyEstimateOrder(t.getAttribute('data-supplier'));
-    if (a === 'pc-estimate-tab') { cfFlush(); p.step = t.getAttribute('data-v'); return renderPCard(); }
+    if (a === 'pc-estimate-tab') { cfFlush(); p.step = t.getAttribute('data-v');
+      if(p.step==='cost' && !p.cost && canUseReports())openCost(p);
+      renderPCard();
+      $('#pcard .sheet').scrollTop=0;return;
+     }
     if (a === 'pc-restore') return setProjectTrash(key, false);
     if (a !== 'pc-close' && KC.projectInTrash(S.meta.projects[key])) return;
     if (a === 'pc-shipping-toggle' && key) {
@@ -8303,6 +8588,7 @@ const Management = (function(){
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    if(e.target.matches('input:not([type=checkbox])[data-cost],input[data-line]'))return editCost(e.target);
     if (e.target.id==='agent-response' && $('[data-profile-part]')) {
       var parsed=KCContacts.parseProfile(e.target.value);
       if (parsed) {
@@ -8438,6 +8724,8 @@ const Management = (function(){
     if (S.form) onFormInput(e);
   }
   function onChange(e) {
+    if(e.target.id==='cost-file'){const file=e.target.files[0];if(file)uploadCost(file);return;}
+    if(e.target.matches('select[data-cost],select[data-line],input[type=checkbox][data-cost]'))return editCost(e.target);
     if(e.target.id==='sales-year'||e.target.id==='sales-month'){
       salesPeriod=$('#sales-year').value+'-'+$('#sales-month').value;
       salesEdit=null;return render();

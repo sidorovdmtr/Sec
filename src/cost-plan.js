@@ -1,0 +1,99 @@
+// План в копейках. Прогноз не создаёт операции и не изменяет закупочную смету.
+const KCCostPlan = (function(){
+  const norm=v=>String(v??'').toLowerCase().replace(/ё/g,'е').replace(/²/g,'2').replace(/[^а-яa-z0-9]+/g,' ').trim();
+  const areaLabel=v=>/^(общая |суммарная )?площадь( всех)? листов(ого|ых)?( материал[а-я]*)?( м2| кв м)?$/.test(norm(v));
+  function locate(rows){
+    let best={header:0,article:0,amount:1,area:-1,score:0};
+    rows.slice(0,40).forEach((row,header)=>{
+      const cells=row.map(norm);
+      const article=cells.findIndex(v=>/^(статья|статья затрат|статья расходов|статьи расходов|категория|вид расходов|вид затрат|наименование|расходы|затраты)$/.test(v));
+      const amount=cells.findIndex(v=>/^(плановая |общая )?(сумма|стоимость|итого|план|затраты|всего)( по статье| расходов| затрат)?( руб| р| рублей)?$/.test(v));
+      const score=Number(article>=0)+Number(amount>=0&&amount!==article);
+      if(score>best.score) best={header,article:article<0?0:article,amount:amount<0?1:amount,area:row.findIndex(areaLabel),score};
+    });
+    return best;
+  }
+  function workbook(X,file,bytes){
+    if (!X) throw Error('Модуль Excel не загрузился. Проверьте соединение и обновите приложение.');
+    if(bytes.byteLength>8*1024*1024) throw Error('Файл больше 8 МБ. Выгрузите таблицы без изображений.');
+    const book=X.read(bytes,{type:'array',cellNF:true,cellHTML:false,bookVBA:false,sheetRows:2001});
+    let cells=0;
+    const sheets=[];
+    for(const name of book.SheetNames){
+      const ws=book.Sheets[name];
+      if(!ws?.['!ref'])continue;
+      const range=X.utils.decode_range(ws['!fullref']||ws['!ref']);
+      const width=range.e.c-range.s.c+1,height=range.e.r-range.s.r+1;
+      cells+=width*height;
+      if(width>80||height>2000||cells>50000)throw Error('Слишком большая таблица. До 2 000 строк и 80 столбцов на лист, всего до 50 000 ячеек.');
+      const rows=Array.from({length:height},(_,i)=>Array.from({length:width},(_,j)=>{
+        const cell=ws[X.utils.encode_cell({r:i+range.s.r,c:j+range.s.c})];
+        if(!cell)return '';
+        if(cell.t==='e'||(cell.f&&cell.v==null))return '⚠ Нет значения';
+        return typeof cell.v==='number'&&!X.SSF.is_date(cell.z||'')?cell.v:String(cell.w??cell.v??'');
+      }));
+      sheets.push({name,rows,offset:range.s.r});
+    }
+    if(!sheets.length)throw Error('В файле нет заполненных листов.');
+    const index=Math.max(0,sheets.findIndex(s=>locate(s.rows).score===2));
+    return {file,sheets,index};
+  }
+  function mapSheet(d,reset=true){
+    const sheet=d.sheets[d.index],rows=sheet.rows;
+    if(reset)Object.assign(d,locate(rows));
+    const description=rows[d.header].findIndex(x=>/^(описание|комментарий|назначение|примечание)$/.test(norm(x)));
+    d.lines=[];d.areaText='';
+    for(const [i,row] of rows.entries()){
+      const pos=row.findIndex(areaLabel);
+      if(pos>=0&&i!==d.header){
+        const value=row.slice(pos+1).find(x=>x!=='');
+        if(value!=null)d.areaText=String(value);
+        continue;
+      }
+      if(i<=d.header)continue;
+      const name=String(row[d.article]??'').trim(),value=String(row[d.amount]??'').trim();
+      const area=d.area<0?'':String(row[d.area]??'').trim();
+      if(!name&&!value&&!area)continue;
+      const total=/^(итог|всего|подытог|общая стоимость|сумма договора|прибыль|наценка|рентабельность|цена продажи)/.test(norm(name));
+      const designLabel=/^(проект|проектирование|проектировщик|услуги проектировщика)( |$)/;
+      const designer=designLabel.test(norm(name))||
+        (/^услуги подрядчик(а|ов)$/.test(norm(name))&&designLabel.test(norm(row[description])));
+      d.lines.push({row:i+sheet.offset+1,name,value,area,kind:total?'skip':designer?'design':'cost'});
+    }
+    d.included=false;
+  }
+  function calculate(d,contract,parse){
+    const errors=[],items=[],file=!!d.file;
+    let sum=0,explicit=null,area=0,hasArea=false;
+    if(file && (d.article===d.amount||[d.article,d.amount].includes(d.area)))errors.push('Выберите разные столбцы.');
+    const names=new Map();
+    for(const l of d.lines){
+      if(l.kind==='skip')continue;
+      const amount=parse(l.value);
+      if(!l.name.trim()||!Number.isSafeInteger(amount)||amount<0){
+        errors.push('Строка '+l.row+' — укажите статью и сумму или исключите строку.');continue;
+      }
+      if(l.kind==='design')explicit=(explicit??0)+amount;
+      sum+=amount;
+      names.set(l.name.trim(),(names.get(l.name.trim())||0)+amount);
+      if(!d.areaText.trim()&&l.area.trim()){
+        const n=Number(l.area.trim().replace(',','.'));
+        if(!Number.isFinite(n)||n<0)errors.push('Строка '+l.row+' — проверьте площадь.');
+        else {area+=n;hasArea=true;}
+      }
+    }
+    if(d.areaText.trim()){area=Number(d.areaText.trim().replace(',','.'));hasArea=true;}
+    if(hasArea&&(!Number.isFinite(area)||area<0||area>1000000))errors.push('Проверьте площадь листового материала.');
+    const byArea=hasArea?Math.round(area*50000):null;
+    const design=explicit??byArea??({kitchen:2500000,wardrobe:1500000}[d.type]??null);
+    if(file&&!names.size)errors.push('Выберите лист со статьями и суммами.');
+    if(!file&&contract)sum=Math.round(contract/2);
+    const add=file&&explicit===null&&!d.included;
+    if(add&&design!=null){sum+=design;names.set('Проектирование',(names.get('Проектирование')||0)+design);}
+    if(!Number.isSafeInteger(sum))errors.push('Проверьте итоговую сумму.');
+    if(!file&&sum&&design>sum)errors.push('Проектирование превышает норматив прямых расходов. Проверьте договор.');
+    for(const [article,amount] of names)items.push({article,amount});
+    return {total:errors.length||(!file&&!contract)?null:sum,items,design,byArea,explicit,area:hasArea?area:null,errors,add};
+  }
+  return {workbook,mapSheet,calculate};
+})();

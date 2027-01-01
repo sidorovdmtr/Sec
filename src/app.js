@@ -2033,6 +2033,7 @@
       toast(error instanceof Error ? error.message : 'Не удалось сохранить фото в справочнике.');
     }).finally(function () { URL.revokeObjectURL(url); });
   }
+  /* COST_PLAN */
   function estimateToolbar(estimate, readOnly) {
     var syncMessage = CFG.firebase && (!Remote.ready ? 'Войдите в Google в настройках, чтобы открыть общую смету.' :
       estimateWatch && estimateWatch.error ? 'Не удалось открыть общую смету. Проверьте доступ к базе.' :
@@ -2043,8 +2044,10 @@
       return '<button type="button" class="chip' + (active ? ' on' : '') + '" aria-pressed="' + active + '" data-act="pc-estimate-tab" data-v="' + step + '">' + label + '</button>';
     }
     var tabs = '<div class="row gap8 wrap" role="group" aria-label="Разделы карточки">' + tab('view', 'Карточка') +
+      (canUseReports()?tab('cost','Плановый расчёт'):'')+
       (!readOnly || (estimate && estimate.items.length) ? tab('estimate', estimate && estimate.items.length ? 'Смета · ' + estimate.items.length : 'Смета') : '') +
       tab('shipment', 'Отгрузка') + '</div>';
+    if(S.pcard.step==='cost')return tabs;
     var upload = readOnly || syncMessage || S.pcard.step === 'shipment' || (estimate && estimate.invoiceDraft && estimate.invoiceDraft.busy) ? '' : '<label class="estimate-upload"><span>' + (estimate && estimate.name ? 'Заменить смету Excel' : 'Загрузить смету Excel') + '</span><input id="project-estimate-file" type="file" accept=".xlsx,.xls"></label>';
     return tabs || upload || syncMessage ? '<div class="project-estimate-toolbar row between wrap gap8">' + tabs + upload +
       (syncMessage ? '<span class="small mu" role="status">' + esc(syncMessage) + '</span>' : '') + '</div>' : '';
@@ -2626,12 +2629,13 @@
     var key = pkey(), title = key || 'Без проекта', pm = S.meta.projects[key], done = pm && pm.status === 'done';
     syncEstimateWatch(key ? projectEstimateKey() : null);
     var estimate = key && projectEstimates.get(projectEstimateKey()), estimateOpen = key && p.step === 'estimate';
+    var costOpen=key && p.step==='cost';
     var shipmentOpen = key && p.step === 'shipment';
     var estimateReadOnly = inTrash || !!(CFG.firebase && (!Remote.ready || !S.online || !estimateWatch || estimateWatch.error || !estimateWatch.loaded));
-    var body = shipmentOpen ? shipmentView(estimate, estimateReadOnly) : estimateOpen ? estimateView(estimate || emptyEstimate(), estimateReadOnly) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
+    var body = costOpen ? costView(p,inTrash) : shipmentOpen ? shipmentView(estimate, estimateReadOnly) : estimateOpen ? estimateView(estimate || emptyEstimate(), estimateReadOnly) : inTrash ? pcView(key, true) : p.step === 'period' ? pcPeriod(key) : p.step === 'select' ? pcSelect(key) : p.step === 'calc' ? pcCalc(key) : pcView(key, false);
     var prev = host.querySelector('.sheet'), top = prev ? prev.scrollTop : 0;
     var overview = !estimateOpen && !shipmentOpen && (inTrash || p.step === 'view');
-    var toolbar = key && (overview || estimateOpen || shipmentOpen) ? estimateToolbar(estimate, inTrash) : '';
+    var toolbar = key && (overview || estimateOpen || shipmentOpen || costOpen) ? estimateToolbar(estimate, inTrash) : '';
     var search = $('#estimate-search', host), searchFocused = search && search === document.activeElement;
     var openMenus = Array.from(host.querySelectorAll('.estimate-stage-menu[open], .estimate-history[open]'), function (menu) {
       return [menu.closest('.estimate-item').getAttribute('data-estimate-index'), menu.classList.contains('estimate-stage-menu') ? '.estimate-stage-menu' : '.estimate-history'];
@@ -2661,9 +2665,15 @@
     if (p?.contactDirty && ['pc-close','pc-ops','pc-settings','pc-estimate-tab','pc-crm-next','pc-crm-prev'].includes(a) && !await finishPerson(p,false)) {
       if (a!=='pc-close'||p.linking||p!==S.pcard||!confirm('Контакт не привязан. Закрыть проект без привязки?')) return;
     }
+    if (a.startsWith('pc-cost-'))return costAction(a,p);
+    if (a==='pc-close' && p?.cost?.dirty && !confirm('Закрыть проект без сохранения изменений расчёта?')) return;
     if (a === 'pc-estimate-export') return exportProjectEstimate();
     if (a === 'pc-estimate-copy') return copyEstimateOrder(t.getAttribute('data-supplier'));
-    if (a === 'pc-estimate-tab') { cfFlush(); p.step = t.getAttribute('data-v'); return renderPCard(); }
+    if (a === 'pc-estimate-tab') { cfFlush(); p.step = t.getAttribute('data-v');
+      if(p.step==='cost' && !p.cost && canUseReports())openCost(p);
+      renderPCard();
+      $('#pcard .sheet').scrollTop=0;return;
+     }
     if (a === 'pc-restore') return setProjectTrash(key, false);
     if (a !== 'pc-close' && KC.projectInTrash(S.meta.projects[key])) return;
     if (a === 'pc-shipping-toggle' && key) {
@@ -5512,6 +5522,7 @@
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    if(e.target.matches('input:not([type=checkbox])[data-cost],input[data-line]'))return editCost(e.target);
     if (e.target.id==='agent-response' && $('[data-profile-part]')) {
       var parsed=KCContacts.parseProfile(e.target.value);
       if (parsed) {
@@ -5647,6 +5658,8 @@
     if (S.form) onFormInput(e);
   }
   function onChange(e) {
+    if(e.target.id==='cost-file'){const file=e.target.files[0];if(file)uploadCost(file);return;}
+    if(e.target.matches('select[data-cost],select[data-line],input[type=checkbox][data-cost]'))return editCost(e.target);
     if(e.target.id==='sales-year'||e.target.id==='sales-month'){
       salesPeriod=$('#sales-year').value+'-'+$('#sales-month').value;
       salesEdit=null;return render();
