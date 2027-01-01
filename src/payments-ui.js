@@ -1,0 +1,185 @@
+  function cashChart(d,days){
+    const points=Object.entries(d.trend),values=Object.values(d.trend);
+    const min=Math.min(d.reserve,...values),max=Math.max(d.reserve,...values);
+    const y=n=>8+72*(max-n)/(max-min||1);
+    let path='M0 '+y(values[0]);
+    values.slice(1).forEach((n,i)=>path+=' H'+(320*(i+1)/(values.length-1))+' V'+y(n));
+    const risk=points.find(([,n])=>n<d.reserve);
+    return '<section class="glass cash-box"><div class="row between wrap gap8"><b>Прогноз остатка</b><div class="row gap8">'+[7,30,90].map(n=>cashBtn('range',n+' дн.',String(n),days===n)).join('')+'</div></div>'+
+      '<small class="mu">Остаток к '+ruDateFull(points.at(-1)[0])+' · сейчас '+money(d.now)+'</small><strong class="cash-total">'+money(values.at(-1))+'</strong>'+
+      '<div class="row between gap8"><b class="pos">'+money(d.incoming,{sign:true})+'</b><b class="neg">'+money(-d.outgoing)+'</b></div>'+
+      '<svg viewBox="0 0 320 88" preserveAspectRatio="none" role="img" aria-label="Прогноз остатка по дням"><path d="M0 '+y(d.reserve)+' H320" stroke="var(--warntx)" stroke-dasharray="4 4"/><path d="'+path+'" stroke="var(--acc1)" stroke-width="2.5" fill="none"/></svg>'+
+      '<div class="row between wrap gap8"><small>Сегодня</small><small style="color:var(--warntx)">Резерв '+money(d.reserve)+'</small><small>'+ruDateFull(points.at(-1)[0])+'</small></div>'+
+      (risk?'<div class="banner warn">Ниже резерва с '+ruDateFull(risk[0])+' · минимум '+money(Math.min(...values))+'</div>':'<small class="pos">Остаток не опускается ниже резерва</small>')+'</section>';
+  }
+  function cashNorms(s){
+    const pct=n=>(100*n).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%';
+    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50%</b><small>Проектирование входит в долю. Ставка 500 ₽/м², без площади для шкафа 15 000 ₽, кухни 25 000 ₽. Данные Excel приоритетны.</small>'+
+      '<div class="row between">'+cashBtn('year','‹','-1')+'<b>Закрытые · '+s.year+'</b>'+cashBtn('year','›','1')+'</div>'+
+      (s.count?'<strong class="cash-total">'+pct(s.ratio)+'</strong><span>'+money(s.expenses)+' из '+money(s.total)+'</span><small>Проектов '+s.count+' · договор по поступлениям '+s.derived+' · без расходов '+s.zero+'</small>'+
+      s.articles.map(([name,value])=>'<div>'+frow(esc(name),pct(value/s.total))+'<small class="mu">В среднем '+money(Math.round(value/s.count))+' на проект</small><div class="cash-bar" style="width:'+Math.min(100,100*value/s.total)+'%"></div></div>').join(''):'Нет закрытых проектов с известной суммой.')+
+      '<small class="mu">Берём год закрытия и операции за весь срок. Без суммы исключено '+s.missing+'. Для прогноза используем распределение за прошлый год. Оно применяется к остатку норматива после проектирования и сметы. Сам норматив не меняется.</small></section>';
+  }
+  let cash=null;
+  function resetPayments(){
+    cash={days:30,year:String(+KC.today().slice(0,4)-1),scope:agentScope(),month:KC.today().slice(0,7),day:'',tab:'month',docs:new Map(),busy:false,filter:'',kind:'',error:'',edit:null};
+  }
+  async function loadPayments(){
+    const state=cash;
+    if(!canUseReports()||state.busy)return;
+    state.busy=true;state.error='';
+    const names=KCPayments.candidates(S.records,S.meta.projects,S.meta.leads,KC.today()).map(x=>x.name);
+    const count=names.length;
+    const active=()=>S.view==='payments'&&state===cash&&state.scope===agentScope()&&canUseReports();
+    const docs=new Map();
+    async function readNext(){
+      while(active()&&names.length){
+        const name=names.shift(),k=JSON.stringify([S.mode,name]);
+        try{
+          const plan=await planRepository(name).read();
+          if(!active())return;
+          const estimate=plan?.file?null:CFG.firebase?(await Remote.fs.getDocFromServer(estimateRef(k))).data():jparse(lsGet(estimateLocalKey(k)),null);
+          docs.set(name,{plan,items:estimate?.items||[]});
+        }catch(e){docs.set(name,{failed:true});}
+        const status=$('#cash-load');
+        if(active()&&status)status.textContent='Проверено проектов '+docs.size+' из '+count;
+
+      }
+    }
+    try{
+      if(CFG.firebase){
+        const settings=await freshlyReadReportSettings();
+        if(!active())return;
+        reportSettings=settings;
+      }
+      await Promise.all([readNext(),readNext(),readNext()]);
+      if(active()){state.docs=docs;state.loaded=true;}
+    }catch(e){state.error='Не удалось обновить настройки платежей. Проверьте подключение.';}
+    finally{state.busy=false;if(active()&&S.view==='payments')render();}
+  }
+  function paymentSalary(settings,month){
+    const rows=[],today=KC.today(),first=today.slice(0,7);
+    for(let y=+first.slice(0,4);y<=+month.slice(0,4);y++){
+      const data=payrollData(settings,String(y),'','',today);
+      const paid=new Map();
+      for(const entry of data.entries)paid.set(entry.name+'|'+entry.m,Math.max(0,entry.fact-(entry.opening||0)));
+      const planned=data.events.filter(e=>e[3]>0).sort((a,b)=>a[2]==='Аванс'&&b[2]!=='Аванс'?-1:b[2]==='Аванс'&&a[2]!=='Аванс'?1:0);
+      for(const [date,name,label,rub] of planned){
+        const id=name+'|'+date.slice(0,7),amount=Math.round(rub*100),used=Math.min(amount,paid.get(id)||0);
+        paid.set(id,(paid.get(id)||0)-used);
+        if(amount>used)rows.push({date,name,label,amount:amount-used});
+      }
+    }
+    return rows;
+  }
+  function cashBtn(action,title,v='',active=false){
+    return '<button type="button" class="chip'+(active?' on':'')+'" data-act="cash-'+action+'" data-v="'+esc(v)+'">'+esc(title)+'</button>';
+  }
+  function cashRules(p){
+    const r=cash.edit||{},opts=[[0,'Один раз'],[1,'Каждый месяц'],[3,'Каждый квартал'],[6,'Раз в полгода'],[12,'Ежегодно']];
+    const articles=[...new Set(S.meta.articles.filter(a=>a.kind==='expense'&&!a.archived&&!a.system&&!payKeys.has(KCContacts.nameKey(a.name))).map(a=>a.name).concat(r.article||''))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ru'));
+    const field=(title,k,type,val)=>'<label>'+title+'<input class="input" type="'+type+'" data-cash-field="'+k+'" value="'+esc(val||'')+'"></label>';
+    return '<section class="glass cash-box"><b>Минимальный остаток</b><div class="row gap8"><input class="input" aria-label="Резерв в рублях" id="cash-reserve" inputmode="decimal" value="'+((p.cashReserve??10000000)/100)+'">'+cashBtn('reserve','Сохранить')+'</div></section>'+
+      '<section class="glass cash-box"><b>Постоянные платежи</b><small class="mu">Сверяем расходы без проекта по статье и выбранному контрагенту в том же месяце. Зарплата поступает из ведомости.</small>'+
+      Object.keys(p).filter(k=>k.startsWith('cashRule:')).map(k=>{
+        const x=JSON.parse(p[k]);
+        return '<div class="cash-item"><div><b>'+esc(x.article)+'</b><small>'+esc(x.party||'Все контрагенты')+' · '+ruDateFull(x.date)+' · '+opts.find(a=>a[0]===x.every)?.[1]+(x.until?' до '+ruDateFull(x.until):'')+'</small></div><b>'+money(x.amount)+'</b>'+cashBtn('edit','Изменить',k)+'</div>';
+      }).join('')+
+      (!cash.edit?cashBtn('edit','+ Добавить платёж'):
+        '<label>Статья<select class="input" data-cash-field="article">'+reportOptions([['','Выберите статью'],...articles.map(a=>[a,a])],r.article)+'</select></label>'+
+        field('Контрагент · необязательно','party','text',r.party)+field('Сумма, ₽','amount','text',r.amount)+
+        field('Первый платёж','date','date',r.date)+'<label>Повторять<select class="input" data-cash-field="every">'+reportOptions(opts.map(([v,t])=>[String(v),t]),String(r.every))+'</select></label>'+
+        field('Последний день · необязательно','until','date',r.until)+'<div class="row wrap gap8">'+cashBtn('save','Сохранить',null,true)+cashBtn('cancel','Отменить')+(r.id?cashBtn('remove','Удалить правило'):'')+'</div>')+'</section>';
+  }
+  async function cashStore(id,after){
+    if(cash.saving||report.busy)return;
+    const state=cash;
+    const before=id==='cashReserve'?state.reserveBase:state.edit.base??null;
+    if(before===after){state.edit=null;return render();}
+    state.saving=true;report.busy=true;render();
+    try{
+      await saveReportPackage({id:KC.uid(),scope:reportDraftKey(),label:'Платёжный календарь',rows:[],config:[{section:'management',id,before,after}]});
+      state.edit=null;toast('Сохранено в журнале');
+    }catch(e){state.error=e.message;}
+    finally{state.saving=false;report.busy=false;render();}
+  }
+  function cashAction(a,b){
+    if(!canUseReports()||!cash||cash.scope!==agentScope()||cash.saving)return;
+    const v=b.dataset.v;
+    cash.error='';
+    if(a==='refresh'){cash.loaded=false;cash.docs.clear();}
+    if(a==='tab')cash.tab=v;
+    if(a==='shift'){const m=v?KC.shiftMonth(cash.month,+v):KC.today().slice(0,7);if(m>='2000-01'&&m<=KC.shiftMonth(KC.today().slice(0,7),36))cash.month=m;cash.day='';}
+    if(a==='kind')cash.kind=cash.kind===v?'':v;
+    if(a==='range')cash.days=+v;
+    if(a==='year')cash.year=String(Math.max(2000,Math.min(+KC.today().slice(0,4),+cash.year+Number(v))));
+    if(a==='day')cash.day=cash.day===v?'':v;
+    if(a==='new'){S.form={...newForm(),planned:true,date:(cash.tab==='month'&&cash.day)||(cash.month===KC.today().slice(0,7)?KC.today():cash.month+'-01')};return renderForm();}
+    if(a==='cancel')cash.edit=null;
+    if(a==='edit'){
+      const base=reportSettings.management[v];
+      cash.edit=v?{...JSON.parse(base),amount:String(JSON.parse(base).amount/100),id:v,base}:{date:KC.today(),every:'1'};
+    }
+    if(a==='remove'&&confirm('Убрать правило из прогноза? Фактические операции сохранятся.'))return cashStore(cash.edit.id,null);
+    if(a==='reserve'){
+      const amount=KC.parseMoney($('#cash-reserve').value);
+      if(!Number.isSafeInteger(amount)||amount<0)return toast('Проверьте размер резерва');
+      return cashStore('cashReserve',amount);
+    }
+    if(a==='save'){
+      const {id,article,party,date,until,every}=cash.edit,amount=KC.parseMoney(cash.edit.amount);
+      if(!article||!Number.isSafeInteger(amount)||amount<=0||!KC.validDate(date)||until&&until<date)return toast('Проверьте статью, сумму и даты');
+      return cashStore(id||'cashRule:'+KC.uid(),JSON.stringify({article,party:(party||'').trim(),date,until:until||'',every:Number(every),amount}));
+    }
+    render();
+  }
+  function cashLine(e){
+    const label=e.project?[e.project,e.label]:[e.label,''];
+    const action=e.id?'data-act="edit" data-id="'+esc(e.id)+'"':e.project?'data-act="openproject" data-p="'+esc(e.project)+'"':'';
+    const tag=action?'button':'div';
+    return '<'+tag+' class="cash-item" '+action+'><div><b><i class="cash-dot c-'+e.kind+'"></i>'+esc(label[0])+'</b><small>'+esc([label[1],e.source,ruDateFull(e.date)].filter(Boolean).join(' · '))+'</small></div><b class="'+(e.amount>0?'pos':'neg')+'">'+money(e.amount,{sign:true})+'</b></'+tag+'>';
+  }
+  function viewPayments(){
+    if(!canUseReports())return '';
+    if(!cash||cash.scope!==agentScope())resetPayments();
+    const c=cash,m=c.month,today=KC.today(),p=reportSettings.management||{};
+    let h='<div class="cash-view"><div class="row between wrap gap8"><h2 class="h2">Платёжный календарь</h2>'+cashBtn('refresh','Обновить')+'</div>';
+    if(c.error)h+='<div class="banner warn">'+esc(c.error)+'</div>';
+    if(!c.loaded){
+      if(!c.busy&&!c.error)queueMicrotask(()=>{if(c===cash&&S.view==='payments')loadPayments()});
+      return h+(c.error?'':'<p id="cash-load" role="status">Загружаем планы и сметы активных проектов…</p>')+'</div>';
+    }
+    h+='<div class="row wrap gap8">'+[['month','Месяц'],['list','Список'],['norms','Нормативы'],['rules','Правила']].map(([k,t])=>cashBtn('tab',t,k,c.tab===k)).join('')+'</div>';
+    if(c.saving)return h+'Сохраняем…</div>';
+    if(c.tab==='rules'){c.reserveBase=p.cashReserve??null;return h+cashRules(p)+'</div>';}
+    const horizon=KC.addDays(today,c.days-1).slice(0,7);
+    const d=KCPayments.calculate({today,selected:m,records:S.records,projects:S.meta.projects,leads:S.meta.leads,docs:c.docs,settings:p,days:c.days,year:c.year,salaries:paymentSalary(p,m>horizon?m:horizon)});
+    if(d.warnings.length&&c.tab!=='norms')h+='<details class="glass cash-note"><summary>Уточнить прогноз · '+d.warnings.length+'</summary>'+d.warnings.map(x=>'<p>'+esc(x)+'</p>').join('')+'</details>';
+    if(c.tab==='norms')return h+cashNorms(d.stats)+'</div>';
+    h+=cashChart(d,c.days);
+    const shown=d.events.filter(e=>(!c.filter||(c.filter==='fact')===e.fact)&&(!c.kind||e.kind===c.kind));
+    const sum=(sign,fact)=>shown.reduce((a,e)=>a+(e.fact===fact&&Math.sign(e.amount)===sign?Math.abs(e.amount):0),0);
+    h+='<div class="row between gap8">'+cashBtn('shift','‹','-1')+'<strong>'+KC.monthLabel(m)+'</strong>'+cashBtn('shift','›','1')+cashBtn('shift','Сегодня')+'</div>'+
+      '<details class="glass cash-note"><summary>К концу месяца · '+money(d.balance)+'</summary>'+
+      (d.low!=null?'<p class="small">Минимум '+money(d.low)+(d.risk?' · ниже резерва с '+ruDateFull(d.risk):'')+'</p>':'')+
+      '<div class="cash-stats"><span>По фильтру</span><span>Приход</span><span>Расход</span><b>Факт</b><b class="pos">'+money(sum(1,true))+'</b><b class="neg">'+money(sum(-1,true))+'</b><b>План</b><b>'+money(sum(1,false))+'</b><b>'+money(sum(-1,false))+'</b></div></details>';
+    if(d.overdue.length&&m>=today.slice(0,7))h+='<details class="glass cash-note"><summary>Срок прошёл · '+d.overdue.length+'</summary><small>Нет подтверждения оплаты. Эти суммы не меняют будущий остаток.</small>'+d.overdue.map(cashLine).join('')+'</details>';
+    h+='<div class="cash-select"><select class="input" aria-label="Вид платежа" data-cash-filter="filter">'+reportOptions([['','Все платежи'],['plan','План'],['fact','Факт']],c.filter)+'</select><select class="input" aria-label="Группа" data-cash-filter="kind">'+reportOptions([['','Все группы'],...Object.entries(KCPayments.labels)],c.kind)+'</select></div>';
+    if(c.tab==='month'){
+      h+='<section class="glass cash-box"><div class="cash-grid">'+'Пн Вт Ср Чт Пт Сб Вс'.split(' ').map(x=>'<small>'+x+'</small>').join('');
+      for(const [date,balance] of Object.entries(d.balances)){
+        const kinds=[...new Set(shown.filter(e=>e.date===date).map(e=>e.kind))];
+        h+='<button class="cash-day '+(date===today?'today ':'')+(date>=today&&balance<d.reserve?'low ':'')+(date===c.day?'chosen':'')+'" data-act="cash-day" data-v="'+date+'" aria-label="'+ruDateFull(date)+'" style="grid-column:'+((new Date(date).getUTCDay()+6)%7+1)+'">'+Number(date.slice(-2))+'<span>'+kinds.map(k=>'<i class="cash-dot c-'+k+'"></i>').join('')+'</span></button>';
+      }
+      h+='</div><div class="row wrap gap8">'+[...new Set(shown.map(e=>e.kind))].map(k=>'<button class="cash-key" data-act="cash-kind" data-v="'+k+'"><i class="cash-dot c-'+k+'"></i>'+KCPayments.labels[k]+'</button>').join('')+'</div></section>';
+    }
+    const day=c.tab==='month'?c.day:'';
+    const list=shown.filter(e=>!day||e.date===day);
+    h+='<section class="glass cash-box"><div class="row between wrap gap8"><b>'+(day?ruDateFull(day):'Платежи месяца')+'</b>'+cashBtn('new','+ Запланировать')+'</div>'+
+      (day?'<small>К концу дня · '+money(d.balances[day])+'</small>':'')+(list.map(cashLine).join('')||'<small class="mu">Нет платежей</small>')+'</section>';
+
+    if(d.stages.length)h+='<details class="glass cash-note"><summary>Сроки проектов · '+d.stages.length+'</summary><small>Плановые даты завершения этапов по рабочим дням. Отгрузка по отметке или сроку договора.</small>'+
+      d.stages.map(x=>'<details class="report-article"><summary>'+esc(x.name)+'</summary>'+x.dates.map(([title,date])=>frow(title,esc(ruDateFull(date)))).join('')+'</details>').join('')+'</details>';
+    return h+'<details class="glass cash-note"><summary>Как рассчитан прогноз</summary><p>Остаток учитывает все группы, балансы Альфы, наличных и Промос. Наличные включены по учётному остатку. Личный кредитный счёт исключён. График всегда начинается сегодня. Планы и сметы перечитываются при открытии или по кнопке «Обновить». План месяца включает и неподтверждённые суммы с прошедшим сроком.</p><p>Договор 70/30 с учётом поступлений. Проектирование на 9-й рабочий день, закупка на 10-й, производство на 12-й, доставка на 22-й. Остаток к отгрузке. Монтаж с 36-го рабочего дня при стандартном сроке, на три рабочих дня. Дата монтажа из карточки приоритетна.</p><p>Приоритет у Excel. Без файла используем смету и норматив 50% с проектированием внутри. Налог, прибыль, ДРР и доля постоянных из Excel не добавляются.</p>'+
+      '</details></div>';
+  }

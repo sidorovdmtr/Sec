@@ -487,6 +487,28 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .plan-materials{border:1px solid var(--div);border-radius:12px;padding:8px 10px}
 .plan-materials summary{font-weight:600;cursor:pointer;color:var(--acc1)}
 .plan-materials .plan-row{padding:7px 0}
+.cash-view,.cash-box{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.cash-view{max-width:820px;margin:auto;width:100%}.cash-view h2{margin:0;font-size:21px}
+.cash-box,.cash-note{padding:14px}.cash-view small{font-size:12px}
+.cash-view summary{cursor:pointer;font-weight:600}.cash-note{font-size:14px}.cash-total{font-size:27px}
+.cash-view .input{min-width:0}.cash-view label{display:grid;gap:6px;min-width:0;font-size:14px}
+.cash-grid,.cash-select,.cash-stats{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;text-align:center}
+.cash-select{grid-template-columns:repeat(2,minmax(0,1fr))}.cash-select .input{padding:0 6px;font-size:14px}
+.cash-stats{grid-template-columns:.7fr 1fr 1fr;text-align:right;font-size:13px;border-top:1px solid var(--div);padding-top:10px}
+.cash-stats :nth-child(3n+1){text-align:left}.cash-stats span,.cash-grid small{color:var(--mu)}
+.cash-day{background:var(--pillbg);color:var(--tx);display:grid;place-items:center;gap:3px;border-radius:10px;min-height:44px;font-size:14px;padding:4px 0;border:1px solid transparent}
+.cash-day.low{background:var(--badbg);color:var(--badtx)}.cash-day.today{border-color:var(--acc1)}.cash-day.chosen{color:white;background:var(--acc1)}
+.cash-day span{display:flex;flex-wrap:wrap;gap:2px;justify-content:center;min-height:6px}
+.cash-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:#95a1b7}.cash-day i{margin:0;width:6px;height:6px}
+.c-income{background:#22bf8d}.c-design{background:#b278f1}.c-materials{background:#fc9d3e}.c-production{background:#508df9}.c-delivery{background:#0fbad1}.c-install{background:#d981af}.c-salary{background:#eb6379}.c-fixed{background:#d7b637}
+.cash-item{display:flex;align-items:center;justify-content:space-between;text-align:left;width:100%;padding:11px 0;gap:8px;border-top:1px solid var(--div);font-size:14px;color:var(--tx);flex-wrap:wrap}
+.cash-item div{min-width:112px;flex:1}.cash-item small{display:block;color:var(--mu);margin-top:5px}.cash-item b{font-weight:600}
+.cash-bar{height:5px;border-radius:4px;background:var(--acc1);margin-top:5px}.cash-view svg{max-width:100%}.cash-view .chip{padding:7px 10px;font-size:13px}
+button.cash-item,.cash-key{background:none;border:0;color:var(--tx);cursor:pointer}
+button.cash-item{border-top:1px solid var(--div)}.cash-key{padding:3px 0;font-size:12px}
+.cash-view .cash-box svg{width:100%;height:90px}
+.cash-view .cash-box{gap:8px}.cash-view .banner{margin:0}
+@media(min-width:900px){.cash-view .cash-box svg{height:128px}}
 
 </style>
 </head>
@@ -2112,6 +2134,210 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
+// Календарь только читает журнал. Суммы в копейках, даты местные календарные.
+const KCPayments=(()=>{
+  const labels={income:'Приход',design:'Проектирование',materials:'Материалы',production:'Производство',delivery:'Доставка',install:'Монтаж',salary:'Зарплата',fixed:'Регулярные',other:'Остальные'};
+  const key=s=>String(s||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
+  const month=s=>s.slice(0,7);
+  const end=m=>KC.addDays(KC.shiftMonth(m,1)+'-01',-1);
+  function group(r){
+    if(r.amount>0)return 'income';
+    if(KCCostPlan.materialGroup(r))return 'materials';
+    const a=key(r.article),d=key(r.description);
+    if(/^зарплата (административного|производственного) персонала$/.test(a))return 'salary';
+    if(/проектирован|проектировщик/.test(a)||/^услуги подрядчик/.test(a)&&/^(проектирование|проект|проектировщик)( |$)/.test(d))return 'design';
+    if(/монтаж/.test(a+' '+d))return 'install';
+    if(/доставк|транспорт/.test(a))return 'delivery';
+    if(/производств|распил|сборк/.test(a))return 'production';
+    return 'other';
+  }
+  function candidates(records,projects,leads,today){
+    const cards=[];
+    for(const [name,p] of KC.contractMap(records,projects,leads,today)){
+      const card=projects[name];
+      if(!card||!name||KC.projectInTrash(card)||card.status==='done'||!p.total)continue;
+      const pre=KC.crmField(card,'prepay'),manual=KC.crmField(card,'start');
+      const start=manual||pre||p.start;
+      if(!KC.validDate(start)||(!p.start&&p.paid&&!pre))continue;
+      cards.push({name,card,start,pre,p});
+    }
+    return cards;
+  }
+  function history(records,projects,leads,today,year){
+    const contracts=KC.contractMap(records,projects,leads,today);
+    let total=0,expenses=0,derived=0,missing=0;
+    const groups={},articles=new Map(),sample=new Set(),paid=new Set();
+    for(const [name,card] of Object.entries(projects)){
+      if(card.status!=='done'||KC.projectInTrash(card)||!String(card.doneAt||'').startsWith(year+'-'))continue;
+      const info=contracts.get(name);
+      if(!info?.total){missing++;continue;}
+      sample.add(name);total+=info.total;
+      if(!info.entered||info.total>info.entered)derived++;
+    }
+    for(const r of records){
+      if(r.amount>=0||!sample.has(r.project))continue;
+      const id=group(r),article=r.article||'Без статьи';
+      paid.add(r.project);expenses-=r.amount;groups[id]=(groups[id]||0)-r.amount;
+      articles.set(article,(articles.get(article)||0)-r.amount);
+    }
+    return {count:sample.size,ratio:total?expenses/total:null,groups,expenses,year,total,
+      derived,missing,zero:sample.size-paid.size,articles:[...articles].sort((a,b)=>b[1]-a[1])};
+  }
+  function calculate({today,selected,records,projects,leads,docs,settings,salaries,days=30,year=String(+today.slice(0,4)-1)}){
+    const startMonth=month(today),until=KC.addDays(today,days-1),last=end(selected),from=selected+'-01';
+    const upper=last>until?last:until;
+    const valid=records.filter(r=>!r.deleted&&KC.validDate(r.date)&&!KC.wallet(r.wallet)?.hidden);
+    const fact=valid.filter(r=>!r.planned&&r.date<=today);
+    const actual=fact.filter(r=>!KC.isOffReport(r)),events=[],warnings=[],stages=[];
+    const basis=String(+today.slice(0,4)-1);
+    const stats=history(actual,projects,leads,today,basis);
+    const review=year===basis?stats:history(actual,projects,leads,today,year);
+    const push=(date,amount,label,kind,source,project='',id='')=>{
+      if(!amount||!Number.isSafeInteger(amount)||!KC.validDate(date)||date>upper)return;
+      events.push({date,amount,label,kind,source,project,id,fact:source==='Факт'});
+    };
+    const pool=actual.map(r=>({...r,left:Math.abs(r.amount)}));
+    function use(list,test,need){
+      for(const r of list)if(need>0&&r.left&&test(r)){
+        const n=Math.min(r.left,need);r.left-=n;need-=n;
+      }
+      return need;
+    }
+    const manual=[];
+    for(const r of actual)if(r.date>=from)push(r.date,r.amount,r.article||'Без статьи',group(r),'Факт',r.project,r.id);
+    for(const r of valid.filter(r=>!KC.isOffReport(r)&&(r.planned||r.date>today)).sort((a,b)=>a.date.localeCompare(b.date))){
+      const match=x=>Math.sign(x.amount)===Math.sign(r.amount)&&KC.isSalesAdvance(x)===KC.isSalesAdvance(r)&&month(x.date)===month(r.date)&&key(x.project)===key(r.project)&&key(x.counterparty)===key(r.counterparty)&&key(x.article)===key(r.article)&&
+        (r.counterparty||r.project||r.date===x.date)&&
+        (x.amount===r.amount||r.article&&r.counterparty&&r.date===x.date);
+      const left=r.planned&&(r.article||r.counterparty||r.project)?use(pool,match,Math.abs(r.amount)):Math.abs(r.amount);
+      if(!left)continue;
+      const amount=left*Math.sign(r.amount);
+      manual.push({...r,amount,left});
+      push(r.date,amount,r.article||'Плановая операция',group(r),left<Math.abs(r.amount)?'Остаток плана':'Операция',r.project,r.id);
+    }
+    const coverage=[...actual,...manual].map(r=>({...r,left:Math.abs(r.amount)}));
+    for(const [field,raw] of Object.entries(settings)){
+      if(!field.startsWith('cashRule:')||!raw)continue;
+      const rule=JSON.parse(raw);
+      if(!KC.validDate(rule.date)||!Number.isSafeInteger(rule.amount)||rule.amount<=0)continue;
+      const first=month(rule.date);
+      for(let m=first>startMonth?first:startMonth;m<=month(upper);m=KC.shiftMonth(m,1)){
+        const months=(+m.slice(0,4)- +first.slice(0,4))*12+Number(m.slice(5))-Number(first.slice(5));
+        if(rule.every?months%rule.every:months)continue;
+        const date=m+'-'+(rule.date.slice(-2)>end(m).slice(-2)?end(m).slice(-2):rule.date.slice(-2));
+        if(rule.until&&date>rule.until)break;
+        const need=use(coverage,r=>!r.project&&r.amount<0&&month(r.date)===m&&key(r.article)===key(rule.article)&&(!rule.party||key(r.counterparty)===key(rule.party)),rule.amount);
+        push(date,-need,rule.article+(rule.party?' · '+rule.party:''),'fixed','График');
+      }
+    }
+    for(const s of salaries){
+      if(!s.date||month(s.date)<startMonth||s.date>upper)continue;
+      const need=use(manual,r=>r.amount<0&&group(r)==='salary'&&month(r.date)===month(s.date)&&key(r.counterparty)===key(s.name),s.amount);
+      if(s.date.length===7){if(need&&(s.date===selected||s.date===startMonth))warnings.push(s.name+' · зарплата без даты '+need/100+' ₽. Укажите день в ведомости.');continue;}
+      push(s.date,-need,s.name+' · '+s.label,'salary','Ведомость');
+    }
+    for(const {name,card,start,pre,p} of candidates(actual,projects,leads,today)){
+      const doc=docs.get(name);
+      const due=KC.crmScheduledDue(card,p.start),install=KC.crmField(card,'install')||KC.addWorkDays(due,1);
+      const shipped=card.shippingMark?.shipped?card.shippingMark.at?.slice(0,10):'';
+      const dates={design:KC.addWorkDays(start,9),materials:KC.addWorkDays(start,10),production:KC.addWorkDays(start,12),delivery:KC.addWorkDays(start,22),install};
+      if(start<=last&&install>=from){
+        stages.push({name,dates:[
+          ['Техническое задание',KC.addWorkDays(start,3)],['Проектирование',dates.design],
+          ['Закупка',dates.production],['Производство',dates.delivery],
+          ['Отгрузка',shipped||due],['Начало монтажа',install],['Завершение монтажа',KC.addWorkDays(install,2)]
+        ]});
+      }
+      const projectRows=coverage.filter(r=>r.project===name);
+      const pending=projectRows.filter(r=>r.amount>0&&!KC.isSalesAdvance(r)).filter(r=>r.planned||r.date>today).reduce((a,r)=>a+r.amount,0);
+      const unpaid=Math.max(0,p.total-p.paid-pending);
+      const deposit=p.start?0:Math.min(unpaid,Math.max(0,Math.round(p.total*.7)-p.paid-pending));
+      push(pre||start,deposit,'Предоплата','income','Договор',name);
+      push(shipped||due||install,unpaid-deposit,'Остаток к отгрузке','income','Договор',name);
+      if(!doc||doc.failed){warnings.push(name+' · расчёт и смета не загружены, прямые расходы не учтены');continue;}
+      const plan=doc.plan,rows=doc.items||[],budget=[];
+      const type=plan?.type||(/кухн/i.test(name)?'kitchen':/шкаф/i.test(name)?'wardrobe':'');
+      const c=KCCostPlan.calculate(plan?{...plan,type}:{lines:[],areaText:'',type},p.total,KC.parseMoney);
+      if(c.errors.length){warnings.push(name+' · проверьте плановый расчёт');continue;}
+      if(plan?.file){
+        for(const x of c.items){
+          const kind=x.key==='design'?'design':Object.hasOwn(KC.materialCategories,x.key)?'materials':group({article:x.article,amount:-1});
+          budget.push({key:x.key,amount:x.amount,kind,label:x.article,source:'Excel'});
+        }
+      }else{
+        if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
+        const design=c.design||0;
+        if(design)budget.push({amount:design,kind:'design',label:'Проектирование',source:'Норматив'});
+        const buy=rows.filter(r=>!r.inStock);
+        const known=buy.filter(r=>KC.parseMoney(r.sumText)>0);
+        const unknown=buy.filter(r=>!r.status?.[3]&&!(KC.parseMoney(r.sumText)>0));
+        if(unknown.length)warnings.push(name+' · позиций сметы без суммы: '+unknown.length);
+        for(const r of known)budget.push({amount:KC.parseMoney(r.sumText),kind:'materials',label:r.supplier||r.name,source:'Смета',paid:!!r.status?.[3]});
+        const remaining=Math.max(0,c.total-budget.reduce((a,x)=>a+x.amount,0));
+        const weights=Object.entries(stats.groups).filter(([id])=>!['design','salary'].includes(id)&&!(id==='materials'&&buy.length&&!unknown.length));
+        const all=weights.reduce((a,[,n])=>a+n,0);
+        let rest=remaining;
+        for(const [i,[kind,n]] of weights.entries()){
+          const amount=i===weights.length-1?rest:Math.min(rest,Math.round(remaining*n/all));
+          rest-=amount;budget.push({amount,kind,label:labels[kind],source:'По истории'});
+        }
+        if(rest)budget.push({amount:rest,kind:'other',label:'Прямые расходы',source:'Норматив'});
+      }
+      const spent=projectRows.filter(r=>r.amount<0);
+      function costKind(r){
+        const id=plan?.links?.[r.id];
+        if(!KC.materialKey(r)&&id){
+          if(Object.hasOwn(KC.materialCategories,id))return 'materials';
+          if(['design','production','tax','drr'].includes(id))return id;
+        }
+        return group(r);
+      }
+      // Оплаченную смету и зарегистрированные платежи за неё учитываем один раз.
+      for(const b of budget.filter(b=>b.paid))use(spent,r=>costKind(r)===b.kind,b.amount);
+      for(const b of budget.filter(b=>!b.paid)){
+        b.left=use(spent,r=>costKind(r)===b.kind&&(key(r.article)===key(b.label)||
+          b.kind==='materials'&&(b.key?b.key===(KC.materialKey(r)||plan?.links?.[r.id]||KCCostPlan.materialGroup(r)):key(r.counterparty)===key(b.label))),b.amount);
+      }
+      for(const b of budget.filter(b=>b.left)){
+        b.left=use(spent,r=>costKind(r)===b.kind,b.left);
+      }
+      for(const b of budget.filter(b=>b.left)){
+        if(!plan?.file&&b.kind!=='design')b.left=use(spent,r=>costKind(r)!=='design',b.left);
+        push(dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
+      }
+    }
+    events.sort((a,b)=>a.date.localeCompare(b.date)||b.amount-a.amount);
+    const overdue=events.filter(e=>!e.fact&&e.date<today);
+    const shown=events.filter(e=>e.date>=from&&e.date<=last);
+    const reserve=settings.cashReserve??10000000;
+    const now=KC.balances(fact).total,trend={};
+    let incoming=0,outgoing=0,running=now;
+    const future=new Map();
+    for(const e of events)if(!e.fact&&e.date>=today&&e.date<=until){
+      if(e.amount>0)incoming+=e.amount;else outgoing-=e.amount;
+      future.set(e.date,(future.get(e.date)||0)+e.amount);
+    }
+    for(let date=today;date<=until;date=KC.addDays(date,1)){running+=future.get(date)||0;trend[date]=running;}
+    let balance=KC.balances(fact.filter(r=>r.date<from)).total;
+    const balances={},delta=new Map();
+    for(const r of fact)if(r.date>=from)delta.set(r.date,(delta.get(r.date)||0)+r.amount);
+    for(const e of events)if(!e.fact&&e.date>=today){
+      if(e.date<from)balance+=e.amount;
+      else delta.set(e.date,(delta.get(e.date)||0)+e.amount);
+    }
+    let risk='',low=null;
+    for(let date=from;date<=last;date=KC.addDays(date,1)){
+      balance+=delta.get(date)||0;balances[date]=balance;
+      if(date>=today){
+        low=low==null?balance:Math.min(low,balance);
+        if(!risk&&balance<reserve)risk=date;
+      }
+    }
+    return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
+  }
+  return {calculate,candidates,labels,end};
+})();
+
 // План в копейках. Прогноз не создаёт операции и не изменяет закупочную смету.
 const KCCostPlan = (function(){
   const norm=v=>String(v??'').toLowerCase().replace(/ё/g,'е').replace(/²/g,'2').replace(/[^а-яa-z0-9]+/g,' ').trim();
@@ -2600,6 +2826,7 @@ const Management = (function(){
     Remote.ready = allowed;
     Team.state = state;
     if (wasReady && !allowed) {
+      cash=null;
       if (contactPicker) closeContactPicker();
       contactPage.rows=[];contactPage.draft=null;contactPage.before=null;contactPage.mode='';contactImport=null;
       clearTimeout(Remote.timer);
@@ -2865,6 +3092,7 @@ const Management = (function(){
 
   /* ---------- вспомогательное ---------- */
   var ICON = {
+    payments:'<rect x="2" y="5" width="20" height="16" rx="3"/><path d="M7 3v4M17 3v4M2 10h20M10 19v-7h3a2 2 0 0 1 0 4H9m0 2h4"/>',
     payroll: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 7h8M8 12h2m4 0h2M8 16h2m4 0h2"/>',
     reports: '<path d="M4 3v17h17M8 16v-4m5 4V8m5 8V5"/>',
     contacts: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="9" r="2"/><path d="M7 16a5 5 0 0 1 10 0"/>',
@@ -5138,10 +5366,10 @@ const Management = (function(){
       { label: 'Дата прайса', text: item.date }
     ].filter(function (note) { return note.text; });
   }
-  var estimateEditFields = ['name', 'article', 'quantity', 'unit', 'supplier'];
+  var estimateEditFields = ['name', 'article', 'quantity', 'unit', 'supplier','sumText'];
   function estimateItemForm(draft, readOnly) {
     if (!draft || readOnly) return '';
-    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Контрагент', 100]];
+    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Контрагент', 100],['sumText','Сумма позиции, ₽',24]];
     return '<div class="glass shipment-form row gap8 wrap">' + fields.map(function (field) {
       var searchField = field[0] === 'name' || field[0] === 'article';
       return '<label class="cflabel"><span>' + field[1] + '</span><input class="input" type="text" data-estimate-field="' + field[0] + '"' +
@@ -5154,6 +5382,7 @@ const Management = (function(){
     var card = S.pcard, draft = card.estimateDraft, key = projectEstimateKey();
     if (!draft || draft.busy) return;
     var name = draft.name.trim(), quantity = draft.quantity.trim();
+    if(draft.sumText?.trim()&&!(KC.parseMoney(draft.sumText)>0))return toast('Проверьте сумму позиции');
     if (!name || !quantity) return toast('Введите наименование и количество.');
     if (draft.supplier.trim()&&!draft.supplierContactId) {
       var value=draft.supplier;
@@ -5163,7 +5392,7 @@ const Management = (function(){
       } catch (error) {return toast(error.message);}
       finally {draft.busy=false;}
     }
-    var item = { name: name, quantity: quantity, article: draft.article.trim(), unit: draft.unit.trim(), supplier: draft.supplier.trim(), supplierContactId:draft.supplierContactId||'',
+    var item = { sumText:(draft.sumText||'').trim(), name: name, quantity: quantity, article: draft.article.trim(), unit: draft.unit.trim(), supplier: draft.supplier.trim(), supplierContactId:draft.supplierContactId||'',
       manual: true, inStock: false, loaded: false, notes: estimateCatalogNotes(draft.catalogItem), cancellations: [], status: estimateStages.map(function () { return false; }) };
     var revision = KC.uid();
     draft.busy = true;
@@ -5237,7 +5466,7 @@ const Management = (function(){
       group.rows.push('<li class="glass estimate-item' + (assembled ? ' estimate-item-assembled' : '') + '" data-estimate-index="' + index + '" data-estimate-search="' + esc(estimateSearchTerms(row.name + ' ' + row.article)) + '">' + estimatePhotoHtml(row, index, readOnly || assembled) +
         '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') +
         (readOnly || draft ? '' : editButton('pc-estimate-edit', 'Редактировать позицию «' + row.name + '»', ' data-row="' + index + '"')) + '</div>' +
-        '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
+        '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + (row.sumText?'<br>'+esc(row.sumText)+' ₽':'')+'</div>' +
         '<label class="estimate-supplier cflabel"><span>Контрагент</span><input class="input" type="text" data-estimate-supplier="' + index + '" list="estimate-supplier-suggestions" autocomplete="off" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' + (readOnly || assembled || row.inStock?'':contactPickButton('supplier',index,row.supplierContactId)) +
         (notes ? '<div class="estimate-notes small mu">' + notes + '</div>' : '') +
         '<div class="estimate-progress">' + quick + '<label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly || assembled ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
@@ -5327,6 +5556,7 @@ const Management = (function(){
         if (header < 0) return;
         var cols = table[header].map(function (cell) { return String(cell).trim().toLowerCase().replace(/ё/g, 'е'); });
         var nameCol = cols.findIndex(function (cell) { return /^наименование/.test(cell); });
+        var sumCol=cols.findIndex(c=>/^(сумма|стоимость позиции|итого)(,? (руб\.?|₽))?$/.test(c));
         var qtyCol = cols.findIndex(function (cell) { return /^(кол-во|количество)$/.test(cell); });
         if (qtyCol < 0) return;
         var noteCols = cols.reduce(function (out, col, i) { if (/^примечани/.test(col)) out.push(i); return out; }, []);
@@ -5338,7 +5568,7 @@ const Management = (function(){
         table.slice(header + 1).forEach(function (row) {
           var title = String(row[nameCol] || '').trim(), quantity = String(row[qtyCol] || '').trim();
           if (!title || !quantity || /^(итого|всего)(?:\s|:|$)/i.test(title)) return;
-          items.push({ name: title, quantity: quantity, article: String(row[cols.indexOf('артикул')] || '').trim(), unit: String(row[cols.indexOf('ед. изм.')] || '').trim(),
+          items.push({ sumText:sumCol<0?'':String(row[sumCol]||'').trim(), name: title, quantity: quantity, article: String(row[cols.indexOf('артикул')] || '').trim(), unit: String(row[cols.indexOf('ед. изм.')] || '').trim(),
             notes: noteCols.map(function (i) { return { label: String(table[header][i]).trim(), text: String(row[i] || '').trim() }; }).filter(function (n) { return n.text; }),
             supplier: String(row[supplierCol] || '').trim(), inStock: marked(row[stockCol]), cancellations: [],
             status: statusCols.map(function (i, stage) { return (stage === estimateAssembly || !marked(row[stockCol])) && marked(row[i]); }) });
@@ -5429,7 +5659,7 @@ const Management = (function(){
       var index = a === 'pc-estimate-edit' ? Number(t.getAttribute('data-row')) : null;
       var estimate = projectEstimates.get(projectEstimateKey()), row = index === null ? null : estimate && estimate.items[index];
       if (index !== null && !row) return;
-      var draft = { name: '', article: '', quantity: '', unit: '', supplier: '', index: index,
+      var draft = { name: '', article: '', quantity: '', unit: '', supplier: '', sumText:'', index: index,
         revision: t.closest('.project-estimate').getAttribute('data-estimate-revision'), original: row };
       if (row) {
         estimateEditFields.forEach(function (field) { draft[field] = row[field] || ''; });
@@ -6454,15 +6684,202 @@ const Management = (function(){
     catalogRefresh(state);
   }
 
+    function cashChart(d,days){
+    const points=Object.entries(d.trend),values=Object.values(d.trend);
+    const min=Math.min(d.reserve,...values),max=Math.max(d.reserve,...values);
+    const y=n=>8+72*(max-n)/(max-min||1);
+    let path='M0 '+y(values[0]);
+    values.slice(1).forEach((n,i)=>path+=' H'+(320*(i+1)/(values.length-1))+' V'+y(n));
+    const risk=points.find(([,n])=>n<d.reserve);
+    return '<section class="glass cash-box"><div class="row between wrap gap8"><b>Прогноз остатка</b><div class="row gap8">'+[7,30,90].map(n=>cashBtn('range',n+' дн.',String(n),days===n)).join('')+'</div></div>'+
+      '<small class="mu">Остаток к '+ruDateFull(points.at(-1)[0])+' · сейчас '+money(d.now)+'</small><strong class="cash-total">'+money(values.at(-1))+'</strong>'+
+      '<div class="row between gap8"><b class="pos">'+money(d.incoming,{sign:true})+'</b><b class="neg">'+money(-d.outgoing)+'</b></div>'+
+      '<svg viewBox="0 0 320 88" preserveAspectRatio="none" role="img" aria-label="Прогноз остатка по дням"><path d="M0 '+y(d.reserve)+' H320" stroke="var(--warntx)" stroke-dasharray="4 4"/><path d="'+path+'" stroke="var(--acc1)" stroke-width="2.5" fill="none"/></svg>'+
+      '<div class="row between wrap gap8"><small>Сегодня</small><small style="color:var(--warntx)">Резерв '+money(d.reserve)+'</small><small>'+ruDateFull(points.at(-1)[0])+'</small></div>'+
+      (risk?'<div class="banner warn">Ниже резерва с '+ruDateFull(risk[0])+' · минимум '+money(Math.min(...values))+'</div>':'<small class="pos">Остаток не опускается ниже резерва</small>')+'</section>';
+  }
+  function cashNorms(s){
+    const pct=n=>(100*n).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%';
+    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50%</b><small>Проектирование входит в долю. Ставка 500 ₽/м², без площади для шкафа 15 000 ₽, кухни 25 000 ₽. Данные Excel приоритетны.</small>'+
+      '<div class="row between">'+cashBtn('year','‹','-1')+'<b>Закрытые · '+s.year+'</b>'+cashBtn('year','›','1')+'</div>'+
+      (s.count?'<strong class="cash-total">'+pct(s.ratio)+'</strong><span>'+money(s.expenses)+' из '+money(s.total)+'</span><small>Проектов '+s.count+' · договор по поступлениям '+s.derived+' · без расходов '+s.zero+'</small>'+
+      s.articles.map(([name,value])=>'<div>'+frow(esc(name),pct(value/s.total))+'<small class="mu">В среднем '+money(Math.round(value/s.count))+' на проект</small><div class="cash-bar" style="width:'+Math.min(100,100*value/s.total)+'%"></div></div>').join(''):'Нет закрытых проектов с известной суммой.')+
+      '<small class="mu">Берём год закрытия и операции за весь срок. Без суммы исключено '+s.missing+'. Для прогноза используем распределение за прошлый год. Оно применяется к остатку норматива после проектирования и сметы. Сам норматив не меняется.</small></section>';
+  }
+  let cash=null;
+  function resetPayments(){
+    cash={days:30,year:String(+KC.today().slice(0,4)-1),scope:agentScope(),month:KC.today().slice(0,7),day:'',tab:'month',docs:new Map(),busy:false,filter:'',kind:'',error:'',edit:null};
+  }
+  async function loadPayments(){
+    const state=cash;
+    if(!canUseReports()||state.busy)return;
+    state.busy=true;state.error='';
+    const names=KCPayments.candidates(S.records,S.meta.projects,S.meta.leads,KC.today()).map(x=>x.name);
+    const count=names.length;
+    const active=()=>S.view==='payments'&&state===cash&&state.scope===agentScope()&&canUseReports();
+    const docs=new Map();
+    async function readNext(){
+      while(active()&&names.length){
+        const name=names.shift(),k=JSON.stringify([S.mode,name]);
+        try{
+          const plan=await planRepository(name).read();
+          if(!active())return;
+          const estimate=plan?.file?null:CFG.firebase?(await Remote.fs.getDocFromServer(estimateRef(k))).data():jparse(lsGet(estimateLocalKey(k)),null);
+          docs.set(name,{plan,items:estimate?.items||[]});
+        }catch(e){docs.set(name,{failed:true});}
+        const status=$('#cash-load');
+        if(active()&&status)status.textContent='Проверено проектов '+docs.size+' из '+count;
+
+      }
+    }
+    try{
+      if(CFG.firebase){
+        const settings=await freshlyReadReportSettings();
+        if(!active())return;
+        reportSettings=settings;
+      }
+      await Promise.all([readNext(),readNext(),readNext()]);
+      if(active()){state.docs=docs;state.loaded=true;}
+    }catch(e){state.error='Не удалось обновить настройки платежей. Проверьте подключение.';}
+    finally{state.busy=false;if(active()&&S.view==='payments')render();}
+  }
+  function paymentSalary(settings,month){
+    const rows=[],today=KC.today(),first=today.slice(0,7);
+    for(let y=+first.slice(0,4);y<=+month.slice(0,4);y++){
+      const data=payrollData(settings,String(y),'','',today);
+      const paid=new Map();
+      for(const entry of data.entries)paid.set(entry.name+'|'+entry.m,Math.max(0,entry.fact-(entry.opening||0)));
+      const planned=data.events.filter(e=>e[3]>0).sort((a,b)=>a[2]==='Аванс'&&b[2]!=='Аванс'?-1:b[2]==='Аванс'&&a[2]!=='Аванс'?1:0);
+      for(const [date,name,label,rub] of planned){
+        const id=name+'|'+date.slice(0,7),amount=Math.round(rub*100),used=Math.min(amount,paid.get(id)||0);
+        paid.set(id,(paid.get(id)||0)-used);
+        if(amount>used)rows.push({date,name,label,amount:amount-used});
+      }
+    }
+    return rows;
+  }
+  function cashBtn(action,title,v='',active=false){
+    return '<button type="button" class="chip'+(active?' on':'')+'" data-act="cash-'+action+'" data-v="'+esc(v)+'">'+esc(title)+'</button>';
+  }
+  function cashRules(p){
+    const r=cash.edit||{},opts=[[0,'Один раз'],[1,'Каждый месяц'],[3,'Каждый квартал'],[6,'Раз в полгода'],[12,'Ежегодно']];
+    const articles=[...new Set(S.meta.articles.filter(a=>a.kind==='expense'&&!a.archived&&!a.system&&!payKeys.has(KCContacts.nameKey(a.name))).map(a=>a.name).concat(r.article||''))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ru'));
+    const field=(title,k,type,val)=>'<label>'+title+'<input class="input" type="'+type+'" data-cash-field="'+k+'" value="'+esc(val||'')+'"></label>';
+    return '<section class="glass cash-box"><b>Минимальный остаток</b><div class="row gap8"><input class="input" aria-label="Резерв в рублях" id="cash-reserve" inputmode="decimal" value="'+((p.cashReserve??10000000)/100)+'">'+cashBtn('reserve','Сохранить')+'</div></section>'+
+      '<section class="glass cash-box"><b>Постоянные платежи</b><small class="mu">Сверяем расходы без проекта по статье и выбранному контрагенту в том же месяце. Зарплата поступает из ведомости.</small>'+
+      Object.keys(p).filter(k=>k.startsWith('cashRule:')).map(k=>{
+        const x=JSON.parse(p[k]);
+        return '<div class="cash-item"><div><b>'+esc(x.article)+'</b><small>'+esc(x.party||'Все контрагенты')+' · '+ruDateFull(x.date)+' · '+opts.find(a=>a[0]===x.every)?.[1]+(x.until?' до '+ruDateFull(x.until):'')+'</small></div><b>'+money(x.amount)+'</b>'+cashBtn('edit','Изменить',k)+'</div>';
+      }).join('')+
+      (!cash.edit?cashBtn('edit','+ Добавить платёж'):
+        '<label>Статья<select class="input" data-cash-field="article">'+reportOptions([['','Выберите статью'],...articles.map(a=>[a,a])],r.article)+'</select></label>'+
+        field('Контрагент · необязательно','party','text',r.party)+field('Сумма, ₽','amount','text',r.amount)+
+        field('Первый платёж','date','date',r.date)+'<label>Повторять<select class="input" data-cash-field="every">'+reportOptions(opts.map(([v,t])=>[String(v),t]),String(r.every))+'</select></label>'+
+        field('Последний день · необязательно','until','date',r.until)+'<div class="row wrap gap8">'+cashBtn('save','Сохранить',null,true)+cashBtn('cancel','Отменить')+(r.id?cashBtn('remove','Удалить правило'):'')+'</div>')+'</section>';
+  }
+  async function cashStore(id,after){
+    if(cash.saving||report.busy)return;
+    const state=cash;
+    const before=id==='cashReserve'?state.reserveBase:state.edit.base??null;
+    if(before===after){state.edit=null;return render();}
+    state.saving=true;report.busy=true;render();
+    try{
+      await saveReportPackage({id:KC.uid(),scope:reportDraftKey(),label:'Платёжный календарь',rows:[],config:[{section:'management',id,before,after}]});
+      state.edit=null;toast('Сохранено в журнале');
+    }catch(e){state.error=e.message;}
+    finally{state.saving=false;report.busy=false;render();}
+  }
+  function cashAction(a,b){
+    if(!canUseReports()||!cash||cash.scope!==agentScope()||cash.saving)return;
+    const v=b.dataset.v;
+    cash.error='';
+    if(a==='refresh'){cash.loaded=false;cash.docs.clear();}
+    if(a==='tab')cash.tab=v;
+    if(a==='shift'){const m=v?KC.shiftMonth(cash.month,+v):KC.today().slice(0,7);if(m>='2000-01'&&m<=KC.shiftMonth(KC.today().slice(0,7),36))cash.month=m;cash.day='';}
+    if(a==='kind')cash.kind=cash.kind===v?'':v;
+    if(a==='range')cash.days=+v;
+    if(a==='year')cash.year=String(Math.max(2000,Math.min(+KC.today().slice(0,4),+cash.year+Number(v))));
+    if(a==='day')cash.day=cash.day===v?'':v;
+    if(a==='new'){S.form={...newForm(),planned:true,date:(cash.tab==='month'&&cash.day)||(cash.month===KC.today().slice(0,7)?KC.today():cash.month+'-01')};return renderForm();}
+    if(a==='cancel')cash.edit=null;
+    if(a==='edit'){
+      const base=reportSettings.management[v];
+      cash.edit=v?{...JSON.parse(base),amount:String(JSON.parse(base).amount/100),id:v,base}:{date:KC.today(),every:'1'};
+    }
+    if(a==='remove'&&confirm('Убрать правило из прогноза? Фактические операции сохранятся.'))return cashStore(cash.edit.id,null);
+    if(a==='reserve'){
+      const amount=KC.parseMoney($('#cash-reserve').value);
+      if(!Number.isSafeInteger(amount)||amount<0)return toast('Проверьте размер резерва');
+      return cashStore('cashReserve',amount);
+    }
+    if(a==='save'){
+      const {id,article,party,date,until,every}=cash.edit,amount=KC.parseMoney(cash.edit.amount);
+      if(!article||!Number.isSafeInteger(amount)||amount<=0||!KC.validDate(date)||until&&until<date)return toast('Проверьте статью, сумму и даты');
+      return cashStore(id||'cashRule:'+KC.uid(),JSON.stringify({article,party:(party||'').trim(),date,until:until||'',every:Number(every),amount}));
+    }
+    render();
+  }
+  function cashLine(e){
+    const label=e.project?[e.project,e.label]:[e.label,''];
+    const action=e.id?'data-act="edit" data-id="'+esc(e.id)+'"':e.project?'data-act="openproject" data-p="'+esc(e.project)+'"':'';
+    const tag=action?'button':'div';
+    return '<'+tag+' class="cash-item" '+action+'><div><b><i class="cash-dot c-'+e.kind+'"></i>'+esc(label[0])+'</b><small>'+esc([label[1],e.source,ruDateFull(e.date)].filter(Boolean).join(' · '))+'</small></div><b class="'+(e.amount>0?'pos':'neg')+'">'+money(e.amount,{sign:true})+'</b></'+tag+'>';
+  }
+  function viewPayments(){
+    if(!canUseReports())return '';
+    if(!cash||cash.scope!==agentScope())resetPayments();
+    const c=cash,m=c.month,today=KC.today(),p=reportSettings.management||{};
+    let h='<div class="cash-view"><div class="row between wrap gap8"><h2 class="h2">Платёжный календарь</h2>'+cashBtn('refresh','Обновить')+'</div>';
+    if(c.error)h+='<div class="banner warn">'+esc(c.error)+'</div>';
+    if(!c.loaded){
+      if(!c.busy&&!c.error)queueMicrotask(()=>{if(c===cash&&S.view==='payments')loadPayments()});
+      return h+(c.error?'':'<p id="cash-load" role="status">Загружаем планы и сметы активных проектов…</p>')+'</div>';
+    }
+    h+='<div class="row wrap gap8">'+[['month','Месяц'],['list','Список'],['norms','Нормативы'],['rules','Правила']].map(([k,t])=>cashBtn('tab',t,k,c.tab===k)).join('')+'</div>';
+    if(c.saving)return h+'Сохраняем…</div>';
+    if(c.tab==='rules'){c.reserveBase=p.cashReserve??null;return h+cashRules(p)+'</div>';}
+    const horizon=KC.addDays(today,c.days-1).slice(0,7);
+    const d=KCPayments.calculate({today,selected:m,records:S.records,projects:S.meta.projects,leads:S.meta.leads,docs:c.docs,settings:p,days:c.days,year:c.year,salaries:paymentSalary(p,m>horizon?m:horizon)});
+    if(d.warnings.length&&c.tab!=='norms')h+='<details class="glass cash-note"><summary>Уточнить прогноз · '+d.warnings.length+'</summary>'+d.warnings.map(x=>'<p>'+esc(x)+'</p>').join('')+'</details>';
+    if(c.tab==='norms')return h+cashNorms(d.stats)+'</div>';
+    h+=cashChart(d,c.days);
+    const shown=d.events.filter(e=>(!c.filter||(c.filter==='fact')===e.fact)&&(!c.kind||e.kind===c.kind));
+    const sum=(sign,fact)=>shown.reduce((a,e)=>a+(e.fact===fact&&Math.sign(e.amount)===sign?Math.abs(e.amount):0),0);
+    h+='<div class="row between gap8">'+cashBtn('shift','‹','-1')+'<strong>'+KC.monthLabel(m)+'</strong>'+cashBtn('shift','›','1')+cashBtn('shift','Сегодня')+'</div>'+
+      '<details class="glass cash-note"><summary>К концу месяца · '+money(d.balance)+'</summary>'+
+      (d.low!=null?'<p class="small">Минимум '+money(d.low)+(d.risk?' · ниже резерва с '+ruDateFull(d.risk):'')+'</p>':'')+
+      '<div class="cash-stats"><span>По фильтру</span><span>Приход</span><span>Расход</span><b>Факт</b><b class="pos">'+money(sum(1,true))+'</b><b class="neg">'+money(sum(-1,true))+'</b><b>План</b><b>'+money(sum(1,false))+'</b><b>'+money(sum(-1,false))+'</b></div></details>';
+    if(d.overdue.length&&m>=today.slice(0,7))h+='<details class="glass cash-note"><summary>Срок прошёл · '+d.overdue.length+'</summary><small>Нет подтверждения оплаты. Эти суммы не меняют будущий остаток.</small>'+d.overdue.map(cashLine).join('')+'</details>';
+    h+='<div class="cash-select"><select class="input" aria-label="Вид платежа" data-cash-filter="filter">'+reportOptions([['','Все платежи'],['plan','План'],['fact','Факт']],c.filter)+'</select><select class="input" aria-label="Группа" data-cash-filter="kind">'+reportOptions([['','Все группы'],...Object.entries(KCPayments.labels)],c.kind)+'</select></div>';
+    if(c.tab==='month'){
+      h+='<section class="glass cash-box"><div class="cash-grid">'+'Пн Вт Ср Чт Пт Сб Вс'.split(' ').map(x=>'<small>'+x+'</small>').join('');
+      for(const [date,balance] of Object.entries(d.balances)){
+        const kinds=[...new Set(shown.filter(e=>e.date===date).map(e=>e.kind))];
+        h+='<button class="cash-day '+(date===today?'today ':'')+(date>=today&&balance<d.reserve?'low ':'')+(date===c.day?'chosen':'')+'" data-act="cash-day" data-v="'+date+'" aria-label="'+ruDateFull(date)+'" style="grid-column:'+((new Date(date).getUTCDay()+6)%7+1)+'">'+Number(date.slice(-2))+'<span>'+kinds.map(k=>'<i class="cash-dot c-'+k+'"></i>').join('')+'</span></button>';
+      }
+      h+='</div><div class="row wrap gap8">'+[...new Set(shown.map(e=>e.kind))].map(k=>'<button class="cash-key" data-act="cash-kind" data-v="'+k+'"><i class="cash-dot c-'+k+'"></i>'+KCPayments.labels[k]+'</button>').join('')+'</div></section>';
+    }
+    const day=c.tab==='month'?c.day:'';
+    const list=shown.filter(e=>!day||e.date===day);
+    h+='<section class="glass cash-box"><div class="row between wrap gap8"><b>'+(day?ruDateFull(day):'Платежи месяца')+'</b>'+cashBtn('new','+ Запланировать')+'</div>'+
+      (day?'<small>К концу дня · '+money(d.balances[day])+'</small>':'')+(list.map(cashLine).join('')||'<small class="mu">Нет платежей</small>')+'</section>';
+
+    if(d.stages.length)h+='<details class="glass cash-note"><summary>Сроки проектов · '+d.stages.length+'</summary><small>Плановые даты завершения этапов по рабочим дням. Отгрузка по отметке или сроку договора.</small>'+
+      d.stages.map(x=>'<details class="report-article"><summary>'+esc(x.name)+'</summary>'+x.dates.map(([title,date])=>frow(title,esc(ruDateFull(date)))).join('')+'</details>').join('')+'</details>';
+    return h+'<details class="glass cash-note"><summary>Как рассчитан прогноз</summary><p>Остаток учитывает все группы, балансы Альфы, наличных и Промос. Наличные включены по учётному остатку. Личный кредитный счёт исключён. График всегда начинается сегодня. Планы и сметы перечитываются при открытии или по кнопке «Обновить». План месяца включает и неподтверждённые суммы с прошедшим сроком.</p><p>Договор 70/30 с учётом поступлений. Проектирование на 9-й рабочий день, закупка на 10-й, производство на 12-й, доставка на 22-й. Остаток к отгрузке. Монтаж с 36-го рабочего дня при стандартном сроке, на три рабочих дня. Дата монтажа из карточки приоритетна.</p><p>Приоритет у Excel. Без файла используем смету и норматив 50% с проектированием внутри. Налог, прибыль, ДРР и доля постоянных из Excel не добавляются.</p>'+
+      '</details></div>';
+  }
+
     var renderOps;
   function managedOps(){
     const p=reportSettings?.management||{};
     if(renderOps?.rows)return renderOps.rows;
-    const rows=!Object.keys(p).length?S.records.filter(r=>r.wallet!=='credit'):Management.calculate(S.records,p,KC.today(),KC.today()).ops;
+    const rows=!Object.keys(p).some(k=>!k.startsWith('cashRule:')&&k!=='cashReserve')?S.records.filter(r=>r.wallet!=='credit'):Management.calculate(S.records,p,KC.today(),KC.today()).ops;
     if(renderOps)renderOps.rows=rows;
     return rows;
   }
   function mgmtTitle(k){
+    if(k==='cashReserve'||k.startsWith('cashRule:'))return 'Платёжный календарь';
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payTitle(k);
     if(k.startsWith('channel:'))return 'Источник · '+k.slice(8);
     if(k.startsWith('budget:'))return 'Бюджет · '+k.slice(7,14)+' · '+k.slice(15);
@@ -6480,6 +6897,8 @@ const Management = (function(){
   }
   function mgmtValue(k,v){
     if(v==null)return '—';
+    if(k==='cashReserve')return 'Резерв '+money(v);
+    if(k.startsWith('cashRule:')){const r=JSON.parse(v);return r.article+' · '+money(r.amount)+' · '+r.date;}
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payValue(k,v);
     if(k.startsWith('channel:'))return v;
     return /^(interest|rate|budget):/.test(k)?money(v):Management.labels[v]||v;
@@ -7076,7 +7495,7 @@ const Management = (function(){
         reportSettings=fresh;
       }catch(e){report.error='Не удалось загрузить настройки учёта.';if(['reports','payroll'].includes(S.view))render();return;}
       lsSet(pref()+'report_rules',JSON.stringify(CFG.firebase?publicSettings(reportSettings):reportSettings));idbFlush();
-      if (['reports','projects','payroll'].includes(S.view) && !document.activeElement?.matches('#main input,#main select')) render();
+      if (['reports','projects','payroll','payments'].includes(S.view) && !document.activeElement?.matches('#main input,#main select')) render();
     },function () {
       report.error='Не удалось загрузить правила отчёта из Firestore.';
       if (['reports','payroll'].includes(S.view)) render();
@@ -7148,8 +7567,8 @@ const Management = (function(){
     report.preview=Object.assign(plan,{id:KC.uid(),scope:scope,page:0,label:after?'Откат до выбранного сохранения':'Откат пакета',
       rollbackOf:selected.map(function (row) {return row.id;})});
   }
-  async function saveReportPackage() {
-    var plan=report.preview, valid=function () {return plan.scope===reportDraftKey()&&canUseReports();};
+  async function saveReportPackage(plan=report.preview) {
+    var valid=function () {return plan.scope===reportDraftKey()&&canUseReports();};
     var batchSize=80;
     var parts=Math.max(1,Math.ceil(plan.rows.length/batchSize)), done=0, projectsDone=0;
     for (var index=0;index<parts;index++) {
@@ -7246,7 +7665,7 @@ const Management = (function(){
     report.notice='Сохранено операций: '+done+'.'+(projectsDone?' Обновлено проектов: '+projectsDone+'.':'')+' Изменения записаны в журнал.';
     report.savedList=plan.rows.some(r=>r.after.article&&r.kind!=='project')&&!plan.rollbackOf ?
       {...plan,readOnly:true,page:0,label:'Сохранённые изменения'} : null;
-    report.preview=null;
+    if(report.preview===plan)report.preview=null;
     await loadReportJournal();
   }
   function reportChangeLabel(field) {
@@ -8687,7 +9106,7 @@ const Management = (function(){
   }
 
   /* ---------- общий рендер и события ---------- */
-  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['contacts', 'Контакты', 'contacts'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['reports', 'Отчёты', 'reports'], ['payroll','Зарплата','payroll'], ['settings', 'Настройки', 'gear']];
+  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['contacts', 'Контакты', 'contacts'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj'], ['calendar', 'Календарь', 'calendar'], ['payments','Платежи','payments'], ['catalog', 'Каталог', 'catalog'], ['reports', 'Отчёты', 'reports'], ['payroll','Зарплата','payroll'], ['settings', 'Настройки', 'gear']];
   function render(refreshCatalog) {
     document.documentElement.setAttribute('data-theme', S.theme);
     if (teamEnabled && !Remote.ready) {
@@ -8708,9 +9127,9 @@ const Management = (function(){
     }
     if (refreshCatalog !== true && S.view === 'catalog' && $('#main [data-catalog-page]')) return;
     renderOps={};
-    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'contacts' ? viewContacts() : S.view === 'payroll' ? viewPayroll() : S.view === 'reports' ? viewReports() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
+    var body = S.view==='payments'?viewPayments(): S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'contacts' ? viewContacts() : S.view === 'payroll' ? viewPayroll() : S.view === 'reports' ? viewReports() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
     renderOps=null;
-    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return ['reports','payroll'].includes(n[0]) ? canUseReports() : !['publications','agents'].includes(n[0]) || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
+    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return ['reports','payroll','payments'].includes(n[0]) ? canUseReports() : !['publications','agents'].includes(n[0]) || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;
     var navBefore = $('.nav'), navLeft = navBefore ? navBefore.scrollLeft : 0, navTop = navBefore ? navBefore.scrollTop : 0;
@@ -8737,6 +9156,7 @@ const Management = (function(){
     if (teamEnabled && !Remote.ready && a !== 'signin') return;
     if(a==='material-lock')return toggleMaterialLock();
     if (a.indexOf('sales-')===0)return salesAction(a,t);
+    if(a.startsWith('cash-'))return cashAction(a.slice(5),t);
     if (a.indexOf('pay-')===0)return payAction(a,t);
     if (a.indexOf('report-') === 0) return reportAction(a,t);
     if (a.indexOf('contact-') === 0) return contactAction(a,t);
@@ -8764,7 +9184,7 @@ const Management = (function(){
       S.modal = null; renderModal(); return applyStatement(m.wallet, rows, m.name);
     }
     e.preventDefault && t.tagName === 'A' && e.preventDefault();
-    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign(publicationUrl()); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'contacts') { render(); return loadContacts(); } if (nv === 'reports'||nv === 'payroll') { render(); return refreshReportHistory(); } if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
+    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign(publicationUrl()); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } if(nv==='payments')resetPayments(); S.view = nv; if (nv === 'contacts') { render(); return loadContacts(); } if (nv === 'reports'||nv === 'payroll') { render(); return refreshReportHistory(); } if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
     if (a === 'calendar-day') {
       calendarDay = t.getAttribute('data-date');
       render();
@@ -8846,6 +9266,7 @@ const Management = (function(){
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    if(e.target.dataset.cashField&&cash?.edit){cash.edit[e.target.dataset.cashField]=e.target.value;return;}
     if(e.target.matches('input:not([type=checkbox])[data-cost],input[data-line]'))return editCost(e.target);
     if (e.target.id==='agent-response' && $('[data-profile-part]')) {
       var parsed=KCContacts.parseProfile(e.target.value);
@@ -8959,7 +9380,7 @@ const Management = (function(){
       var draft = S.pcard.estimateDraft, field = e.target.getAttribute('data-estimate-field');
       if (field==='supplier' && draft.supplier!==e.target.value) draft.supplierContactId='';
       draft[field] = e.target.value;
-      if (field !== 'quantity') draft.catalogItem = null;
+      if (field !== 'quantity' && field !== 'sumText') draft.catalogItem = null;
       if (field === 'name' || field === 'article') {
         draft.catalogQuery = e.target.value;
         requestCatalogSearch(catalogState(), draft.catalogQuery);
@@ -8982,6 +9403,8 @@ const Management = (function(){
     if (S.form) onFormInput(e);
   }
   function onChange(e) {
+    if(e.target.dataset.cashField&&cash?.edit){cash.edit[e.target.dataset.cashField]=e.target.value;return;}
+    if(e.target.dataset.cashFilter&&cash){cash[e.target.dataset.cashFilter]=e.target.value;return render();}
     if(e.target.id==='f-material')return onFormInput(e);
     if(e.target.id==='cost-file'){const file=e.target.files[0];if(file)uploadCost(file);return;}
     if(e.target.matches('select[data-cost],select[data-line],input[type=checkbox][data-cost]'))return editCost(e.target);
@@ -9069,7 +9492,7 @@ const Management = (function(){
 
   function init() {
     var view = new URLSearchParams(location.search).get('view');
-    if (['ops','projects','leads','contacts','tasks','agents','calendar','catalog','reports','payroll','settings'].includes(view)) S.view = view;
+    if (['ops','projects','leads','contacts','tasks','agents','calendar','payments','catalog','reports','payroll','settings'].includes(view)) S.view = view;
     storageInit().then(start);
   }
   function start() {

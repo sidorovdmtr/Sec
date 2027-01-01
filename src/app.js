@@ -152,6 +152,7 @@
     Remote.ready = allowed;
     Team.state = state;
     if (wasReady && !allowed) {
+      cash=null;
       if (contactPicker) closeContactPicker();
       contactPage.rows=[];contactPage.draft=null;contactPage.before=null;contactPage.mode='';contactImport=null;
       clearTimeout(Remote.timer);
@@ -417,6 +418,7 @@
 
   /* ---------- вспомогательное ---------- */
   var ICON = {
+    payments:'<rect x="2" y="5" width="20" height="16" rx="3"/><path d="M7 3v4M17 3v4M2 10h20M10 19v-7h3a2 2 0 0 1 0 4H9m0 2h4"/>',
     payroll: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 7h8M8 12h2m4 0h2M8 16h2m4 0h2"/>',
     reports: '<path d="M4 3v17h17M8 16v-4m5 4V8m5 8V5"/>',
     contacts: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="9" r="2"/><path d="M7 16a5 5 0 0 1 10 0"/>',
@@ -2469,10 +2471,10 @@
       { label: 'Дата прайса', text: item.date }
     ].filter(function (note) { return note.text; });
   }
-  var estimateEditFields = ['name', 'article', 'quantity', 'unit', 'supplier'];
+  var estimateEditFields = ['name', 'article', 'quantity', 'unit', 'supplier','sumText'];
   function estimateItemForm(draft, readOnly) {
     if (!draft || readOnly) return '';
-    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Контрагент', 100]];
+    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Контрагент', 100],['sumText','Сумма позиции, ₽',24]];
     return '<div class="glass shipment-form row gap8 wrap">' + fields.map(function (field) {
       var searchField = field[0] === 'name' || field[0] === 'article';
       return '<label class="cflabel"><span>' + field[1] + '</span><input class="input" type="text" data-estimate-field="' + field[0] + '"' +
@@ -2485,6 +2487,7 @@
     var card = S.pcard, draft = card.estimateDraft, key = projectEstimateKey();
     if (!draft || draft.busy) return;
     var name = draft.name.trim(), quantity = draft.quantity.trim();
+    if(draft.sumText?.trim()&&!(KC.parseMoney(draft.sumText)>0))return toast('Проверьте сумму позиции');
     if (!name || !quantity) return toast('Введите наименование и количество.');
     if (draft.supplier.trim()&&!draft.supplierContactId) {
       var value=draft.supplier;
@@ -2494,7 +2497,7 @@
       } catch (error) {return toast(error.message);}
       finally {draft.busy=false;}
     }
-    var item = { name: name, quantity: quantity, article: draft.article.trim(), unit: draft.unit.trim(), supplier: draft.supplier.trim(), supplierContactId:draft.supplierContactId||'',
+    var item = { sumText:(draft.sumText||'').trim(), name: name, quantity: quantity, article: draft.article.trim(), unit: draft.unit.trim(), supplier: draft.supplier.trim(), supplierContactId:draft.supplierContactId||'',
       manual: true, inStock: false, loaded: false, notes: estimateCatalogNotes(draft.catalogItem), cancellations: [], status: estimateStages.map(function () { return false; }) };
     var revision = KC.uid();
     draft.busy = true;
@@ -2568,7 +2571,7 @@
       group.rows.push('<li class="glass estimate-item' + (assembled ? ' estimate-item-assembled' : '') + '" data-estimate-index="' + index + '" data-estimate-search="' + esc(estimateSearchTerms(row.name + ' ' + row.article)) + '">' + estimatePhotoHtml(row, index, readOnly || assembled) +
         '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') +
         (readOnly || draft ? '' : editButton('pc-estimate-edit', 'Редактировать позицию «' + row.name + '»', ' data-row="' + index + '"')) + '</div>' +
-        '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
+        '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + (row.sumText?'<br>'+esc(row.sumText)+' ₽':'')+'</div>' +
         '<label class="estimate-supplier cflabel"><span>Контрагент</span><input class="input" type="text" data-estimate-supplier="' + index + '" list="estimate-supplier-suggestions" autocomplete="off" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' + (readOnly || assembled || row.inStock?'':contactPickButton('supplier',index,row.supplierContactId)) +
         (notes ? '<div class="estimate-notes small mu">' + notes + '</div>' : '') +
         '<div class="estimate-progress">' + quick + '<label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly || assembled ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
@@ -2658,6 +2661,7 @@
         if (header < 0) return;
         var cols = table[header].map(function (cell) { return String(cell).trim().toLowerCase().replace(/ё/g, 'е'); });
         var nameCol = cols.findIndex(function (cell) { return /^наименование/.test(cell); });
+        var sumCol=cols.findIndex(c=>/^(сумма|стоимость позиции|итого)(,? (руб\.?|₽))?$/.test(c));
         var qtyCol = cols.findIndex(function (cell) { return /^(кол-во|количество)$/.test(cell); });
         if (qtyCol < 0) return;
         var noteCols = cols.reduce(function (out, col, i) { if (/^примечани/.test(col)) out.push(i); return out; }, []);
@@ -2669,7 +2673,7 @@
         table.slice(header + 1).forEach(function (row) {
           var title = String(row[nameCol] || '').trim(), quantity = String(row[qtyCol] || '').trim();
           if (!title || !quantity || /^(итого|всего)(?:\s|:|$)/i.test(title)) return;
-          items.push({ name: title, quantity: quantity, article: String(row[cols.indexOf('артикул')] || '').trim(), unit: String(row[cols.indexOf('ед. изм.')] || '').trim(),
+          items.push({ sumText:sumCol<0?'':String(row[sumCol]||'').trim(), name: title, quantity: quantity, article: String(row[cols.indexOf('артикул')] || '').trim(), unit: String(row[cols.indexOf('ед. изм.')] || '').trim(),
             notes: noteCols.map(function (i) { return { label: String(table[header][i]).trim(), text: String(row[i] || '').trim() }; }).filter(function (n) { return n.text; }),
             supplier: String(row[supplierCol] || '').trim(), inStock: marked(row[stockCol]), cancellations: [],
             status: statusCols.map(function (i, stage) { return (stage === estimateAssembly || !marked(row[stockCol])) && marked(row[i]); }) });
@@ -2760,7 +2764,7 @@
       var index = a === 'pc-estimate-edit' ? Number(t.getAttribute('data-row')) : null;
       var estimate = projectEstimates.get(projectEstimateKey()), row = index === null ? null : estimate && estimate.items[index];
       if (index !== null && !row) return;
-      var draft = { name: '', article: '', quantity: '', unit: '', supplier: '', index: index,
+      var draft = { name: '', article: '', quantity: '', unit: '', supplier: '', sumText:'', index: index,
         revision: t.closest('.project-estimate').getAttribute('data-estimate-revision'), original: row };
       if (row) {
         estimateEditFields.forEach(function (field) { draft[field] = row[field] || ''; });
@@ -3785,6 +3789,7 @@
     catalogRefresh(state);
   }
 
+  /* PAYMENTS */
   /* MANAGEMENT_UI */
   function emptyReportSettings() {return {names:{},locks:{},years:{},reviewed:{},management:{}};}
   var reportSettings=emptyReportSettings(), reportWatch=null;
@@ -3827,7 +3832,7 @@
         reportSettings=fresh;
       }catch(e){report.error='Не удалось загрузить настройки учёта.';if(['reports','payroll'].includes(S.view))render();return;}
       lsSet(pref()+'report_rules',JSON.stringify(CFG.firebase?publicSettings(reportSettings):reportSettings));idbFlush();
-      if (['reports','projects','payroll'].includes(S.view) && !document.activeElement?.matches('#main input,#main select')) render();
+      if (['reports','projects','payroll','payments'].includes(S.view) && !document.activeElement?.matches('#main input,#main select')) render();
     },function () {
       report.error='Не удалось загрузить правила отчёта из Firestore.';
       if (['reports','payroll'].includes(S.view)) render();
@@ -3899,8 +3904,8 @@
     report.preview=Object.assign(plan,{id:KC.uid(),scope:scope,page:0,label:after?'Откат до выбранного сохранения':'Откат пакета',
       rollbackOf:selected.map(function (row) {return row.id;})});
   }
-  async function saveReportPackage() {
-    var plan=report.preview, valid=function () {return plan.scope===reportDraftKey()&&canUseReports();};
+  async function saveReportPackage(plan=report.preview) {
+    var valid=function () {return plan.scope===reportDraftKey()&&canUseReports();};
     var batchSize=80;
     var parts=Math.max(1,Math.ceil(plan.rows.length/batchSize)), done=0, projectsDone=0;
     for (var index=0;index<parts;index++) {
@@ -3997,7 +4002,7 @@
     report.notice='Сохранено операций: '+done+'.'+(projectsDone?' Обновлено проектов: '+projectsDone+'.':'')+' Изменения записаны в журнал.';
     report.savedList=plan.rows.some(r=>r.after.article&&r.kind!=='project')&&!plan.rollbackOf ?
       {...plan,readOnly:true,page:0,label:'Сохранённые изменения'} : null;
-    report.preview=null;
+    if(report.preview===plan)report.preview=null;
     await loadReportJournal();
   }
   function reportChangeLabel(field) {
@@ -5438,7 +5443,7 @@
   }
 
   /* ---------- общий рендер и события ---------- */
-  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['contacts', 'Контакты', 'contacts'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj'], ['calendar', 'Календарь', 'calendar'], ['catalog', 'Каталог', 'catalog'], ['reports', 'Отчёты', 'reports'], ['payroll','Зарплата','payroll'], ['settings', 'Настройки', 'gear']];
+  var NAV = [['ops', 'Операции', 'ops'], ['projects', 'Проекты', 'proj'], ['leads', 'Лиды', 'lead'], ['contacts', 'Контакты', 'contacts'], ['tasks', 'Задачи', 'task'], ['agents', 'Агенты', 'robot'], ['publications', 'Публикации', 'proj'], ['calendar', 'Календарь', 'calendar'], ['payments','Платежи','payments'], ['catalog', 'Каталог', 'catalog'], ['reports', 'Отчёты', 'reports'], ['payroll','Зарплата','payroll'], ['settings', 'Настройки', 'gear']];
   function render(refreshCatalog) {
     document.documentElement.setAttribute('data-theme', S.theme);
     if (teamEnabled && !Remote.ready) {
@@ -5459,9 +5464,9 @@
     }
     if (refreshCatalog !== true && S.view === 'catalog' && $('#main [data-catalog-page]')) return;
     renderOps={};
-    var body = S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'contacts' ? viewContacts() : S.view === 'payroll' ? viewPayroll() : S.view === 'reports' ? viewReports() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
+    var body = S.view==='payments'?viewPayments(): S.view === 'projects' ? viewProjects() : S.view === 'leads' ? viewLeads() : S.view === 'tasks' ? viewTasks() : S.view === 'contacts' ? viewContacts() : S.view === 'payroll' ? viewPayroll() : S.view === 'reports' ? viewReports() : S.view === 'agents' ? viewAgentTasks() : S.view === 'calendar' ? viewCalendar() : S.view === 'catalog' ? viewCatalog() : S.view === 'settings' ? viewSettings() : viewOps();
     renderOps=null;
-    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return ['reports','payroll'].includes(n[0]) ? canUseReports() : !['publications','agents'].includes(n[0]) || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
+    var nav = '<nav class="nav" aria-label="Разделы">' + NAV.filter(function (n) { return ['reports','payroll','payments'].includes(n[0]) ? canUseReports() : !['publications','agents'].includes(n[0]) || canSeePublisherTasks(); }).map(function (n) { return '<button type="button" class="' + (S.view === n[0] ? 'on' : '') + '" data-act="nav" data-v="' + n[0] + '"' + (n[0] === 'agents' ? ' aria-label="Задачи для агентов"' : '') + '>' + svg(n[2], 22) + n[1] + (n[0] === 'settings' && openDecisionsCount() ? '<span class="badge" role="img" aria-label="Нужно решение по выпискам: ' + openDecisionsCount() + '">' + openDecisionsCount() + '</span>' : '') + '</button>'; }).join('') + '</nav>';
     var fab = S.view === 'ops' ? '<button type="button" class="fab" data-act="newrec" aria-label="Новая операция">' + svg('plus', 26) + '</button>' : '';
     var kb0 = $('#kb'), kbl = kb0 ? kb0.scrollLeft : 0;
     var navBefore = $('.nav'), navLeft = navBefore ? navBefore.scrollLeft : 0, navTop = navBefore ? navBefore.scrollTop : 0;
@@ -5488,6 +5493,7 @@
     if (teamEnabled && !Remote.ready && a !== 'signin') return;
     if(a==='material-lock')return toggleMaterialLock();
     if (a.indexOf('sales-')===0)return salesAction(a,t);
+    if(a.startsWith('cash-'))return cashAction(a.slice(5),t);
     if (a.indexOf('pay-')===0)return payAction(a,t);
     if (a.indexOf('report-') === 0) return reportAction(a,t);
     if (a.indexOf('contact-') === 0) return contactAction(a,t);
@@ -5515,7 +5521,7 @@
       S.modal = null; renderModal(); return applyStatement(m.wallet, rows, m.name);
     }
     e.preventDefault && t.tagName === 'A' && e.preventDefault();
-    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign(publicationUrl()); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } S.view = nv; if (nv === 'contacts') { render(); return loadContacts(); } if (nv === 'reports'||nv === 'payroll') { render(); return refreshReportHistory(); } if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
+    if (a === 'nav') { var nv = t.getAttribute('data-v'); if (nv === 'publications') { if (canSeePublisherTasks()) location.assign(publicationUrl()); return; } if (nv === 'projects' && S.view !== 'projects') S.anOpen = false; if (nv === 'settings' && S.view !== 'settings') { S.artListOpen = false; S.logOpen = false; } if(nv==='payments')resetPayments(); S.view = nv; if (nv === 'contacts') { render(); return loadContacts(); } if (nv === 'reports'||nv === 'payroll') { render(); return refreshReportHistory(); } if (nv === 'agents') { agentPage.selected = null; agentPage.create = false; agentPage.message = ''; return loadAgentTasks(); } return render(true); }
     if (a === 'calendar-day') {
       calendarDay = t.getAttribute('data-date');
       render();
@@ -5597,6 +5603,7 @@
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    if(e.target.dataset.cashField&&cash?.edit){cash.edit[e.target.dataset.cashField]=e.target.value;return;}
     if(e.target.matches('input:not([type=checkbox])[data-cost],input[data-line]'))return editCost(e.target);
     if (e.target.id==='agent-response' && $('[data-profile-part]')) {
       var parsed=KCContacts.parseProfile(e.target.value);
@@ -5710,7 +5717,7 @@
       var draft = S.pcard.estimateDraft, field = e.target.getAttribute('data-estimate-field');
       if (field==='supplier' && draft.supplier!==e.target.value) draft.supplierContactId='';
       draft[field] = e.target.value;
-      if (field !== 'quantity') draft.catalogItem = null;
+      if (field !== 'quantity' && field !== 'sumText') draft.catalogItem = null;
       if (field === 'name' || field === 'article') {
         draft.catalogQuery = e.target.value;
         requestCatalogSearch(catalogState(), draft.catalogQuery);
@@ -5733,6 +5740,8 @@
     if (S.form) onFormInput(e);
   }
   function onChange(e) {
+    if(e.target.dataset.cashField&&cash?.edit){cash.edit[e.target.dataset.cashField]=e.target.value;return;}
+    if(e.target.dataset.cashFilter&&cash){cash[e.target.dataset.cashFilter]=e.target.value;return render();}
     if(e.target.id==='f-material')return onFormInput(e);
     if(e.target.id==='cost-file'){const file=e.target.files[0];if(file)uploadCost(file);return;}
     if(e.target.matches('select[data-cost],select[data-line],input[type=checkbox][data-cost]'))return editCost(e.target);
@@ -5820,7 +5829,7 @@
 
   function init() {
     var view = new URLSearchParams(location.search).get('view');
-    if (['ops','projects','leads','contacts','tasks','agents','calendar','catalog','reports','payroll','settings'].includes(view)) S.view = view;
+    if (['ops','projects','leads','contacts','tasks','agents','calendar','payments','catalog','reports','payroll','settings'].includes(view)) S.view = view;
     storageInit().then(start);
   }
   function start() {
