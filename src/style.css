@@ -468,3 +468,6 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .plan-links label{margin:10px 0}
 .plan-links select{max-width:100%}
 .plan-report button{max-width:100%;height:auto;white-space:normal}
+.plan-materials{border:1px solid var(--div);border-radius:12px;padding:8px 10px}
+.plan-materials summary{font-weight:600;cursor:pointer;color:var(--acc1)}
+.plan-materials .plan-row{padding:7px 0}

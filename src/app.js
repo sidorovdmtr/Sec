@@ -491,6 +491,7 @@
     var miss = KC.missingFields(r);
     if (miss.length) p.push('<span class="pill bad">не заполнено: ' + esc(miss.join(', ')) + '</span>');
     if (KC.isSalesAdvance(r)) p.push('<span class="pill warn">Авансовый платёж</span>');
+    if (KC.materialKey(r)) p.push('<span class="pill">'+KC.materialCategories[r.materialCategory]+'</span>');
     if (r.autofill === 'suggested') p.push('<span class="pill warn">статья подставлена</span>');
     return p.join('');
   }
@@ -972,7 +973,7 @@
     var f = newForm();
     if (rec) {
       f.editId = rec.id; f.type = KC.isTransfer(rec) ? 'transfer' : (rec.amount < 0 ? 'expense' : 'income');
-      f.amount = String(Math.abs(rec.amount) / 100).replace('.', ','); f.wallet = rec.wallet; f.counterparty = rec.counterparty; f.contactId = rec.contactId || ''; f.article = rec.article; f.salesAdvance = KC.isSalesAdvance(rec); f.project = rec.project;
+      f.amount = String(Math.abs(rec.amount) / 100).replace('.', ','); f.wallet = rec.wallet; f.counterparty = rec.counterparty; f.contactId = rec.contactId || ''; f.article = rec.article; f.materialCategory=KC.materialKey(rec); f.salesAdvance = KC.isSalesAdvance(rec); f.project = rec.project;
       f.description = rec.description; f.date = rec.date; f.planned = rec.planned; f.artSuggested = rec.autofill === 'suggested'; f.locked = rec.source === 'bank' || !!rec.bankKey;
     }
     S.form = f; renderForm();
@@ -1002,6 +1003,8 @@
         '<div class="field"><label>Со счёта</label>' + walletBtns(f.wallet, 'wallet') + '</div>' +
         '<div class="field"><label for="f-cp">Контрагент</label><input id="f-cp" class="input" type="text" enterkeyhint="next" autocomplete="off" value="' + esc(f.counterparty) + '"><div class="sug" id="sug-f-cp"></div>' + contactPickButton('operation',null,f.contactId || operationContact(f.counterparty)?.id) + '</div>' +
         '<div class="field"><label for="f-art">Статья</label><input id="f-art" class="input ' + (f.artSuggested ? 'suggested' : '') + '" type="text" enterkeyhint="next" autocomplete="off" placeholder="Выберите из списка" value="' + esc(f.article) + '"><div class="sug" id="sug-f-art"></div><div class="tiny" id="arthint" style="color:var(--warntx)">' + (!S.meta.articles.filter(function (x) { return !x.system && !x.archived; }).length ? 'Справочник статей пуст: добавьте статьи в Настройках. ' : '') + (f.artSuggested ? 'Предложена по контрагенту. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '') + '</div></div>' +
+        (f.type==='expense'?'<div class="field"><label for="f-material">Категория материала</label><select class="input" id="f-material">'+
+          reportOptions([['','Без категории'],...Object.entries(KC.materialCategories)],f.materialCategory||'')+'</select></div>':'')+
         '<div id="advance-field" hidden><label class="row gap8"><input type="checkbox" id="f-advance"'+(f.salesAdvance?' checked':'')+'>Авансовый платёж</label>'+
         '<div class="tiny mu">Уменьшает остаток к оплате. Срок и продажа начнутся с первого поступления без этой отметки.</div></div>'+
         '<div class="field"><label for="f-proj">Проект</label><input id="f-proj" class="input" type="text" enterkeyhint="next" autocomplete="off" placeholder="Поиск по буквам" value="' + esc(f.project) + '"><div class="sug" id="sug-f-proj"></div></div>' +
@@ -1103,6 +1106,7 @@
     var v = e.target.value;
     if (id === 'f-amount') f.amount = v;
     else if (id === 'f-cp') { setOperationCounterparty(v); showSug(id); }
+    else if (id === 'f-material') f.materialCategory=v;
     else if (id === 'f-advance') f.salesAdvance = e.target.checked;
     else if (id === 'f-art') {
       var match = KC.furnitureSale(v) && KC.findArticle(S.meta.articles,v.trim());
@@ -1150,9 +1154,10 @@
       } catch (error) {if (S.form===f) {f.errors=[error.message];renderErrs();}return;}
       finally {delete f.linking;}
     }
-    var fields = { salesAdvance:!!f.salesAdvance && KC.furnitureSale(f.article) && signed>0, contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: KCReports.nameAfter(f.counterparty.trim(),reportSettings.names), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
+    var fields = { materialCategory:signed<0?f.materialCategory||'':'', salesAdvance:!!f.salesAdvance && KC.furnitureSale(f.article) && signed>0, contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: KCReports.nameAfter(f.counterparty.trim(),reportSettings.names), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
     if (f.editId) {
       var rec = byId(f.editId), patch = { contactId:contactId, counterparty: fields.counterparty, article: fields.article, project: fields.project, description: fields.description, planned: fields.planned, autofill: fields.autofill };
+      if(fields.materialCategory||rec.materialCategory)patch.materialCategory=fields.materialCategory;
       if (fields.salesAdvance || rec.salesAdvance) patch.salesAdvance = fields.salesAdvance;
       if (!f.locked) { patch.amount = signed; patch.wallet = f.wallet; patch.date = f.date; if (rec.wallet !== f.wallet) patch.bankState = KC.defaultBankState(f.wallet, rec.source); }
       commit({ patches: [{ id: rec.id, patch: patch }] }, 'update', 'Изменена операция ' + money(signed) + (fields.article ? ' (' + fields.article + ')' : ''), rec.id);
@@ -5659,6 +5664,7 @@
     if (S.form) onFormInput(e);
   }
   function onChange(e) {
+    if(e.target.id==='f-material')return onFormInput(e);
     if(e.target.id==='cost-file'){const file=e.target.files[0];if(file)uploadCost(file);return;}
     if(e.target.matches('select[data-cost],select[data-line],input[type=checkbox][data-cost]'))return editCost(e.target);
     if(e.target.id==='sales-year'||e.target.id==='sales-month'){

@@ -3,7 +3,15 @@ const KCCostPlan = (function(){
   const norm=v=>String(v??'').toLowerCase().replace(/ё/g,'е').replace(/²/g,'2').replace(/[^а-яa-z0-9]+/g,' ').trim();
   const areaLabel=v=>/^(общая |суммарная )?площадь( всех)? листов(ого|ых)?( материал[а-я]*)?( м2| кв м)?$/.test(norm(v));
   const metrics={fixed:'Доля постоянных расходов',profit:'Чистая прибыль',tax:'Налог',drr:'ДРР'};
-  const direct={body:'Листовой материал · корпус',front:'Листовой материал · фасады',production:'Производство',design:'Проектирование',hardware:'Фурнитура',top:'Столешница'};
+  const direct={...KC.materialCategories,production:'Производство',design:'Проектирование'};
+  const materialLabels={...KC.materialCategories,unspecified:'Материалы без категории'};
+  function materialGroup(op){
+    const explicit=KC.materialKey(op);
+    if(explicit)return explicit;
+    const inferred=category(op.article);
+    if(Object.hasOwn(KC.materialCategories,inferred))return inferred;
+    return /^(закупка |покупка |приобретение )?(листовы[ех] |листовой |строительные )?материал(ы|а|ов)?( |$)|^(лдсп|мдф|дсп)$/.test(norm(op.article))?'unspecified':'';
+  }
   function category(name,description=''){
     const a=norm(name);
     if(/^(доля )?постоянн|^косвенные расходы/.test(a))return 'fixed';
@@ -12,7 +20,8 @@ const KCCostPlan = (function(){
     if(/^(дрр|доля рекламных расходов)( |$)/.test(a))return 'drr';
     if(/^(проектирование|проектировщик|услуги проектировщика)( |$)/.test(a)||a==='проект'||
        (/^услуги подрядчик(а|ов)$/.test(a)&&/^(проект|проектирование|проектировщик)( |$)/.test(norm(description))))return 'design';
-    const hits=[['body',/корпус/],['front',/фасад/],['production',/^производство( |$)/],['hardware',/фурнитур/],['top',/столешниц/]].filter(([,re])=>re.test(a));
+    if(/^(прочие материалы|прочий материал|другие материалы|материалы прочие)$/.test(a))return 'otherMaterials';
+    const hits=[['supplies',/расходник|расходны[ехй] материал|расходный материал/],['body',/корпус/],['front',/фасад/],['production',/^производство( |$)/],['hardware',/фурнитур/],['top',/столешниц/]].filter(([,re])=>re.test(a));
     return hits.length===1?hits[0][0]:'article:'+a;
   }
   function compare(d,c,ops,overhead,extraTax){
@@ -24,7 +33,7 @@ const KCCostPlan = (function(){
     for(const [id,label] of Object.entries(direct))line(id,label);
     for(const item of c.items){
       const id=item.key;
-      const r=line(id,item.article);
+      const r=line(id,materialLabels[id]||item.article);
       r.plan=(r.plan??0)+item.amount;
     }
     if(!d.file)line('design').plan=c.design;
@@ -40,17 +49,20 @@ const KCCostPlan = (function(){
       spent-=op.amount;
       const inferred=category(op.article,op.description);
       const assigned=d.links?.[op.id];
-      const id=assigned&&rows.has(assigned)&&assigned!=='profit'&&assigned!=='fixed'?assigned:
-        rows.has(inferred)&&!['fixed','profit'].includes(inferred)?inferred:'unmatched';
-      const r=line(id,'Требуют сверки');
+      const explicit=KC.materialKey(op);
+      const id=explicit?explicit:assigned&&rows.has(assigned)&&assigned!=='profit'&&assigned!=='fixed'?assigned:
+        rows.has(inferred)&&!['fixed','profit'].includes(inferred)?inferred:materialGroup(op)||'unmatched';
+      const r=line(id,materialLabels[id]||'Требуют сверки');
       r.fact=(r.fact??0)-op.amount;
       if(id!=='tax'&&id!=='drr'){total-=op.amount;count++;}
-      assignments.push({op,id,assigned});
+      if(!explicit)assignments.push({op,id,assigned});
     }
     if(extraTax)line('tax').fact=(line('tax').fact??0)+extraTax;
     line('fixed').fact=overhead;
     if(received&&overhead!=null)line('profit').fact=received-spent-overhead-extraTax;
-    return {rows:[...rows.values()],assignments,total:count?total:null};
+    const materials=[...rows.values()].filter(r=>Object.hasOwn(materialLabels,r.id));
+    const sum=k=>materials.reduce((n,r)=>r[k]==null?n:(n??0)+r[k],null);
+    return {rows:[...rows.values()],materials,materialPlan:sum('plan'),materialFact:sum('fact'),assignments,total:count?total:null};
   }
   function locate(rows){
     let best={header:0,article:0,amount:1,area:-1,score:0};
@@ -134,7 +146,8 @@ const KCCostPlan = (function(){
       if(l.kind==='design')explicit=(explicit??0)+amount;
       sum+=amount;
       const article=l.name.trim(),auto=category(article);
-      const key=l.kind==='design'?'design':Object.hasOwn(metrics,auto)||auto==='design'?'article:'+norm(article):auto;
+      const mapped=Object.hasOwn(metrics,auto)||auto==='design'?'article:'+norm(article):auto;
+      const key=l.kind==='design'?'design':materialGroup({article,amount:-1})||mapped;
       const entry=names.get(key)||{article,key,amount:0};
       entry.amount+=amount;
       names.set(key,entry);
@@ -157,5 +170,5 @@ const KCCostPlan = (function(){
     items.push(...names.values());
     return {indicators,percent,total:errors.length||(!file&&!contract)?null:sum,items,design,byArea,explicit,area:hasArea?area:null,errors,add};
   }
-  return {workbook,mapSheet,calculate,compare,metrics};
+  return {workbook,mapSheet,calculate,compare,metrics,materialGroup,materialLabels};
 })();

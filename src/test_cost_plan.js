@@ -88,11 +88,11 @@ if(process.env.PLAN_SAMPLE)XLSX.writeFile(example,process.env.PLAN_SAMPLE);
  const facts=async selector=>(await page.locator(selector+' .plan-row').allTextContents()).map(s=>s.replace(/[\s₽]/g,''));
  const verify=async selector=>{
    const rows=await facts(selector);
-   for(const expected of ['Прямыерасходы331250109000','Листовойматериал·корпус10000090000','Проектирование2125019000','Доляпостоянныхрасходов12000020000','Чистаяприбыль450000561000','Налог6000010000','ДРР38750—','Фурнитура30000—'])
+   for(const expected of ['Прямыерасходы331250109000','Корпуснойматериал10000090000','Проектирование2125019000','Доляпостоянныхрасходов12000020000','Чистаяприбыль450000561000','Налог6000010000','ДРР38750—','Фурнитура30000—'])
      assert(rows.some(s=>s.startsWith(expected)),JSON.stringify(rows));
  };
  await page.click('.plan-links summary');
- await page.locator('.plan-links label').filter({hasText:'Материалы'}).locator('select').selectOption('body');
+ await page.locator('.plan-links label').filter({hasText:'· Материалы · 90'}).locator('select').selectOption('body');
  await verify('#cost-facts');await click('pc-cost-save');
  await click('pc-close');await open();await verify('#cost-facts');
  await page.locator('.cost-compare').scrollIntoViewIfNeeded();

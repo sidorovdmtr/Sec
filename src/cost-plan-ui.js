@@ -86,11 +86,13 @@
       return '<div class="plan-row"><b>'+esc(label)+'</b><span>'+(plan==null&&percent?'':fmt(plan))+percent+'</span><span>'+fmt(fact)+'</span><span>'+(diff>0?'+':'')+fmt(diff)+'</span></div>';
     }
     const choices=[['','Автоматически'],...result.rows.filter(r=>!['profit','fixed','unmatched'].includes(r.id)).map(r=>[r.id,r.label]),['unmatched','Оставить на сверку']];
-    const pending=result.assignments.filter(a=>a.id==='unmatched').length;
+    const pending=result.assignments.filter(a=>a.id==='unmatched'||a.id==='unspecified').length;
     return '<div class="plan-comparison"><strong>План и факт · весь проект</strong>'+
       '<div class="plan-row mu"><span>План</span><span>Факт</span><span>Факт − план</span></div>'+
       row('Прямые расходы',c.total,result.total)+
-      result.rows.map(r=>row(r.label,r.plan,r.fact,r.percent)).join('')+
+      '<details class="plan-materials" open><summary>Материалы</summary>'+row('Всего материалов',result.materialPlan,result.materialFact)+
+      result.materials.map(r=>row(r.label,r.plan,r.fact)).join('')+'</details>'+
+      result.rows.filter(r=>!result.materials.includes(r)).map(r=>row(r.label,r.plan,r.fact,r.percent)).join('')+
       '<small class="mu">За весь срок без фильтров периода. Прочерк — нет данных. Показатели в процентах показаны справочно. Прибыль по поступлениям с учётом распределённых расходов и налога проекта. До закрытия итог предварительный.</small>'+
       (pending?'<p class="warn">На сверку · '+pending+'. Включены в общий факт прямых расходов.</p>':'')+
       (edit&&result.assignments.length?'<details class="plan-links"><summary>Сопоставить платежи · '+result.assignments.length+'</summary><small>Выбор действует только в сравнении. После проверки сохраните расчёт.</small>'+
@@ -183,8 +185,9 @@
     }else d[key]=key==='included'?t.checked:t.value;
     s.dirty=true;s.error='';
     $('#cost-summary').innerHTML=costSummary(d);
-    const expanded=$('.plan-links[open]'),host=$('#cost-facts');
+    const expanded=$('.plan-links[open]'),host=$('#cost-facts'),materialsOpen=host.querySelector('.plan-materials').open;
     host.innerHTML=comparison(d,planNumbers(d),s.facts,true);
+    host.querySelector('.plan-materials').open=materialsOpen;
     if(expanded&&$('.plan-links'))$('.plan-links').open=true;
     $('[data-act="pc-cost-cancel"]').hidden=false;
     $('.cost-plan .pill').textContent='Предпросмотр';

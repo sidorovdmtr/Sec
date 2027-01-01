@@ -484,6 +484,9 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .plan-links label{margin:10px 0}
 .plan-links select{max-width:100%}
 .plan-report button{max-width:100%;height:auto;white-space:normal}
+.plan-materials{border:1px solid var(--div);border-radius:12px;padding:8px 10px}
+.plan-materials summary{font-weight:600;cursor:pointer;color:var(--acc1)}
+.plan-materials .plan-row{padding:7px 0}
 
 </style>
 </head>
@@ -610,11 +613,19 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
   function isSalesAdvance(r) {
     return r.salesAdvance === true && r.amount > 0 && !isTransfer(r) && furnitureSale(r.article);
   }
+  const materialCategories=Object.freeze({
+    body:'Корпусной материал',front:'Фасад',top:'Столешница',hardware:'Фурнитура',
+    supplies:'Расходники',otherMaterials:'Прочие материалы'
+  });
+  function materialKey(r){
+    return r.amount<0&&!isTransfer(r)&&Object.hasOwn(materialCategories,r.materialCategory)?r.materialCategory:'';
+  }
   function newRecord(f) {
     var amt = Math.round(f.amount || 0), now = nowISO();
     return {
       id: f.id || uid(),
       kind: f.kind || (amt < 0 ? 'expense' : 'income'),
+      ...(materialKey(f)?{materialCategory:f.materialCategory}:{}),
       ...(isSalesAdvance(f) ? {salesAdvance:true} : {}),
       wallet: f.wallet, amount: amt, date: f.date || today(), planned: !!f.planned,
       counterparty: (f.counterparty || '').trim(), ...(f.contactId ? {contactId:f.contactId} : {}), article: (f.article || '').trim(), project: (f.project || '').trim(),
@@ -2075,7 +2086,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     crmManualDue: crmManualDue, crmScheduledDue: crmScheduledDue, contractMap: contractMap, furnitureSale: furnitureSale, isSalesAdvance: isSalesAdvance, projectPayments: projectPayments, salesPlanAmount: salesPlanAmount, salesMonth: salesMonth, mergeSalesPlans: mergeSalesPlans,
     isoDate: isoDate, today: today, diffDays: diffDays, addDays: addDays, monthKey: monthKey, monthLabel: monthLabel, shiftMonth: shiftMonth,
     dayLabel: dayLabel, shortDate: shortDate, parseDateInput: parseDateInput, validDate: validDate,
-    uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,
+    uid: uid, nowISO: nowISO, isTransfer: isTransfer, hasPair: hasPair, periodRange: periodRange, closedProjectsAnalysis: closedProjectsAnalysis, importDateFixPatches: importDateFixPatches, statementWalletByName: statementWalletByName, statementFileKey: statementFileKey, newStatementFiles: newStatementFiles, mergeProcessed: mergeProcessed, isOffReport: isOffReport, bankStateOf: bankStateOf, typeOf: typeOf, materialCategories, materialKey, newRecord: newRecord, validate: validate, makeTransfer: makeTransfer, validateTransfer: validateTransfer,
     missingFields: missingFields, unfilledCount: unfilledCount, unpairedTransfers: unpairedTransfers, defaultBankState: defaultBankState,
     balances: balances, matchQuery: matchQuery, filterRecords: filterRecords, groupByDay: groupByDay,
     suggestCounterparties: suggestCounterparties, suggestArticles: suggestArticles, suggestProjects: suggestProjects, suggestArticleFor: suggestArticleFor,
@@ -2094,7 +2105,15 @@ const KCCostPlan = (function(){
   const norm=v=>String(v??'').toLowerCase().replace(/ё/g,'е').replace(/²/g,'2').replace(/[^а-яa-z0-9]+/g,' ').trim();
   const areaLabel=v=>/^(общая |суммарная )?площадь( всех)? листов(ого|ых)?( материал[а-я]*)?( м2| кв м)?$/.test(norm(v));
   const metrics={fixed:'Доля постоянных расходов',profit:'Чистая прибыль',tax:'Налог',drr:'ДРР'};
-  const direct={body:'Листовой материал · корпус',front:'Листовой материал · фасады',production:'Производство',design:'Проектирование',hardware:'Фурнитура',top:'Столешница'};
+  const direct={...KC.materialCategories,production:'Производство',design:'Проектирование'};
+  const materialLabels={...KC.materialCategories,unspecified:'Материалы без категории'};
+  function materialGroup(op){
+    const explicit=KC.materialKey(op);
+    if(explicit)return explicit;
+    const inferred=category(op.article);
+    if(Object.hasOwn(KC.materialCategories,inferred))return inferred;
+    return /^(закупка |покупка |приобретение )?(листовы[ех] |листовой |строительные )?материал(ы|а|ов)?( |$)|^(лдсп|мдф|дсп)$/.test(norm(op.article))?'unspecified':'';
+  }
   function category(name,description=''){
     const a=norm(name);
     if(/^(доля )?постоянн|^косвенные расходы/.test(a))return 'fixed';
@@ -2103,7 +2122,8 @@ const KCCostPlan = (function(){
     if(/^(дрр|доля рекламных расходов)( |$)/.test(a))return 'drr';
     if(/^(проектирование|проектировщик|услуги проектировщика)( |$)/.test(a)||a==='проект'||
        (/^услуги подрядчик(а|ов)$/.test(a)&&/^(проект|проектирование|проектировщик)( |$)/.test(norm(description))))return 'design';
-    const hits=[['body',/корпус/],['front',/фасад/],['production',/^производство( |$)/],['hardware',/фурнитур/],['top',/столешниц/]].filter(([,re])=>re.test(a));
+    if(/^(прочие материалы|прочий материал|другие материалы|материалы прочие)$/.test(a))return 'otherMaterials';
+    const hits=[['supplies',/расходник|расходны[ехй] материал|расходный материал/],['body',/корпус/],['front',/фасад/],['production',/^производство( |$)/],['hardware',/фурнитур/],['top',/столешниц/]].filter(([,re])=>re.test(a));
     return hits.length===1?hits[0][0]:'article:'+a;
   }
   function compare(d,c,ops,overhead,extraTax){
@@ -2115,7 +2135,7 @@ const KCCostPlan = (function(){
     for(const [id,label] of Object.entries(direct))line(id,label);
     for(const item of c.items){
       const id=item.key;
-      const r=line(id,item.article);
+      const r=line(id,materialLabels[id]||item.article);
       r.plan=(r.plan??0)+item.amount;
     }
     if(!d.file)line('design').plan=c.design;
@@ -2131,17 +2151,20 @@ const KCCostPlan = (function(){
       spent-=op.amount;
       const inferred=category(op.article,op.description);
       const assigned=d.links?.[op.id];
-      const id=assigned&&rows.has(assigned)&&assigned!=='profit'&&assigned!=='fixed'?assigned:
-        rows.has(inferred)&&!['fixed','profit'].includes(inferred)?inferred:'unmatched';
-      const r=line(id,'Требуют сверки');
+      const explicit=KC.materialKey(op);
+      const id=explicit?explicit:assigned&&rows.has(assigned)&&assigned!=='profit'&&assigned!=='fixed'?assigned:
+        rows.has(inferred)&&!['fixed','profit'].includes(inferred)?inferred:materialGroup(op)||'unmatched';
+      const r=line(id,materialLabels[id]||'Требуют сверки');
       r.fact=(r.fact??0)-op.amount;
       if(id!=='tax'&&id!=='drr'){total-=op.amount;count++;}
-      assignments.push({op,id,assigned});
+      if(!explicit)assignments.push({op,id,assigned});
     }
     if(extraTax)line('tax').fact=(line('tax').fact??0)+extraTax;
     line('fixed').fact=overhead;
     if(received&&overhead!=null)line('profit').fact=received-spent-overhead-extraTax;
-    return {rows:[...rows.values()],assignments,total:count?total:null};
+    const materials=[...rows.values()].filter(r=>Object.hasOwn(materialLabels,r.id));
+    const sum=k=>materials.reduce((n,r)=>r[k]==null?n:(n??0)+r[k],null);
+    return {rows:[...rows.values()],materials,materialPlan:sum('plan'),materialFact:sum('fact'),assignments,total:count?total:null};
   }
   function locate(rows){
     let best={header:0,article:0,amount:1,area:-1,score:0};
@@ -2225,7 +2248,8 @@ const KCCostPlan = (function(){
       if(l.kind==='design')explicit=(explicit??0)+amount;
       sum+=amount;
       const article=l.name.trim(),auto=category(article);
-      const key=l.kind==='design'?'design':Object.hasOwn(metrics,auto)||auto==='design'?'article:'+norm(article):auto;
+      const mapped=Object.hasOwn(metrics,auto)||auto==='design'?'article:'+norm(article):auto;
+      const key=l.kind==='design'?'design':materialGroup({article,amount:-1})||mapped;
       const entry=names.get(key)||{article,key,amount:0};
       entry.amount+=amount;
       names.set(key,entry);
@@ -2248,7 +2272,7 @@ const KCCostPlan = (function(){
     items.push(...names.values());
     return {indicators,percent,total:errors.length||(!file&&!contract)?null:sum,items,design,byArea,explicit,area:hasArea?area:null,errors,add};
   }
-  return {workbook,mapSheet,calculate,compare,metrics};
+  return {workbook,mapSheet,calculate,compare,metrics,materialGroup,materialLabels};
 })();
 
 // Атрибуция по календарным событиям. Бюджет — аналитика, не дополнительное списание.
@@ -2902,6 +2926,7 @@ const Management = (function(){
     var miss = KC.missingFields(r);
     if (miss.length) p.push('<span class="pill bad">не заполнено: ' + esc(miss.join(', ')) + '</span>');
     if (KC.isSalesAdvance(r)) p.push('<span class="pill warn">Авансовый платёж</span>');
+    if (KC.materialKey(r)) p.push('<span class="pill">'+KC.materialCategories[r.materialCategory]+'</span>');
     if (r.autofill === 'suggested') p.push('<span class="pill warn">статья подставлена</span>');
     return p.join('');
   }
@@ -3383,7 +3408,7 @@ const Management = (function(){
     var f = newForm();
     if (rec) {
       f.editId = rec.id; f.type = KC.isTransfer(rec) ? 'transfer' : (rec.amount < 0 ? 'expense' : 'income');
-      f.amount = String(Math.abs(rec.amount) / 100).replace('.', ','); f.wallet = rec.wallet; f.counterparty = rec.counterparty; f.contactId = rec.contactId || ''; f.article = rec.article; f.salesAdvance = KC.isSalesAdvance(rec); f.project = rec.project;
+      f.amount = String(Math.abs(rec.amount) / 100).replace('.', ','); f.wallet = rec.wallet; f.counterparty = rec.counterparty; f.contactId = rec.contactId || ''; f.article = rec.article; f.materialCategory=KC.materialKey(rec); f.salesAdvance = KC.isSalesAdvance(rec); f.project = rec.project;
       f.description = rec.description; f.date = rec.date; f.planned = rec.planned; f.artSuggested = rec.autofill === 'suggested'; f.locked = rec.source === 'bank' || !!rec.bankKey;
     }
     S.form = f; renderForm();
@@ -3413,6 +3438,8 @@ const Management = (function(){
         '<div class="field"><label>Со счёта</label>' + walletBtns(f.wallet, 'wallet') + '</div>' +
         '<div class="field"><label for="f-cp">Контрагент</label><input id="f-cp" class="input" type="text" enterkeyhint="next" autocomplete="off" value="' + esc(f.counterparty) + '"><div class="sug" id="sug-f-cp"></div>' + contactPickButton('operation',null,f.contactId || operationContact(f.counterparty)?.id) + '</div>' +
         '<div class="field"><label for="f-art">Статья</label><input id="f-art" class="input ' + (f.artSuggested ? 'suggested' : '') + '" type="text" enterkeyhint="next" autocomplete="off" placeholder="Выберите из списка" value="' + esc(f.article) + '"><div class="sug" id="sug-f-art"></div><div class="tiny" id="arthint" style="color:var(--warntx)">' + (!S.meta.articles.filter(function (x) { return !x.system && !x.archived; }).length ? 'Справочник статей пуст: добавьте статьи в Настройках. ' : '') + (f.artSuggested ? 'Предложена по контрагенту. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '') + '</div></div>' +
+        (f.type==='expense'?'<div class="field"><label for="f-material">Категория материала</label><select class="input" id="f-material">'+
+          reportOptions([['','Без категории'],...Object.entries(KC.materialCategories)],f.materialCategory||'')+'</select></div>':'')+
         '<div id="advance-field" hidden><label class="row gap8"><input type="checkbox" id="f-advance"'+(f.salesAdvance?' checked':'')+'>Авансовый платёж</label>'+
         '<div class="tiny mu">Уменьшает остаток к оплате. Срок и продажа начнутся с первого поступления без этой отметки.</div></div>'+
         '<div class="field"><label for="f-proj">Проект</label><input id="f-proj" class="input" type="text" enterkeyhint="next" autocomplete="off" placeholder="Поиск по буквам" value="' + esc(f.project) + '"><div class="sug" id="sug-f-proj"></div></div>' +
@@ -3514,6 +3541,7 @@ const Management = (function(){
     var v = e.target.value;
     if (id === 'f-amount') f.amount = v;
     else if (id === 'f-cp') { setOperationCounterparty(v); showSug(id); }
+    else if (id === 'f-material') f.materialCategory=v;
     else if (id === 'f-advance') f.salesAdvance = e.target.checked;
     else if (id === 'f-art') {
       var match = KC.furnitureSale(v) && KC.findArticle(S.meta.articles,v.trim());
@@ -3561,9 +3589,10 @@ const Management = (function(){
       } catch (error) {if (S.form===f) {f.errors=[error.message];renderErrs();}return;}
       finally {delete f.linking;}
     }
-    var fields = { salesAdvance:!!f.salesAdvance && KC.furnitureSale(f.article) && signed>0, contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: KCReports.nameAfter(f.counterparty.trim(),reportSettings.names), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
+    var fields = { materialCategory:signed<0?f.materialCategory||'':'', salesAdvance:!!f.salesAdvance && KC.furnitureSale(f.article) && signed>0, contactId:contactId, wallet: f.wallet, amount: signed, date: f.date, planned: f.planned, counterparty: KCReports.nameAfter(f.counterparty.trim(),reportSettings.names), article: f.article.trim(), project: pj, description: f.description.trim(), autofill: f.artSuggested && f.article ? 'suggested' : '' };
     if (f.editId) {
       var rec = byId(f.editId), patch = { contactId:contactId, counterparty: fields.counterparty, article: fields.article, project: fields.project, description: fields.description, planned: fields.planned, autofill: fields.autofill };
+      if(fields.materialCategory||rec.materialCategory)patch.materialCategory=fields.materialCategory;
       if (fields.salesAdvance || rec.salesAdvance) patch.salesAdvance = fields.salesAdvance;
       if (!f.locked) { patch.amount = signed; patch.wallet = f.wallet; patch.date = f.date; if (rec.wallet !== f.wallet) patch.bankState = KC.defaultBankState(f.wallet, rec.source); }
       commit({ patches: [{ id: rec.id, patch: patch }] }, 'update', 'Изменена операция ' + money(signed) + (fields.article ? ' (' + fields.article + ')' : ''), rec.id);
@@ -4532,11 +4561,13 @@ const Management = (function(){
       return '<div class="plan-row"><b>'+esc(label)+'</b><span>'+(plan==null&&percent?'':fmt(plan))+percent+'</span><span>'+fmt(fact)+'</span><span>'+(diff>0?'+':'')+fmt(diff)+'</span></div>';
     }
     const choices=[['','Автоматически'],...result.rows.filter(r=>!['profit','fixed','unmatched'].includes(r.id)).map(r=>[r.id,r.label]),['unmatched','Оставить на сверку']];
-    const pending=result.assignments.filter(a=>a.id==='unmatched').length;
+    const pending=result.assignments.filter(a=>a.id==='unmatched'||a.id==='unspecified').length;
     return '<div class="plan-comparison"><strong>План и факт · весь проект</strong>'+
       '<div class="plan-row mu"><span>План</span><span>Факт</span><span>Факт − план</span></div>'+
       row('Прямые расходы',c.total,result.total)+
-      result.rows.map(r=>row(r.label,r.plan,r.fact,r.percent)).join('')+
+      '<details class="plan-materials" open><summary>Материалы</summary>'+row('Всего материалов',result.materialPlan,result.materialFact)+
+      result.materials.map(r=>row(r.label,r.plan,r.fact)).join('')+'</details>'+
+      result.rows.filter(r=>!result.materials.includes(r)).map(r=>row(r.label,r.plan,r.fact,r.percent)).join('')+
       '<small class="mu">За весь срок без фильтров периода. Прочерк — нет данных. Показатели в процентах показаны справочно. Прибыль по поступлениям с учётом распределённых расходов и налога проекта. До закрытия итог предварительный.</small>'+
       (pending?'<p class="warn">На сверку · '+pending+'. Включены в общий факт прямых расходов.</p>':'')+
       (edit&&result.assignments.length?'<details class="plan-links"><summary>Сопоставить платежи · '+result.assignments.length+'</summary><small>Выбор действует только в сравнении. После проверки сохраните расчёт.</small>'+
@@ -4629,8 +4660,9 @@ const Management = (function(){
     }else d[key]=key==='included'?t.checked:t.value;
     s.dirty=true;s.error='';
     $('#cost-summary').innerHTML=costSummary(d);
-    const expanded=$('.plan-links[open]'),host=$('#cost-facts');
+    const expanded=$('.plan-links[open]'),host=$('#cost-facts'),materialsOpen=host.querySelector('.plan-materials').open;
     host.innerHTML=comparison(d,planNumbers(d),s.facts,true);
+    host.querySelector('.plan-materials').open=materialsOpen;
     if(expanded&&$('.plan-links'))$('.plan-links').open=true;
     $('[data-act="pc-cost-cancel"]').hidden=false;
     $('.cost-plan .pill').textContent='Предпросмотр';
@@ -6539,6 +6571,20 @@ const Management = (function(){
     economics.sort((a,b)=>(sort===-8?-1:1)*((Number(b[Math.abs(sort)])||0)-(Number(a[Math.abs(sort)])||0)));
     push('projects','Экономика проектов',[['Проект','Период','Статус','Договор, ₽','Приход, ₽','Прямые, ₽','Валовый, ₽','Постоянные, ₽','Результат, ₽','Маржа, %','Дни','За день, ₽','Остаток договора, ₽'],...economics]);
     const cost=d.lines.filter(x=>x.r.amount<0).map(x=>x.r);
+    const materialGroups=new Map(Object.keys(KCCostPlan.materialLabels).map(id=>[id,{sum:0,count:0}]));
+    const materialDetails=[];
+    let materialsTotal=0;
+    for(const r of cost){
+      const id=KCCostPlan.materialGroup(r);
+      if(!id)continue;
+      const group=materialGroups.get(id);
+      group.sum-=r.amount;group.count++;materialsTotal-=r.amount;
+      materialDetails.push([r.date,r.project||'Без проекта',KCCostPlan.materialLabels[id],r.article||'—',r.counterparty||'—',rub(-r.amount)]);
+    }
+    push('materials','Материалы',[['Категория','Сумма, ₽','Платежи'],
+      ...[...materialGroups].map(([id,g])=>[KCCostPlan.materialLabels[id],rub(g.sum),g.count]),
+      ['Итого',rub(materialsTotal),materialDetails.length]]);
+    push('materials','Платежи за материалы',[['Дата','Проект','Категория','Статья','Контрагент','Сумма, ₽'],...materialDetails]);
     for(const [field,title] of [['article','Расходы по статьям'],['counterparty','Контрагенты'],['project','Выплаты по проектам']]){
       const group=new Map();
       for(const r of cost){
@@ -6571,7 +6617,7 @@ const Management = (function(){
   }
   function mgmtReader(projects){
     const book=report.book||'overview';
-    const menu=[['overview','Обзор бизнеса'],['profit','Финансовый результат'],['owner','Собственник и зарплата'],['cash','Деньги и кредиты'],['projects','Экономика проектов'],['channels','Каналы заказов'],['cost','Аналитика выплат'],['parties','Контрагенты'],['fixed','Постоянные расходы'],['audit','Контроль данных'],['operations','Операции с фильтрами']];
+    const menu=[['overview','Обзор бизнеса'],['profit','Финансовый результат'],['owner','Собственник и зарплата'],['cash','Деньги и кредиты'],['projects','Экономика проектов'],['channels','Каналы заказов'],['materials','Материалы'],['cost','Аналитика выплат'],['parties','Контрагенты'],['fixed','Постоянные расходы'],['audit','Контроль данных'],['operations','Операции с фильтрами']];
     let h='<section class="glass report-panel"><label>Вид отчёта<select class="input" data-report-field="book">'+reportOptions(menu,book)+'</select></label>';
     if(book==='operations')return h+'</section>';
     const {d,sheets,checks,channels}=mgmtData(projects),t=d.total;
@@ -6579,6 +6625,7 @@ const Management = (function(){
     const warn=checks.length?'<button class="btn" data-act="report-mgmt-audit">Предварительно · проверить '+checks.length+'</button>':'';
     h+='<small>Вся компания · по '+esc(ruDateFull(d.end))+' · начисление зарплаты за начавшийся месяц целиком</small>'+warn+
       '<div class="row wrap gap8"><button class="btn" data-act="report-mgmt-settings">Настроить учёт</button><button class="btn" data-act="report-mgmt-export">Excel · все разделы</button><button class="btn" data-act="report-mgmt-print">Печать / PDF</button></div></section>';
+    if(book==='materials')h+='<p class="small mu">Фактические расходы за период, включая покупки без проекта. Категорию можно изменить в операции. Для старых записей используется название статьи.</p>';
     if(book==='channels')h+=channelChart(channels);
     if(book==='overview'){
       const contracts=sheets.find(s=>s.id==='projects').rows.slice(1).filter(r=>r[2]==='Закрыт'&&typeof r[3]==='number'&&r[3]>0);
@@ -8853,6 +8900,7 @@ const Management = (function(){
     if (S.form) onFormInput(e);
   }
   function onChange(e) {
+    if(e.target.id==='f-material')return onFormInput(e);
     if(e.target.id==='cost-file'){const file=e.target.files[0];if(file)uploadCost(file);return;}
     if(e.target.matches('select[data-cost],select[data-line],input[type=checkbox][data-cost]'))return editCost(e.target);
     if(e.target.id==='sales-year'||e.target.id==='sales-month'){

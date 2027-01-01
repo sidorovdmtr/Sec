@@ -192,6 +192,20 @@
     economics.sort((a,b)=>(sort===-8?-1:1)*((Number(b[Math.abs(sort)])||0)-(Number(a[Math.abs(sort)])||0)));
     push('projects','Экономика проектов',[['Проект','Период','Статус','Договор, ₽','Приход, ₽','Прямые, ₽','Валовый, ₽','Постоянные, ₽','Результат, ₽','Маржа, %','Дни','За день, ₽','Остаток договора, ₽'],...economics]);
     const cost=d.lines.filter(x=>x.r.amount<0).map(x=>x.r);
+    const materialGroups=new Map(Object.keys(KCCostPlan.materialLabels).map(id=>[id,{sum:0,count:0}]));
+    const materialDetails=[];
+    let materialsTotal=0;
+    for(const r of cost){
+      const id=KCCostPlan.materialGroup(r);
+      if(!id)continue;
+      const group=materialGroups.get(id);
+      group.sum-=r.amount;group.count++;materialsTotal-=r.amount;
+      materialDetails.push([r.date,r.project||'Без проекта',KCCostPlan.materialLabels[id],r.article||'—',r.counterparty||'—',rub(-r.amount)]);
+    }
+    push('materials','Материалы',[['Категория','Сумма, ₽','Платежи'],
+      ...[...materialGroups].map(([id,g])=>[KCCostPlan.materialLabels[id],rub(g.sum),g.count]),
+      ['Итого',rub(materialsTotal),materialDetails.length]]);
+    push('materials','Платежи за материалы',[['Дата','Проект','Категория','Статья','Контрагент','Сумма, ₽'],...materialDetails]);
     for(const [field,title] of [['article','Расходы по статьям'],['counterparty','Контрагенты'],['project','Выплаты по проектам']]){
       const group=new Map();
       for(const r of cost){
@@ -224,7 +238,7 @@
   }
   function mgmtReader(projects){
     const book=report.book||'overview';
-    const menu=[['overview','Обзор бизнеса'],['profit','Финансовый результат'],['owner','Собственник и зарплата'],['cash','Деньги и кредиты'],['projects','Экономика проектов'],['channels','Каналы заказов'],['cost','Аналитика выплат'],['parties','Контрагенты'],['fixed','Постоянные расходы'],['audit','Контроль данных'],['operations','Операции с фильтрами']];
+    const menu=[['overview','Обзор бизнеса'],['profit','Финансовый результат'],['owner','Собственник и зарплата'],['cash','Деньги и кредиты'],['projects','Экономика проектов'],['channels','Каналы заказов'],['materials','Материалы'],['cost','Аналитика выплат'],['parties','Контрагенты'],['fixed','Постоянные расходы'],['audit','Контроль данных'],['operations','Операции с фильтрами']];
     let h='<section class="glass report-panel"><label>Вид отчёта<select class="input" data-report-field="book">'+reportOptions(menu,book)+'</select></label>';
     if(book==='operations')return h+'</section>';
     const {d,sheets,checks,channels}=mgmtData(projects),t=d.total;
@@ -232,6 +246,7 @@
     const warn=checks.length?'<button class="btn" data-act="report-mgmt-audit">Предварительно · проверить '+checks.length+'</button>':'';
     h+='<small>Вся компания · по '+esc(ruDateFull(d.end))+' · начисление зарплаты за начавшийся месяц целиком</small>'+warn+
       '<div class="row wrap gap8"><button class="btn" data-act="report-mgmt-settings">Настроить учёт</button><button class="btn" data-act="report-mgmt-export">Excel · все разделы</button><button class="btn" data-act="report-mgmt-print">Печать / PDF</button></div></section>';
+    if(book==='materials')h+='<p class="small mu">Фактические расходы за период, включая покупки без проекта. Категорию можно изменить в операции. Для старых записей используется название статьи.</p>';
     if(book==='channels')h+=channelChart(channels);
     if(book==='overview'){
       const contracts=sheets.find(s=>s.id==='projects').rows.slice(1).filter(r=>r[2]==='Закрыт'&&typeof r[3]==='number'&&r[3]>0);
