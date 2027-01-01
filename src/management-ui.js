@@ -246,7 +246,12 @@
     if(book==='owner')h+='<p class="small">Плюс — компания должна вам, минус — вы компании. Выплаты с января 2026 г. включены в накопительный итог. Исправить распознавание можно в настройках учёта.</p>';
     if(book==='projects')h+='<label>Сначала<select class="input" data-report-field="sortProjects">'+reportOptions([['8','Самые прибыльные'],['-8','Самые убыточные'],['9','Высокая маржа'],['10','Самые долгие'],['11','Высокая прибыль в день']],report.sortProjects||'8')+'</select></label>';
     if(book==='audit')h+='<button class="btn" data-act="report-mgmt-settings">Перейти к исправлениям</button>';
-    return h+sheets.filter(s=>s.id===book).map(mgmtTable).join('');
+    h+=sheets.filter(s=>s.id===book).map(mgmtTable).join('');
+    if(book==='projects'){
+      const rows=sheets.find(s=>s.id===book).rows.slice(1);
+      h+='<section class="glass report-panel"><h3>Точность расчётов</h3>'+rows.map(r=>'<article class="report-article"><b>'+esc(r[0])+'</b>'+reportPlan(r[0])+'</article>').join('')+'</section>';
+    }
+    return h;
   }
   function channelList(id,p){
     const names=[...Channels.names(S.meta,p).values()].sort((a,b)=>a.localeCompare(b,'ru'));

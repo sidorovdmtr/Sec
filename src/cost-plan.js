@@ -2,6 +2,56 @@
 const KCCostPlan = (function(){
   const norm=v=>String(v??'').toLowerCase().replace(/ё/g,'е').replace(/²/g,'2').replace(/[^а-яa-z0-9]+/g,' ').trim();
   const areaLabel=v=>/^(общая |суммарная )?площадь( всех)? листов(ого|ых)?( материал[а-я]*)?( м2| кв м)?$/.test(norm(v));
+  const metrics={fixed:'Доля постоянных расходов',profit:'Чистая прибыль',tax:'Налог',drr:'ДРР'};
+  const direct={body:'Листовой материал · корпус',front:'Листовой материал · фасады',production:'Производство',design:'Проектирование',hardware:'Фурнитура',top:'Столешница'};
+  function category(name,description=''){
+    const a=norm(name);
+    if(/^(доля )?постоянн|^косвенные расходы/.test(a))return 'fixed';
+    if(/^(чистая )?прибыль/.test(a))return 'profit';
+    if(/^налог(и| на| |$)/.test(a))return 'tax';
+    if(/^(дрр|доля рекламных расходов)( |$)/.test(a))return 'drr';
+    if(/^(проектирование|проектировщик|услуги проектировщика)( |$)/.test(a)||a==='проект'||
+       (/^услуги подрядчик(а|ов)$/.test(a)&&/^(проект|проектирование|проектировщик)( |$)/.test(norm(description))))return 'design';
+    const hits=[['body',/корпус/],['front',/фасад/],['production',/^производство( |$)/],['hardware',/фурнитур/],['top',/столешниц/]].filter(([,re])=>re.test(a));
+    return hits.length===1?hits[0][0]:'article:'+a;
+  }
+  function compare(d,c,ops,overhead,extraTax){
+    const rows=new Map(),assignments=[];
+    function line(id,label){
+      if(!rows.has(id))rows.set(id,{id,label,plan:null,fact:null});
+      return rows.get(id);
+    }
+    for(const [id,label] of Object.entries(direct))line(id,label);
+    for(const item of c.items){
+      const id=item.key;
+      const r=line(id,item.article);
+      r.plan=(r.plan??0)+item.amount;
+    }
+    if(!d.file)line('design').plan=c.design;
+    for(const [id,label] of Object.entries(metrics)){
+      const r=line(id,label);
+      r.plan=c.indicators[id]??null;
+      r.percent=c.percent[id];
+    }
+    let spent=0,received=0,total=0,count=0;
+    for(const op of ops){
+      if(op.amount>0){received+=op.amount;continue;}
+      if(!op.amount)continue;
+      spent-=op.amount;
+      const inferred=category(op.article,op.description);
+      const assigned=d.links?.[op.id];
+      const id=assigned&&rows.has(assigned)&&assigned!=='profit'&&assigned!=='fixed'?assigned:
+        rows.has(inferred)&&!['fixed','profit'].includes(inferred)?inferred:'unmatched';
+      const r=line(id,'Требуют сверки');
+      r.fact=(r.fact??0)-op.amount;
+      if(id!=='tax'&&id!=='drr'){total-=op.amount;count++;}
+      assignments.push({op,id,assigned});
+    }
+    if(extraTax)line('tax').fact=(line('tax').fact??0)+extraTax;
+    line('fixed').fact=overhead;
+    if(received&&overhead!=null)line('profit').fact=received-spent-overhead-extraTax;
+    return {rows:[...rows.values()],assignments,total:count?total:null};
+  }
   function locate(rows){
     let best={header:0,article:0,amount:1,area:-1,score:0};
     rows.slice(0,40).forEach((row,header)=>{
@@ -29,6 +79,7 @@ const KCCostPlan = (function(){
       const rows=Array.from({length:height},(_,i)=>Array.from({length:width},(_,j)=>{
         const cell=ws[X.utils.encode_cell({r:i+range.s.r,c:j+range.s.c})];
         if(!cell)return '';
+        if(typeof cell.v==='number'&&cell.z?.includes('%'))return Number((cell.v*100).toFixed(6))+'%';
         if(cell.t==='e'||(cell.f&&cell.v==null))return '⚠ Нет значения';
         return typeof cell.v==='number'&&!X.SSF.is_date(cell.z||'')?cell.v:String(cell.w??cell.v??'');
       }));
@@ -55,10 +106,9 @@ const KCCostPlan = (function(){
       const area=d.area<0?'':String(row[d.area]??'').trim();
       if(!name&&!value&&!area)continue;
       const total=/^(итог|всего|подытог|общая стоимость|сумма договора|прибыль|наценка|рентабельность|цена продажи)/.test(norm(name));
-      const designLabel=/^(проект|проектирование|проектировщик|услуги проектировщика)( |$)/;
-      const designer=designLabel.test(norm(name))||
-        (/^услуги подрядчик(а|ов)$/.test(norm(name))&&designLabel.test(norm(row[description])));
-      d.lines.push({row:i+sheet.offset+1,name,value,area,kind:total?'skip':designer?'design':'cost'});
+      const key=category(name,row[description]);
+      const kind=Object.hasOwn(metrics,key)||key==='design'?key:total?'skip':'cost';
+      d.lines.push({row:i+sheet.offset+1,name,value,area,kind});
     }
     d.included=false;
   }
@@ -66,16 +116,28 @@ const KCCostPlan = (function(){
     const errors=[],items=[],file=!!d.file;
     let sum=0,explicit=null,area=0,hasArea=false;
     if(file && (d.article===d.amount||[d.article,d.amount].includes(d.area)))errors.push('Выберите разные столбцы.');
-    const names=new Map();
+    const names=new Map(),indicators={},percent={};
     for(const l of d.lines){
       if(l.kind==='skip')continue;
+      if(Object.hasOwn(metrics,l.kind)){
+        const pct=l.value.trim().endsWith('%');
+        const n=pct?Number(l.value.trim().slice(0,-1).trim().replace(',','.')):parse(l.value);
+        if((pct?(!Number.isFinite(n)||!/[0-9]/.test(l.value)):!Number.isSafeInteger(n))||Object.hasOwn(pct?percent:indicators,l.kind))
+          errors.push('Строка '+l.row+' — проверьте значение или повтор показателя.');
+        else (pct?percent:indicators)[l.kind]=n;
+        continue;
+      }
       const amount=parse(l.value);
       if(!l.name.trim()||!Number.isSafeInteger(amount)||amount<0){
         errors.push('Строка '+l.row+' — укажите статью и сумму или исключите строку.');continue;
       }
       if(l.kind==='design')explicit=(explicit??0)+amount;
       sum+=amount;
-      names.set(l.name.trim(),(names.get(l.name.trim())||0)+amount);
+      const article=l.name.trim(),auto=category(article);
+      const key=l.kind==='design'?'design':Object.hasOwn(metrics,auto)||auto==='design'?'article:'+norm(article):auto;
+      const entry=names.get(key)||{article,key,amount:0};
+      entry.amount+=amount;
+      names.set(key,entry);
       if(!d.areaText.trim()&&l.area.trim()){
         const n=Number(l.area.trim().replace(',','.'));
         if(!Number.isFinite(n)||n<0)errors.push('Строка '+l.row+' — проверьте площадь.');
@@ -89,11 +151,11 @@ const KCCostPlan = (function(){
     if(file&&!names.size)errors.push('Выберите лист со статьями и суммами.');
     if(!file&&contract)sum=Math.round(contract/2);
     const add=file&&explicit===null&&!d.included;
-    if(add&&design!=null){sum+=design;names.set('Проектирование',(names.get('Проектирование')||0)+design);}
+    if(add&&design!=null){sum+=design;names.set('design',{article:'Проектирование',amount:design,key:'design'});}
     if(!Number.isSafeInteger(sum))errors.push('Проверьте итоговую сумму.');
     if(!file&&sum&&design>sum)errors.push('Проектирование превышает норматив прямых расходов. Проверьте договор.');
-    for(const [article,amount] of names)items.push({article,amount});
-    return {total:errors.length||(!file&&!contract)?null:sum,items,design,byArea,explicit,area:hasArea?area:null,errors,add};
+    items.push(...names.values());
+    return {indicators,percent,total:errors.length||(!file&&!contract)?null:sum,items,design,byArea,explicit,area:hasArea?area:null,errors,add};
   }
-  return {workbook,mapSheet,calculate};
+  return {workbook,mapSheet,calculate,compare,metrics};
 })();

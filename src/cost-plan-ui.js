@@ -57,7 +57,7 @@
     try{
       if(!/\.xlsx?$/i.test(file.name)||file.size>8388608)throw Error('Выберите Excel .xlsx или .xls до 8 МБ.');
       const data=KCCostPlan.workbook(window.XLSX,file.name,await file.arrayBuffer());
-      const next={...blankCost(s.draft.type),...data};
+      const next={...blankCost(s.draft.type),links:s.draft.links||{},...data};
       KCCostPlan.mapSheet(next);
       s.draft=next;s.dirty=true;
     }catch(e){s.error='Загрузка не выполнена. '+planError(e);}
@@ -65,6 +65,52 @@
   }
   function planNumbers(d){
     return KCCostPlan.calculate(d,projectPaymentData(pkey()).total,KC.parseMoney);
+  }
+  function costFacts(name){
+    const records=managedOps().filter(r=>Management.actual(r)&&r.date<=KC.today());
+    const ops=records.filter(r=>r.project===name);
+    const card=S.meta.projects[name],ledger=KC.monthlyLedger(records,S.meta.projects);
+    const dates=KC.costDates(card,ledger.bounds.get(name));
+    const pool=dates.valid?ledger.period(dates.from,dates.to,true):null;
+    const overhead=pool?.projects.find(p=>p.name===name)?.allocated??null;
+    const rules=reportSettings?.management||{};
+    const extraTax=S.records.filter(r=>r.project===name&&r.amount<0&&r.date<=KC.today()&&Management.actual(r)&&Management.classify(r,rules).code==='tax').reduce((n,r)=>n-r.amount,0);
+    return {ops,overhead,extraTax};
+  }
+  function comparison(d,c,facts,edit){
+    const result=KCCostPlan.compare(d,c,facts.ops,facts.overhead,facts.extraTax);
+    const fmt=n=>n==null?'—':money(n);
+    function row(label,plan,fact,pct){
+      const diff=plan!=null&&fact!=null?fact-plan:null;
+      const percent=pct!=null?(plan!=null?' · ':'')+pct.toLocaleString('ru-RU')+'%':'';
+      return '<div class="plan-row"><b>'+esc(label)+'</b><span>'+(plan==null&&percent?'':fmt(plan))+percent+'</span><span>'+fmt(fact)+'</span><span>'+(diff>0?'+':'')+fmt(diff)+'</span></div>';
+    }
+    const choices=[['','Автоматически'],...result.rows.filter(r=>!['profit','fixed','unmatched'].includes(r.id)).map(r=>[r.id,r.label]),['unmatched','Оставить на сверку']];
+    const pending=result.assignments.filter(a=>a.id==='unmatched').length;
+    return '<div class="plan-comparison"><strong>План и факт · весь проект</strong>'+
+      '<div class="plan-row mu"><span>План</span><span>Факт</span><span>Факт − план</span></div>'+
+      row('Прямые расходы',c.total,result.total)+
+      result.rows.map(r=>row(r.label,r.plan,r.fact,r.percent)).join('')+
+      '<small class="mu">За весь срок без фильтров периода. Прочерк — нет данных. Показатели в процентах показаны справочно. Прибыль по поступлениям с учётом распределённых расходов и налога проекта. До закрытия итог предварительный.</small>'+
+      (pending?'<p class="warn">На сверку · '+pending+'. Включены в общий факт прямых расходов.</p>':'')+
+      (edit&&result.assignments.length?'<details class="plan-links"><summary>Сопоставить платежи · '+result.assignments.length+'</summary><small>Выбор действует только в сравнении. После проверки сохраните расчёт.</small>'+
+      result.assignments.map(({op,assigned})=>'<label>'+esc([ruDateFull(op.date),op.article||'Без статьи',op.description,money(-op.amount)].filter(Boolean).join(' · '))+
+        '<select class="input" data-cost="link" data-op="'+esc(op.id)+'">'+reportOptions(choices,assigned||'')+'</select></label>').join('')+'</details>':'')+'</div>';
+  }
+  function reportPlan(name){
+    return '<div class="plan-report"><button class="btn" data-act="report-cost" data-project="'+esc(name)+'">План и факт за весь проект</button><div></div></div>';
+  }
+  async function showReportCost(button){
+    const name=button.dataset.project,el=button.nextElementSibling;
+    if(el.innerHTML){el.innerHTML='';return;}
+    button.disabled=true;
+    try{
+      const d=await planRepository(name).read()||blankCost();
+      if(!button.isConnected||!canUseReports())return;
+      const c=KCCostPlan.calculate(d,projectPaymentData(name).total,KC.parseMoney);
+      el.innerHTML='<small>'+esc(d.file?'Excel · '+d.file:'Норматив · 50% договора')+'</small>'+comparison(d,c,costFacts(name),false);
+    }catch(e){el.textContent=planError(e);}
+    finally{button.disabled=false;}
   }
   function costSummary(d){
     const c=planNumbers(d),contract=projectPaymentData(pkey()),fmt=n=>n==null?'—':money(n);
@@ -101,7 +147,7 @@
         '<div class="cost-line" data-cost-index="'+i+'"><small>№ '+l.row+'</small>'+
         '<input class="input" data-line="name" aria-label="Статья" value="'+esc(l.name)+'">'+
         '<input class="input" data-line="value" aria-label="Сумма в рублях" inputmode="decimal" value="'+esc(l.value)+'">'+
-        '<select class="input" data-line="kind" aria-label="Назначение строки">'+reportOptions([['cost','Расход'],['design','Проектирование'],['skip','Не учитывать']],l.kind)+'</select></div>').join('')+'</div></details>'+
+        '<select class="input" data-line="kind" aria-label="Назначение строки">'+reportOptions([['cost','Расход'],['design','Проектирование'],...Object.entries(KCCostPlan.metrics),['skip','Не учитывать']],l.kind)+'</select></div>').join('')+'</div></details>'+
       '<label class="row gap8"><input type="checkbox" data-cost="included" '+(d.included?'checked':'')+'>Проектирование уже входит в другие строки</label>';
   }
   function costView(p,readOnly){
@@ -110,9 +156,11 @@
     if(s.busy)return '<p role="status">Обрабатываем расчёт…</p>';
     const d=s.draft, error=s.error?'<div role="alert" class="banner warn">'+esc(s.error)+'</div>':'';
     if(!d)return error+'<button class="btn" data-act="pc-cost-reload">Повторить загрузку</button>';
+    s.facts=costFacts(pkey());
     return '<section class="cost-plan glass"><div class="row between wrap gap8"><b>Плановый расчёт</b><small class="pill">'+(s.dirty?'Предпросмотр':s.saved?'Сохранено · v'+s.saved.revision:'Норматив')+'</small></div>'+error+
       '<div id="cost-summary">'+costSummary(d)+'</div>'+
       (!readOnly?'<label class="estimate-upload">Загрузить расчёт Excel<input id="cost-file" type="file" accept=".xlsx,.xls"></label>':'')+
+      '<details class="cost-compare" open><summary>Сравнение с операциями</summary><div id="cost-facts">'+comparison(d,planNumbers(d),s.facts,!readOnly)+'</div></details>'+
       '<fieldset '+(readOnly?'disabled':'')+'>'+(d.file?costTable(d):'')+
       '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','Не выбран'],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽']],d.type)+
       '<label>Листовой материал, м²<input class="input" data-cost="areaText" placeholder="По строкам или вручную" inputmode="decimal" value="'+esc(d.areaText)+'"></label></div></fieldset>'+
@@ -124,7 +172,9 @@
     const s=S.pcard?.cost,d=s?.draft;
     if(!d||s.busy||!canUseReports()||S.pcard.fromTrash)return;
     const key=t.dataset.cost;
-    if(t.dataset.line)d.lines[+t.closest('[data-cost-index]').dataset.costIndex][t.dataset.line]=t.value;
+    if(key==='link'){
+      d.links={...d.links,[t.dataset.op]:t.value};
+    }else if(t.dataset.line)d.lines[+t.closest('[data-cost-index]').dataset.costIndex][t.dataset.line]=t.value;
     else if(['index','header','article','amount','area'].includes(key)){
       d[key]=Number(t.value);KCCostPlan.mapSheet(d,key==='index');
       s.dirty=true;s.error='';renderPCard();
@@ -133,6 +183,9 @@
     }else d[key]=key==='included'?t.checked:t.value;
     s.dirty=true;s.error='';
     $('#cost-summary').innerHTML=costSummary(d);
+    const expanded=$('.plan-links[open]'),host=$('#cost-facts');
+    host.innerHTML=comparison(d,planNumbers(d),s.facts,true);
+    if(expanded&&$('.plan-links'))$('.plan-links').open=true;
     $('[data-act="pc-cost-cancel"]').hidden=false;
     $('.cost-plan .pill').textContent='Предпросмотр';
     $('[data-act="pc-cost-save"]').disabled=!!planNumbers(d).errors.length;
@@ -141,7 +194,7 @@
     const s=p.cost;
     if(!s||s.busy||!canUseReports()||p.fromTrash||s.scope!==agentScope())return;
     if(a==='pc-cost-reload')return openCost(p);
-    if(a==='pc-cost-reset'){s.draft=blankCost(s.draft.type);s.dirty=true;}
+    if(a==='pc-cost-reset'){s.draft={...blankCost(s.draft.type),links:s.draft.links||{}};s.dirty=true;}
     if(a==='pc-cost-cancel'){s.draft=structuredClone(s.saved||blankCost());s.dirty=false;}
     s.error='';
     if(a==='pc-cost-save'&&s.dirty){

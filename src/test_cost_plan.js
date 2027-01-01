@@ -62,6 +62,49 @@ if(process.env.PLAN_SAMPLE)XLSX.writeFile(example,process.env.PLAN_SAMPLE);
  await click('pc-cost-cancel');await check('271250');
  await click('pc-cost-reset');await check('500000');await click('pc-cost-save');
  await click('pc-close');await open();await check('500000');
+ const full=XLSX.utils.book_new();
+ XLSX.utils.book_append_sheet(full,XLSX.utils.aoa_to_sheet([
+   ['Площадь листового материала, м²',42.5],['Статья','Сумма'],
+   ['Листовой материал для корпуса',100000],['Листовой материал для фасадов',80000],
+   ['Производство',60000],['Проектирование',21250],['Фурнитура',30000],['Столешница',40000],
+   ['Доля постоянных расходов на проект',120000],['Чистая прибыль',450000],['Налог',60000],['ДРР',38750],
+   ['Итого',1000000]
+ ]),'Кухня');
+ if(process.env.PLAN_SAMPLE)XLSX.writeFile(full,process.env.PLAN_SAMPLE);
+ await click('pc-close');
+ await page.evaluate(()=>{
+   const project='Кухня Демо';
+   KCApp.commit({newRecords:[
+    {article:'Материалы',amount:-9000000},
+    {article:'Услуги подрядчика',description:'проектирование',amount:-1900000},
+    {article:'Аренда',amount:-2000000,project:''},
+    {article:'Налог',amount:-1000000},
+    {article:'Фурнитура',amount:-4500000,planned:true},
+    {article:'Фурнитура',amount:-4500000,project:'Другое'}
+   ].map(r=>KC.newRecord({wallet:'cash',project,date:'2026-01-03',...r}))});
+   KCApp.render();
+ });
+ await open();await upload(full);await check('331250');
+ const facts=async selector=>(await page.locator(selector+' .plan-row').allTextContents()).map(s=>s.replace(/[\s₽]/g,''));
+ const verify=async selector=>{
+   const rows=await facts(selector);
+   for(const expected of ['Прямыерасходы331250109000','Листовойматериал·корпус10000090000','Проектирование2125019000','Доляпостоянныхрасходов12000020000','Чистаяприбыль450000561000','Налог6000010000','ДРР38750—','Фурнитура30000—'])
+     assert(rows.some(s=>s.startsWith(expected)),JSON.stringify(rows));
+ };
+ await page.click('.plan-links summary');
+ await page.locator('.plan-links label').filter({hasText:'Материалы'}).locator('select').selectOption('body');
+ await verify('#cost-facts');await click('pc-cost-save');
+ await click('pc-close');await open();await verify('#cost-facts');
+ await page.locator('.cost-compare').scrollIntoViewIfNeeded();
+ if(process.env.PLAN_SCREEN)await page.screenshot({path:process.env.PLAN_SCREEN});
+ await click('pc-close');
+ await page.evaluate(()=>{KCApp.S.view='reports';KCApp.render()});
+ await page.click('[data-act=report-workspace][data-v=reader]');
+ await page.selectOption('[data-report-field=year]','2026');
+ await page.selectOption('[data-report-field=book]','projects');
+ await page.click('[data-act=report-cost][data-project="Кухня Демо"]');
+ await page.waitForSelector('.plan-report .plan-row');
+ await verify('.plan-report');
  assert.deepEqual(errors,[]);
  console.log('Excel, area, normative, preview, duplication, replacement and reopening OK');
  }finally{await browser.close()}

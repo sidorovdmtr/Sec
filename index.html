@@ -476,6 +476,14 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 .cost-line [data-line=name]{grid-column:span 2}.cost-line [data-line=value]{grid-column:span 2}
 .cost-scroll,.cost-lines{overflow:auto;max-height:42vh}.cost-scroll td{padding:6px;border:1px solid var(--div);white-space:pre}
 .cost-plan .input{padding:0 7px}.cost-plan .num{flex-shrink:0}
+.plan-comparison,.plan-report,.cost-compare{min-width:0;overflow-wrap:anywhere}
+.plan-comparison{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;margin:10px 0;font-size:14px}
+.plan-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding-top:6px;border-top:1px solid var(--div);font-variant-numeric:tabular-nums}
+.plan-row b{grid-column:1/-1;font-weight:600}
+.plan-row span+span{text-align:right}
+.plan-links label{margin:10px 0}
+.plan-links select{max-width:100%}
+.plan-report button{max-width:100%;height:auto;white-space:normal}
 
 </style>
 </head>
@@ -2071,7 +2079,7 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
     missingFields: missingFields, unfilledCount: unfilledCount, unpairedTransfers: unpairedTransfers, defaultBankState: defaultBankState,
     balances: balances, matchQuery: matchQuery, filterRecords: filterRecords, groupByDay: groupByDay,
     suggestCounterparties: suggestCounterparties, suggestArticles: suggestArticles, suggestProjects: suggestProjects, suggestArticleFor: suggestArticleFor,
-    liveProjects: liveProjects, monthlyLedger: monthlyLedger, costMonths: costMonths, projectPeriod: projectPeriod, projectOperationBounds: projectOperationBounds, projectStats: projectStats, projectOps: projectOps, projectFinance: projectFinance, allocationPeriod: allocationPeriod, expenseCheck: expenseCheck, fixedAllocation: fixedAllocation, projectResult: projectResult, expenseArticles: expenseArticles, periodIncomes: periodIncomes, expenseSumsByArticle: expenseSumsByArticle,
+    liveProjects: liveProjects, monthlyLedger: monthlyLedger, costDates: costDates, costMonths: costMonths, projectPeriod: projectPeriod, projectOperationBounds: projectOperationBounds, projectStats: projectStats, projectOps: projectOps, projectFinance: projectFinance, allocationPeriod: allocationPeriod, expenseCheck: expenseCheck, fixedAllocation: fixedAllocation, projectResult: projectResult, expenseArticles: expenseArticles, periodIncomes: periodIncomes, expenseSumsByArticle: expenseSumsByArticle,
     ACTIVITIES: ACTIVITIES, defaultActivity: defaultActivity, activityName: activityName, newArticle: newArticle, findArticle: findArticle, validateArticleDraft: validateArticleDraft, ensureCatalog: ensureCatalog, articleUsage: articleUsage, suggestCatalog: suggestCatalog, renameArticlePatches: renameArticlePatches, sampleCatalog: sampleCatalog, mergeDecisions: mergeDecisions, mergeLog: mergeLog, mergeStatements: mergeStatements, mergeKeys: mergeKeys, hashStr: hashStr, mergeArticles: mergeArticles, mergeProjects: mergeProjects, projectInTrash: projectInTrash, projectsToList: projectsToList, projectsFromList: projectsFromList, LEADS: LEADS, leadFieldLabel: leadFieldLabel, leadStage: leadStage, leadField: leadField, newLead: newLead, leadMissing: leadMissing, leadSetField: leadSetField, leadMove: leadMove, leadToLater: leadToLater, leadToLost: leadToLost, leadBack: leadBack, leadConvert: leadConvert, mergeLeads: mergeLeads, leadsToList: leadsToList, leadsFromList: leadsFromList, leadsBoard: leadsBoard, TASKS: TASKS, taskZone: taskZone, nowLocal: nowLocal, newTask: newTask, scheduleLeadContact: scheduleLeadContact, taskSet: taskSet, taskSetOwner: taskSetOwner, taskMoveZone: taskMoveZone, taskDone: taskDone, taskReopen: taskReopen, taskAlarm: taskAlarm, taskLate: taskLate, mergeTasks: mergeTasks, tasksToList: tasksToList, tasksFromList: tasksFromList, taskOwnerName: taskOwnerName, tasksFor: tasksFor, tasksBoard: tasksBoard, taskPriorityLists: taskPriorityLists, reorderTask: reorderTask, dashList: dashList, dashStage: dashStage, dashZone: dashZone, dashSimilar: dashSimilar, dashPlan: dashPlan, dashApply: dashApply, addWorkDays: addWorkDays, crmDueAuto: crmDueAuto, crmNewCard: crmNewCard, findProjectName: findProjectName, suggestProjectNames: suggestProjectNames, CRM: CRM, crmStageInfo: crmStageInfo, crmFieldLabel: crmFieldLabel, crmStage: crmStage, crmField: crmField, crmMissing: crmMissing, crmSetField: crmSetField, crmMove: crmMove, crmTiming: crmTiming, crmBoard: crmBoard, workDaysBetween: workDaysBetween, reconcile: reconcile, resolveDecision: resolveDecision, stampKeys: stampKeys,
     detectColumns: detectColumns, findHeaderRow: findHeaderRow, rowsFromTable: rowsFromTable, importSummary: importSummary,
     backupObject: backupObject, validateBackup: validateBackup, recordsToTable: recordsToTable, sampleRecords: sampleRecords, sampleStatement: sampleStatement
@@ -2085,6 +2093,56 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 const KCCostPlan = (function(){
   const norm=v=>String(v??'').toLowerCase().replace(/ё/g,'е').replace(/²/g,'2').replace(/[^а-яa-z0-9]+/g,' ').trim();
   const areaLabel=v=>/^(общая |суммарная )?площадь( всех)? листов(ого|ых)?( материал[а-я]*)?( м2| кв м)?$/.test(norm(v));
+  const metrics={fixed:'Доля постоянных расходов',profit:'Чистая прибыль',tax:'Налог',drr:'ДРР'};
+  const direct={body:'Листовой материал · корпус',front:'Листовой материал · фасады',production:'Производство',design:'Проектирование',hardware:'Фурнитура',top:'Столешница'};
+  function category(name,description=''){
+    const a=norm(name);
+    if(/^(доля )?постоянн|^косвенные расходы/.test(a))return 'fixed';
+    if(/^(чистая )?прибыль/.test(a))return 'profit';
+    if(/^налог(и| на| |$)/.test(a))return 'tax';
+    if(/^(дрр|доля рекламных расходов)( |$)/.test(a))return 'drr';
+    if(/^(проектирование|проектировщик|услуги проектировщика)( |$)/.test(a)||a==='проект'||
+       (/^услуги подрядчик(а|ов)$/.test(a)&&/^(проект|проектирование|проектировщик)( |$)/.test(norm(description))))return 'design';
+    const hits=[['body',/корпус/],['front',/фасад/],['production',/^производство( |$)/],['hardware',/фурнитур/],['top',/столешниц/]].filter(([,re])=>re.test(a));
+    return hits.length===1?hits[0][0]:'article:'+a;
+  }
+  function compare(d,c,ops,overhead,extraTax){
+    const rows=new Map(),assignments=[];
+    function line(id,label){
+      if(!rows.has(id))rows.set(id,{id,label,plan:null,fact:null});
+      return rows.get(id);
+    }
+    for(const [id,label] of Object.entries(direct))line(id,label);
+    for(const item of c.items){
+      const id=item.key;
+      const r=line(id,item.article);
+      r.plan=(r.plan??0)+item.amount;
+    }
+    if(!d.file)line('design').plan=c.design;
+    for(const [id,label] of Object.entries(metrics)){
+      const r=line(id,label);
+      r.plan=c.indicators[id]??null;
+      r.percent=c.percent[id];
+    }
+    let spent=0,received=0,total=0,count=0;
+    for(const op of ops){
+      if(op.amount>0){received+=op.amount;continue;}
+      if(!op.amount)continue;
+      spent-=op.amount;
+      const inferred=category(op.article,op.description);
+      const assigned=d.links?.[op.id];
+      const id=assigned&&rows.has(assigned)&&assigned!=='profit'&&assigned!=='fixed'?assigned:
+        rows.has(inferred)&&!['fixed','profit'].includes(inferred)?inferred:'unmatched';
+      const r=line(id,'Требуют сверки');
+      r.fact=(r.fact??0)-op.amount;
+      if(id!=='tax'&&id!=='drr'){total-=op.amount;count++;}
+      assignments.push({op,id,assigned});
+    }
+    if(extraTax)line('tax').fact=(line('tax').fact??0)+extraTax;
+    line('fixed').fact=overhead;
+    if(received&&overhead!=null)line('profit').fact=received-spent-overhead-extraTax;
+    return {rows:[...rows.values()],assignments,total:count?total:null};
+  }
   function locate(rows){
     let best={header:0,article:0,amount:1,area:-1,score:0};
     rows.slice(0,40).forEach((row,header)=>{
@@ -2112,6 +2170,7 @@ const KCCostPlan = (function(){
       const rows=Array.from({length:height},(_,i)=>Array.from({length:width},(_,j)=>{
         const cell=ws[X.utils.encode_cell({r:i+range.s.r,c:j+range.s.c})];
         if(!cell)return '';
+        if(typeof cell.v==='number'&&cell.z?.includes('%'))return Number((cell.v*100).toFixed(6))+'%';
         if(cell.t==='e'||(cell.f&&cell.v==null))return '⚠ Нет значения';
         return typeof cell.v==='number'&&!X.SSF.is_date(cell.z||'')?cell.v:String(cell.w??cell.v??'');
       }));
@@ -2138,10 +2197,9 @@ const KCCostPlan = (function(){
       const area=d.area<0?'':String(row[d.area]??'').trim();
       if(!name&&!value&&!area)continue;
       const total=/^(итог|всего|подытог|общая стоимость|сумма договора|прибыль|наценка|рентабельность|цена продажи)/.test(norm(name));
-      const designLabel=/^(проект|проектирование|проектировщик|услуги проектировщика)( |$)/;
-      const designer=designLabel.test(norm(name))||
-        (/^услуги подрядчик(а|ов)$/.test(norm(name))&&designLabel.test(norm(row[description])));
-      d.lines.push({row:i+sheet.offset+1,name,value,area,kind:total?'skip':designer?'design':'cost'});
+      const key=category(name,row[description]);
+      const kind=Object.hasOwn(metrics,key)||key==='design'?key:total?'skip':'cost';
+      d.lines.push({row:i+sheet.offset+1,name,value,area,kind});
     }
     d.included=false;
   }
@@ -2149,16 +2207,28 @@ const KCCostPlan = (function(){
     const errors=[],items=[],file=!!d.file;
     let sum=0,explicit=null,area=0,hasArea=false;
     if(file && (d.article===d.amount||[d.article,d.amount].includes(d.area)))errors.push('Выберите разные столбцы.');
-    const names=new Map();
+    const names=new Map(),indicators={},percent={};
     for(const l of d.lines){
       if(l.kind==='skip')continue;
+      if(Object.hasOwn(metrics,l.kind)){
+        const pct=l.value.trim().endsWith('%');
+        const n=pct?Number(l.value.trim().slice(0,-1).trim().replace(',','.')):parse(l.value);
+        if((pct?(!Number.isFinite(n)||!/[0-9]/.test(l.value)):!Number.isSafeInteger(n))||Object.hasOwn(pct?percent:indicators,l.kind))
+          errors.push('Строка '+l.row+' — проверьте значение или повтор показателя.');
+        else (pct?percent:indicators)[l.kind]=n;
+        continue;
+      }
       const amount=parse(l.value);
       if(!l.name.trim()||!Number.isSafeInteger(amount)||amount<0){
         errors.push('Строка '+l.row+' — укажите статью и сумму или исключите строку.');continue;
       }
       if(l.kind==='design')explicit=(explicit??0)+amount;
       sum+=amount;
-      names.set(l.name.trim(),(names.get(l.name.trim())||0)+amount);
+      const article=l.name.trim(),auto=category(article);
+      const key=l.kind==='design'?'design':Object.hasOwn(metrics,auto)||auto==='design'?'article:'+norm(article):auto;
+      const entry=names.get(key)||{article,key,amount:0};
+      entry.amount+=amount;
+      names.set(key,entry);
       if(!d.areaText.trim()&&l.area.trim()){
         const n=Number(l.area.trim().replace(',','.'));
         if(!Number.isFinite(n)||n<0)errors.push('Строка '+l.row+' — проверьте площадь.');
@@ -2172,13 +2242,13 @@ const KCCostPlan = (function(){
     if(file&&!names.size)errors.push('Выберите лист со статьями и суммами.');
     if(!file&&contract)sum=Math.round(contract/2);
     const add=file&&explicit===null&&!d.included;
-    if(add&&design!=null){sum+=design;names.set('Проектирование',(names.get('Проектирование')||0)+design);}
+    if(add&&design!=null){sum+=design;names.set('design',{article:'Проектирование',amount:design,key:'design'});}
     if(!Number.isSafeInteger(sum))errors.push('Проверьте итоговую сумму.');
     if(!file&&sum&&design>sum)errors.push('Проектирование превышает норматив прямых расходов. Проверьте договор.');
-    for(const [article,amount] of names)items.push({article,amount});
-    return {total:errors.length||(!file&&!contract)?null:sum,items,design,byArea,explicit,area:hasArea?area:null,errors,add};
+    items.push(...names.values());
+    return {indicators,percent,total:errors.length||(!file&&!contract)?null:sum,items,design,byArea,explicit,area:hasArea?area:null,errors,add};
   }
-  return {workbook,mapSheet,calculate};
+  return {workbook,mapSheet,calculate,compare,metrics};
 })();
 
 // Атрибуция по календарным событиям. Бюджет — аналитика, не дополнительное списание.
@@ -4433,7 +4503,7 @@ const Management = (function(){
     try{
       if(!/\.xlsx?$/i.test(file.name)||file.size>8388608)throw Error('Выберите Excel .xlsx или .xls до 8 МБ.');
       const data=KCCostPlan.workbook(window.XLSX,file.name,await file.arrayBuffer());
-      const next={...blankCost(s.draft.type),...data};
+      const next={...blankCost(s.draft.type),links:s.draft.links||{},...data};
       KCCostPlan.mapSheet(next);
       s.draft=next;s.dirty=true;
     }catch(e){s.error='Загрузка не выполнена. '+planError(e);}
@@ -4441,6 +4511,52 @@ const Management = (function(){
   }
   function planNumbers(d){
     return KCCostPlan.calculate(d,projectPaymentData(pkey()).total,KC.parseMoney);
+  }
+  function costFacts(name){
+    const records=managedOps().filter(r=>Management.actual(r)&&r.date<=KC.today());
+    const ops=records.filter(r=>r.project===name);
+    const card=S.meta.projects[name],ledger=KC.monthlyLedger(records,S.meta.projects);
+    const dates=KC.costDates(card,ledger.bounds.get(name));
+    const pool=dates.valid?ledger.period(dates.from,dates.to,true):null;
+    const overhead=pool?.projects.find(p=>p.name===name)?.allocated??null;
+    const rules=reportSettings?.management||{};
+    const extraTax=S.records.filter(r=>r.project===name&&r.amount<0&&r.date<=KC.today()&&Management.actual(r)&&Management.classify(r,rules).code==='tax').reduce((n,r)=>n-r.amount,0);
+    return {ops,overhead,extraTax};
+  }
+  function comparison(d,c,facts,edit){
+    const result=KCCostPlan.compare(d,c,facts.ops,facts.overhead,facts.extraTax);
+    const fmt=n=>n==null?'—':money(n);
+    function row(label,plan,fact,pct){
+      const diff=plan!=null&&fact!=null?fact-plan:null;
+      const percent=pct!=null?(plan!=null?' · ':'')+pct.toLocaleString('ru-RU')+'%':'';
+      return '<div class="plan-row"><b>'+esc(label)+'</b><span>'+(plan==null&&percent?'':fmt(plan))+percent+'</span><span>'+fmt(fact)+'</span><span>'+(diff>0?'+':'')+fmt(diff)+'</span></div>';
+    }
+    const choices=[['','Автоматически'],...result.rows.filter(r=>!['profit','fixed','unmatched'].includes(r.id)).map(r=>[r.id,r.label]),['unmatched','Оставить на сверку']];
+    const pending=result.assignments.filter(a=>a.id==='unmatched').length;
+    return '<div class="plan-comparison"><strong>План и факт · весь проект</strong>'+
+      '<div class="plan-row mu"><span>План</span><span>Факт</span><span>Факт − план</span></div>'+
+      row('Прямые расходы',c.total,result.total)+
+      result.rows.map(r=>row(r.label,r.plan,r.fact,r.percent)).join('')+
+      '<small class="mu">За весь срок без фильтров периода. Прочерк — нет данных. Показатели в процентах показаны справочно. Прибыль по поступлениям с учётом распределённых расходов и налога проекта. До закрытия итог предварительный.</small>'+
+      (pending?'<p class="warn">На сверку · '+pending+'. Включены в общий факт прямых расходов.</p>':'')+
+      (edit&&result.assignments.length?'<details class="plan-links"><summary>Сопоставить платежи · '+result.assignments.length+'</summary><small>Выбор действует только в сравнении. После проверки сохраните расчёт.</small>'+
+      result.assignments.map(({op,assigned})=>'<label>'+esc([ruDateFull(op.date),op.article||'Без статьи',op.description,money(-op.amount)].filter(Boolean).join(' · '))+
+        '<select class="input" data-cost="link" data-op="'+esc(op.id)+'">'+reportOptions(choices,assigned||'')+'</select></label>').join('')+'</details>':'')+'</div>';
+  }
+  function reportPlan(name){
+    return '<div class="plan-report"><button class="btn" data-act="report-cost" data-project="'+esc(name)+'">План и факт за весь проект</button><div></div></div>';
+  }
+  async function showReportCost(button){
+    const name=button.dataset.project,el=button.nextElementSibling;
+    if(el.innerHTML){el.innerHTML='';return;}
+    button.disabled=true;
+    try{
+      const d=await planRepository(name).read()||blankCost();
+      if(!button.isConnected||!canUseReports())return;
+      const c=KCCostPlan.calculate(d,projectPaymentData(name).total,KC.parseMoney);
+      el.innerHTML='<small>'+esc(d.file?'Excel · '+d.file:'Норматив · 50% договора')+'</small>'+comparison(d,c,costFacts(name),false);
+    }catch(e){el.textContent=planError(e);}
+    finally{button.disabled=false;}
   }
   function costSummary(d){
     const c=planNumbers(d),contract=projectPaymentData(pkey()),fmt=n=>n==null?'—':money(n);
@@ -4477,7 +4593,7 @@ const Management = (function(){
         '<div class="cost-line" data-cost-index="'+i+'"><small>№ '+l.row+'</small>'+
         '<input class="input" data-line="name" aria-label="Статья" value="'+esc(l.name)+'">'+
         '<input class="input" data-line="value" aria-label="Сумма в рублях" inputmode="decimal" value="'+esc(l.value)+'">'+
-        '<select class="input" data-line="kind" aria-label="Назначение строки">'+reportOptions([['cost','Расход'],['design','Проектирование'],['skip','Не учитывать']],l.kind)+'</select></div>').join('')+'</div></details>'+
+        '<select class="input" data-line="kind" aria-label="Назначение строки">'+reportOptions([['cost','Расход'],['design','Проектирование'],...Object.entries(KCCostPlan.metrics),['skip','Не учитывать']],l.kind)+'</select></div>').join('')+'</div></details>'+
       '<label class="row gap8"><input type="checkbox" data-cost="included" '+(d.included?'checked':'')+'>Проектирование уже входит в другие строки</label>';
   }
   function costView(p,readOnly){
@@ -4486,9 +4602,11 @@ const Management = (function(){
     if(s.busy)return '<p role="status">Обрабатываем расчёт…</p>';
     const d=s.draft, error=s.error?'<div role="alert" class="banner warn">'+esc(s.error)+'</div>':'';
     if(!d)return error+'<button class="btn" data-act="pc-cost-reload">Повторить загрузку</button>';
+    s.facts=costFacts(pkey());
     return '<section class="cost-plan glass"><div class="row between wrap gap8"><b>Плановый расчёт</b><small class="pill">'+(s.dirty?'Предпросмотр':s.saved?'Сохранено · v'+s.saved.revision:'Норматив')+'</small></div>'+error+
       '<div id="cost-summary">'+costSummary(d)+'</div>'+
       (!readOnly?'<label class="estimate-upload">Загрузить расчёт Excel<input id="cost-file" type="file" accept=".xlsx,.xls"></label>':'')+
+      '<details class="cost-compare" open><summary>Сравнение с операциями</summary><div id="cost-facts">'+comparison(d,planNumbers(d),s.facts,!readOnly)+'</div></details>'+
       '<fieldset '+(readOnly?'disabled':'')+'>'+(d.file?costTable(d):'')+
       '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','Не выбран'],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽']],d.type)+
       '<label>Листовой материал, м²<input class="input" data-cost="areaText" placeholder="По строкам или вручную" inputmode="decimal" value="'+esc(d.areaText)+'"></label></div></fieldset>'+
@@ -4500,7 +4618,9 @@ const Management = (function(){
     const s=S.pcard?.cost,d=s?.draft;
     if(!d||s.busy||!canUseReports()||S.pcard.fromTrash)return;
     const key=t.dataset.cost;
-    if(t.dataset.line)d.lines[+t.closest('[data-cost-index]').dataset.costIndex][t.dataset.line]=t.value;
+    if(key==='link'){
+      d.links={...d.links,[t.dataset.op]:t.value};
+    }else if(t.dataset.line)d.lines[+t.closest('[data-cost-index]').dataset.costIndex][t.dataset.line]=t.value;
     else if(['index','header','article','amount','area'].includes(key)){
       d[key]=Number(t.value);KCCostPlan.mapSheet(d,key==='index');
       s.dirty=true;s.error='';renderPCard();
@@ -4509,6 +4629,9 @@ const Management = (function(){
     }else d[key]=key==='included'?t.checked:t.value;
     s.dirty=true;s.error='';
     $('#cost-summary').innerHTML=costSummary(d);
+    const expanded=$('.plan-links[open]'),host=$('#cost-facts');
+    host.innerHTML=comparison(d,planNumbers(d),s.facts,true);
+    if(expanded&&$('.plan-links'))$('.plan-links').open=true;
     $('[data-act="pc-cost-cancel"]').hidden=false;
     $('.cost-plan .pill').textContent='Предпросмотр';
     $('[data-act="pc-cost-save"]').disabled=!!planNumbers(d).errors.length;
@@ -4517,7 +4640,7 @@ const Management = (function(){
     const s=p.cost;
     if(!s||s.busy||!canUseReports()||p.fromTrash||s.scope!==agentScope())return;
     if(a==='pc-cost-reload')return openCost(p);
-    if(a==='pc-cost-reset'){s.draft=blankCost(s.draft.type);s.dirty=true;}
+    if(a==='pc-cost-reset'){s.draft={...blankCost(s.draft.type),links:s.draft.links||{}};s.dirty=true;}
     if(a==='pc-cost-cancel'){s.draft=structuredClone(s.saved||blankCost());s.dirty=false;}
     s.error='';
     if(a==='pc-cost-save'&&s.dirty){
@@ -6470,7 +6593,12 @@ const Management = (function(){
     if(book==='owner')h+='<p class="small">Плюс — компания должна вам, минус — вы компании. Выплаты с января 2026 г. включены в накопительный итог. Исправить распознавание можно в настройках учёта.</p>';
     if(book==='projects')h+='<label>Сначала<select class="input" data-report-field="sortProjects">'+reportOptions([['8','Самые прибыльные'],['-8','Самые убыточные'],['9','Высокая маржа'],['10','Самые долгие'],['11','Высокая прибыль в день']],report.sortProjects||'8')+'</select></label>';
     if(book==='audit')h+='<button class="btn" data-act="report-mgmt-settings">Перейти к исправлениям</button>';
-    return h+sheets.filter(s=>s.id===book).map(mgmtTable).join('');
+    h+=sheets.filter(s=>s.id===book).map(mgmtTable).join('');
+    if(book==='projects'){
+      const rows=sheets.find(s=>s.id===book).rows.slice(1);
+      h+='<section class="glass report-panel"><h3>Точность расчётов</h3>'+rows.map(r=>'<article class="report-article"><b>'+esc(r[0])+'</b>'+reportPlan(r[0])+'</article>').join('')+'</section>';
+    }
+    return h;
   }
   function channelList(id,p){
     const names=[...Channels.names(S.meta,p).values()].sort((a,b)=>a.localeCompare(b,'ru'));
@@ -7316,7 +7444,7 @@ const Management = (function(){
           '<b>'+esc(row.name)+'</b><small>'+(p.valid?esc(ruDateFull(p.from)+' — '+ruDateFull(p.to))+' · '+p.days+' кал. дн.':'Срок пока не определён')+'</small>'+
           '<div class="report-form"><div>Приход<br><b>'+money(row.income)+'</b></div><div>Прямые расходы<br><b>'+money(row.direct)+'</b></div>'+
           '<div>Косвенные расходы<br><b>'+money(row.overhead)+'</b></div><div>Прибыль<br><b>'+money(row.net)+'</b></div></div>'+
-          '<small class="mu">'+row.status+'</small>'+
+          '<small class="mu">'+row.status+'</small>'+reportPlan(row.name)+
           (full?'<details><summary>Показать проект целиком</summary><small>Все фактические операции без фильтров</small>'+
             frow('Приход',money(full.income))+frow('Прямые расходы',money(full.direct))+frow('Косвенные расходы',money(full.overhead))+
             frow('Прибыль',money(full.income-full.direct-full.overhead),'',true)+'</details>':'')+'</article>';
@@ -7484,6 +7612,7 @@ const Management = (function(){
   }
   async function reportAction(action,button) {
     if (!canUseReports() || report.busy) return;
+    if(action==='report-cost')return showReportCost(button);
     if (action==='report-workspace') {report.workspace=button.dataset.v;return render();}
     if(action.startsWith('report-mgmt-')){
       try {report.error='';report.notice='';mgmtAction(action,button);}

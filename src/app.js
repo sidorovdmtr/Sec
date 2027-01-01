@@ -4250,7 +4250,7 @@
           '<b>'+esc(row.name)+'</b><small>'+(p.valid?esc(ruDateFull(p.from)+' — '+ruDateFull(p.to))+' · '+p.days+' кал. дн.':'Срок пока не определён')+'</small>'+
           '<div class="report-form"><div>Приход<br><b>'+money(row.income)+'</b></div><div>Прямые расходы<br><b>'+money(row.direct)+'</b></div>'+
           '<div>Косвенные расходы<br><b>'+money(row.overhead)+'</b></div><div>Прибыль<br><b>'+money(row.net)+'</b></div></div>'+
-          '<small class="mu">'+row.status+'</small>'+
+          '<small class="mu">'+row.status+'</small>'+reportPlan(row.name)+
           (full?'<details><summary>Показать проект целиком</summary><small>Все фактические операции без фильтров</small>'+
             frow('Приход',money(full.income))+frow('Прямые расходы',money(full.direct))+frow('Косвенные расходы',money(full.overhead))+
             frow('Прибыль',money(full.income-full.direct-full.overhead),'',true)+'</details>':'')+'</article>';
@@ -4418,6 +4418,7 @@
   }
   async function reportAction(action,button) {
     if (!canUseReports() || report.busy) return;
+    if(action==='report-cost')return showReportCost(button);
     if (action==='report-workspace') {report.workspace=button.dataset.v;return render();}
     if(action.startsWith('report-mgmt-')){
       try {report.error='';report.notice='';mgmtAction(action,button);}
