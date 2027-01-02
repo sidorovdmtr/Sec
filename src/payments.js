@@ -148,7 +148,6 @@ const KCPayments=(()=>{
         }
       }else{
         if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
-        if(c.design==null)warnings.push(name+' · проектирование не задано. Укажите сумму в Excel или выберите тип изделия.');
         if(split.excess)warnings.push(name+' · проектирование и производство превышают 50% договора. Материалы не рассчитаны.');
         for(const kind of ['design','materials','production']){
           if(split[kind])budget.push({amount:split[kind],kind,label:labels[kind],source:'Норматив'});

@@ -119,7 +119,6 @@
     const notices=[...c.errors];
     if(!d.file&&!contract.total)notices.push('Для расчёта 50% укажите сумму договора.');
     if(!d.file&&contract.total&&!contract.entered)notices.push('Сумма договора оценена по поступлениям. Проверьте полную цену.');
-    if(c.design===null&&!d.included)notices.push('Укажите проектирование в Excel или выберите кухню либо шкаф.');
     return '<div class="tiny mu">'+(d.file?'По данным Excel':'Норматив · 50% договора')+'</div>'+
       frow('Прямые расходы',fmt(c.total),'',true)+
       (contract.total&&c.total!=null?frow('Доля договора',(c.total/contract.total*100).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%'):'')+
@@ -162,7 +161,7 @@
       (!readOnly?'<label class="estimate-upload">Загрузить расчёт Excel<input id="cost-file" type="file" accept=".xlsx,.xls"></label>':'')+
       '<details class="cost-compare" open><summary>Сравнение с операциями</summary><div id="cost-facts">'+comparison(d,planNumbers(d),s.facts,!readOnly)+'</div></details>'+
       '<fieldset '+(readOnly?'disabled':'')+'>'+(d.file?costTable(d):'')+
-      '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','По названию проекта'],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽'],['other','Другое изделие']],d.type)+
+      '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','По названию проекта'],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽'],['other','Другое изделие · 12 000 ₽']],d.type)+
       '<label>Листовой материал, м² (справочно)<input class="input" data-cost="areaText" placeholder="По строкам или вручную" inputmode="decimal" value="'+esc(d.areaText)+'"></label></div></fieldset>'+
       (!readOnly?'<div class="row wrap gap8"><button class="btn main" data-act="pc-cost-save" '+(!s.dirty||planNumbers(d).errors.length?'disabled':'')+'>Сохранить расчёт</button>'+
       '<button class="btn" data-act="pc-cost-cancel" '+(s.dirty?'':'hidden')+'>Отменить правки</button>'+

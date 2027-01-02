@@ -2284,7 +2284,6 @@ const KCPayments=(()=>{
         }
       }else{
         if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
-        if(c.design==null)warnings.push(name+' · проектирование не задано. Укажите сумму в Excel или выберите тип изделия.');
         if(split.excess)warnings.push(name+' · проектирование и производство превышают 50% договора. Материалы не рассчитаны.');
         for(const kind of ['design','materials','production']){
           if(split[kind])budget.push({amount:split[kind],kind,label:labels[kind],source:'Норматив'});
@@ -2512,7 +2511,7 @@ const KCCostPlan = (function(){
     }
     if(d.areaText.trim()){area=Number(d.areaText.trim().replace(',','.'));hasArea=true;}
     if(hasArea&&(!Number.isFinite(area)||area<0||area>1000000))errors.push('Проверьте площадь листового материала.');
-    const design=explicit??({kitchen:2500000,wardrobe:1500000}[d.type]??null);
+    const design=explicit??(d.type==='kitchen'?2500000:d.type==='wardrobe'?1500000:1200000);
     if(file&&!names.size)errors.push('Выберите лист со статьями и суммами.');
     if(!file&&contract)sum=Math.round(contract/2);
     const add=file&&explicit===null&&!d.included;
@@ -4909,7 +4908,6 @@ const Management = (function(){
     const notices=[...c.errors];
     if(!d.file&&!contract.total)notices.push('Для расчёта 50% укажите сумму договора.');
     if(!d.file&&contract.total&&!contract.entered)notices.push('Сумма договора оценена по поступлениям. Проверьте полную цену.');
-    if(c.design===null&&!d.included)notices.push('Укажите проектирование в Excel или выберите кухню либо шкаф.');
     return '<div class="tiny mu">'+(d.file?'По данным Excel':'Норматив · 50% договора')+'</div>'+
       frow('Прямые расходы',fmt(c.total),'',true)+
       (contract.total&&c.total!=null?frow('Доля договора',(c.total/contract.total*100).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%'):'')+
@@ -4952,7 +4950,7 @@ const Management = (function(){
       (!readOnly?'<label class="estimate-upload">Загрузить расчёт Excel<input id="cost-file" type="file" accept=".xlsx,.xls"></label>':'')+
       '<details class="cost-compare" open><summary>Сравнение с операциями</summary><div id="cost-facts">'+comparison(d,planNumbers(d),s.facts,!readOnly)+'</div></details>'+
       '<fieldset '+(readOnly?'disabled':'')+'>'+(d.file?costTable(d):'')+
-      '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','По названию проекта'],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽'],['other','Другое изделие']],d.type)+
+      '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','По названию проекта'],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽'],['other','Другое изделие · 12 000 ₽']],d.type)+
       '<label>Листовой материал, м² (справочно)<input class="input" data-cost="areaText" placeholder="По строкам или вручную" inputmode="decimal" value="'+esc(d.areaText)+'"></label></div></fieldset>'+
       (!readOnly?'<div class="row wrap gap8"><button class="btn main" data-act="pc-cost-save" '+(!s.dirty||planNumbers(d).errors.length?'disabled':'')+'>Сохранить расчёт</button>'+
       '<button class="btn" data-act="pc-cost-cancel" '+(s.dirty?'':'hidden')+'>Отменить правки</button>'+
@@ -6709,7 +6707,7 @@ const Management = (function(){
     const rates=KCPayments.readRates(cash.ratesBase)||KCPayments.defaults;
     const input=(key,title)=>'<label>'+title+'<input class="input" inputmode="decimal" id="cash-'+key+'" placeholder="Не задано" value="'+String(rates[key]/100).replace('.',',')+'"></label>';
     const pct=n=>(100*n).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%';
-    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50% + монтаж</b><small>Проектирование входит в долю. Шкаф — 15 000 ₽, кухня — 25 000 ₽. Для остальных изделий укажите проектирование в Excel. Плановый расчёт Excel имеет приоритет. Если в нём нет строки монтажа, используем ставку от договора.</small>'+
+    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50% + монтаж</b><small>Проектирование входит в долю. Шкаф — 15 000 ₽, кухня — 25 000 ₽. Остальные изделия — 12 000 ₽. Плановый расчёт Excel имеет приоритет. Если в нём нет строки монтажа, используем ставку от договора.</small>'+
       input('install','Монтаж, % от всего договора')+
       '<b>Производство за проект</b><div class="cash-select">'+input('kitchen','Кухня, ₽')+input('wardrobe','Шкаф, ₽')+input('other','Остальные, ₽')+'</div>'+
       '<small>Материалы = 50% договора − проектирование − производство. Монтаж оплачивается сверх 50%. Пока сумма не определена, резервируем остаток на дату закупки.</small>'+
