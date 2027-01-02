@@ -211,6 +211,13 @@
       if(!KCPayments.readRates(raw))return toast('Монтаж от 0 до 50%. Укажите три суммы производства в рублях.');
       return cashStore('cashRates',raw);
     }
+    if(a==='limit'||a==='auto-limit'){
+      if(v!==cash.month)return;
+      const limit=a==='limit'?KC.parseMoney($('#cash-limit').value):null;
+      if(a==='limit'&&(!Number.isSafeInteger(limit)||limit<=0))return toast('Укажите максимум больше нуля');
+      if(cash.limitBase===limit)return;
+      return cashStore('cashScale:'+v,limit,null,cash.limitBase);
+    }
     if(a==='reserve'){
       const amount=KC.parseMoney($('#cash-reserve').value);
       if(!Number.isSafeInteger(amount)||amount<0)return toast('Проверьте размер резерва');
@@ -281,6 +288,20 @@
     cash.adjustments.set(e.plan.ref,e);
     return '<div class="row gap8"><div style="flex:1;min-width:0">'+line+'</div><button class="iconbtn" type="button" data-act="cash-adjust" data-v="'+esc(e.plan.ref)+'" aria-label="Изменить план · '+esc(e.label)+'">'+svg('pencil',18)+'</button></div>';
   }
+  function cashScale(month,limit,manual){
+    const summary=limit?'100% = '+money(limit):'Задать максимум';
+    return '<details class="cash-limit"><summary>'+summary+' · '+(manual?'Вручную':'Авто')+' '+svg('pencil',15)+'</summary>'+
+      '<div class="cash-box"><label>Максимум на '+esc(KC.monthLabel(month))+', ₽<input class="input" id="cash-limit" inputmode="decimal" value="'+(limit?String(limit/100).replace('.',','):'')+'"></label>'+
+      '<small class="mu">Один масштаб для прихода и расхода. Другие месяцы не изменятся.</small>'+
+      '<div class="row wrap gap8">'+cashBtn('limit','Закрепить',month,true)+(manual?cashBtn('auto-limit','Вернуть авто',month):'')+'</div></div></details>';
+  }
+  function cashBar(kind,value,limit){
+    const ratio=limit?value/limit:0;
+    const factor=ratio>1?ratio<1.005?'×1+':'×'+ratio.toLocaleString('ru-RU',{maximumFractionDigits:2,useGrouping:false}):'';
+    return '<div aria-hidden="true" class="cash-volume '+kind+'"><div class="cash-track '+kind+'">'+
+      (value?'<div style="width:'+Math.min(100,ratio*100)+'%"></div>':'')+'</div>'+
+      (factor?'<b>'+factor+'</b>':'')+'</div>';
+  }
   function viewPayments(){
     if(!canUseReports())return '';
     if(!cash||cash.scope!==agentScope())resetPayments();
@@ -310,14 +331,15 @@
     h+='<div class="cash-select"><select class="input" aria-label="Вид платежа" data-cash-filter="filter">'+reportOptions([['','Все платежи'],['plan','План'],['fact','Факт']],c.filter)+'</select><select class="input" aria-label="Группа" data-cash-filter="kind">'+reportOptions([['','Все группы'],...Object.entries(KCPayments.labels)],c.kind)+'</select></div>';
     const {days,peak}=KCPayments.dailyVolumes(shown);
     if(c.tab==='month'){
-      const bar=(kind,value)=>'<div aria-hidden="true" class="cash-track '+kind+'">'+(value?'<div style="width:'+100*value/peak+'%"></div>':'')+'</div>';
-      h+='<section class="glass cash-box"><div class="row wrap gap8 cash-scale"><small>Приход</small><small>Расход</small><small class="mu">'+(peak?'100% = '+money(peak):'Нет платежей')+'</small></div>'+
+      c.limitBase=p['cashScale:'+m]??null;
+      const manual=Number.isSafeInteger(c.limitBase)&&c.limitBase>0,limit=manual?c.limitBase:peak;
+      h+='<section class="glass cash-box"><div class="row wrap gap8 cash-scale"><small>Приход</small><small>Расход</small></div>'+cashScale(m,limit,manual)+
         '<div class="cash-grid">'+'Пн Вт Ср Чт Пт Сб Вс'.split(' ').map(x=>'<small>'+x+'</small>').join('');
       for(const [date,balance] of Object.entries(d.balances)){
         const {income,expense,kinds}=days.get(date)||{income:0,expense:0,kinds:[]};
         const summary=ruDateFull(date)+', приход '+money(income)+', расход '+money(expense);
         h+='<button class="cash-day '+(date===today?'today ':'')+(date>=today&&balance<d.reserve?'low ':'')+(date===c.day?'chosen':'')+'" data-act="cash-day" data-v="'+date+'" aria-pressed="'+(date===c.day)+'" aria-label="'+summary+'" title="'+summary+'" style="grid-column:'+((new Date(date).getUTCDay()+6)%7+1)+'">'+Number(date.slice(-2))+
-          bar('in',income)+bar('out',expense)+'<span>'+[...kinds].map(k=>'<i class="cash-dot c-'+k+'"></i>').join('')+'</span></button>';
+          cashBar('in',income,limit)+cashBar('out',expense,limit)+'<span>'+[...kinds].map(k=>'<i class="cash-dot c-'+k+'"></i>').join('')+'</span></button>';
       }
       h+='</div><div class="row wrap gap8">'+[...new Set(shown.map(e=>e.kind))].map(k=>'<button class="cash-key" data-act="cash-kind" data-v="'+k+'"><i class="cash-dot c-'+k+'"></i>'+KCPayments.labels[k]+'</button>').join('')+'</div></section>';
     }

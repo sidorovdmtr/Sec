@@ -2,11 +2,12 @@
   function managedOps(){
     const p=reportSettings?.management||{};
     if(renderOps?.rows)return renderOps.rows;
-    const rows=!Object.keys(p).some(k=>!k.startsWith('cashChange:')&&!k.startsWith('cashRule:')&&k!=='cashReserve'&&k!=='cashRates')?S.records.filter(r=>r.wallet!=='credit'):Management.calculate(S.records,p,KC.today(),KC.today()).ops;
+    const rows=!Object.keys(p).some(k=>!k.startsWith('cashScale:')&&!k.startsWith('cashChange:')&&!k.startsWith('cashRule:')&&k!=='cashReserve'&&k!=='cashRates')?S.records.filter(r=>r.wallet!=='credit'):Management.calculate(S.records,p,KC.today(),KC.today()).ops;
     if(renderOps)renderOps.rows=rows;
     return rows;
   }
   function mgmtTitle(k){
+    if(k.startsWith('cashScale:'))return 'Масштаб календаря · '+KC.monthLabel(k.slice(10));
     if(k.startsWith('cashChange:'))return 'Корректировка платежа';
     if(k==='cashRates'||k==='cashReserve'||k.startsWith('cashRule:'))return 'Платёжный календарь';
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payTitle(k);
@@ -28,6 +29,7 @@
     if(v==null)return '—';
     if(k.startsWith('cashChange:')){const r=JSON.parse(v);return [r.date,r.amount?money(r.amount):''].filter(Boolean).join(' · ');}
     if(k==='cashRates'){const r=JSON.parse(v);if(r.version===2)return 'Монтаж '+r.install/100+'%, кухня '+money(r.kitchen)+', шкаф '+money(r.wardrobe)+', остальные '+money(r.other);return 'Монтаж '+r.install/100+'%, производство '+r.production/100+'%';}
+    if(k.startsWith('cashScale:'))return money(v);
     if(k==='cashReserve')return 'Резерв '+money(v);
     if(k.startsWith('cashRule:')){const r=JSON.parse(v);return r.article+' · '+money(r.amount)+' · '+r.date;}
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payValue(k,v);
