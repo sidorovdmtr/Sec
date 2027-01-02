@@ -523,6 +523,22 @@ button.cash-item{border-top:1px solid var(--div)}.cash-key{padding:3px 0;font-si
 .cash-view .cash-box{gap:8px}.cash-view .banner{margin:0}
 @media(min-width:900px){.cash-view .cash-box>svg{height:128px}}
 
+/* Платежи по дням */
+.cash-plot{position:relative;display:flex;height:220px;margin:12px 6px 26px 42px;isolation:isolate}
+.cash-tick{position:absolute;left:0;right:0;border-top:1px dashed var(--div);pointer-events:none}
+.cash-tick.zero{border-top:1px solid var(--mu)}
+.cash-tick span{position:absolute;right:calc(100% + 6px);transform:translateY(-50%);white-space:nowrap;font-size:10px;color:var(--mu)}
+.cash-column{position:relative;display:grid;grid-template-rows:var(--above) 1fr;flex:1;min-width:0;background:none;border:0;padding:0;cursor:pointer;color:var(--mu)}
+.cash-column:hover,.cash-column[aria-pressed=true]{background:var(--pillbg);outline:1px solid var(--acc1);border-radius:3px}
+.cash-view .cash-column small{white-space:nowrap;position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);font-size:10px}
+.cash-view .cash-column[aria-pressed=true] small{color:var(--acc1);font-weight:bold}
+.cash-stack{display:flex;flex-direction:column;min-height:0;width:79%;max-width:28px;justify-self:center;overflow:hidden}
+.cash-stack.inflow{flex-direction:column-reverse}
+.cash-stack i{display:block;flex-shrink:0;min-height:1px}
+.cash-stack .c-other{background:#95a1b7}
+.cash-breakdown{border-top:1px solid var(--div);padding-top:10px;font-size:13px;display:grid;gap:6px}
+@media(max-width:760px){.cash-minor{display:none}}
+
 </style>
 </head>
 <body>
@@ -2255,9 +2271,11 @@ const KCPayments=(()=>{
     const days=new Map();
     let peak=0;
     for(const {date,amount,kind} of events){
-      if(!days.has(date))days.set(date,{income:0,expense:0,kinds:new Set()});
+      if(!days.has(date))days.set(date,{income:0,expense:0,kinds:new Set(),inflow:new Map(),outflow:new Map()});
       const day=days.get(date);
       day[amount>0?'income':'expense']+=Math.abs(amount);
+      const stack=amount>0?day.inflow:day.outflow;
+      stack.set(kind,(stack.get(kind)||0)+Math.abs(amount));
       day.kinds.add(kind);
       peak=Math.max(peak,day.income,day.expense);
     }
@@ -7080,6 +7098,47 @@ const Management = (function(){
       '<small class="mu">Один масштаб для прихода и расхода. Другие месяцы не изменятся.</small>'+
       '<div class="row wrap gap8">'+cashBtn('limit','Закрепить',month,true)+(manual?cashBtn('auto-limit','Вернуть авто',month):'')+'</div></div></details>';
   }
+  function cashColumns(dates,days,selected){
+    const active=days.get(selected);
+    let top=0,bottom=0;
+    for(const day of days.values()){
+      top=Math.max(top,day.income);
+      bottom=Math.max(bottom,day.expense);
+    }
+    const header='<section class="glass cash-box cash-columns"><div class="row between wrap gap8"><b>Платежи по дням</b><small class="mu">'+KC.monthLabel(dates[0].slice(0,7))+'</small></div>';
+    if(!top&&!bottom)return header+'<small class="mu">Нет платежей по выбранным фильтрам</small></section>';
+    // One linear scale for both directions, with whole-kopeck ticks.
+    const raw=(top+bottom)/5;
+    const power=10**Math.floor(Math.log10(raw));
+    const step=Math.max(1,Math.round(power*[1,2,2.5,5,10].find(n=>n*power>=raw)));
+    const up=Math.ceil(top/step),down=Math.ceil(bottom/step),range=(up+down)*step;
+    const unit=step>=100000000?100000000:step>=100000?100000:100;
+    const label=unit===100?'₽':unit===100000?'тыс. ₽':'млн ₽';
+    const kinds=Object.keys(KCPayments.labels).filter(k=>[...days.values()].some(d=>d.kinds.has(k)));
+    const key=k=>'<i class="cash-dot c-'+k+'"></i>'+KCPayments.labels[k];
+    const stack=(day,side,max)=>'<span class="cash-stack '+side+'">'+kinds.map(k=>{
+      const value=day?.[side].get(k);
+      return value?'<i class="c-'+k+'" style="height:'+100*value/max+'%"></i>':'';
+    }).join('')+'</span>';
+    let ticks='';
+    for(let n=up;n>=-down;n--){
+      ticks+='<div class="cash-tick'+(n===0?' zero':'')+'" style="top:'+100*(up-n)*step/range+'%"><span>'+(n*step/unit).toLocaleString('ru-RU')+'</span></div>';
+    }
+    const columns=dates.map((date,i)=>{
+      const near=selected&&Math.abs(Number(selected.slice(-2))-i-1)<3;
+      const minor=near?date!==selected:i!==0&&(i+1)%5;
+      const day=days.get(date),summary=ruDateFull(date)+', приход '+money(day?.income||0)+', расход '+money(day?.expense||0);
+      return '<button type="button" class="cash-column" data-act="cash-day" data-v="'+date+'" aria-pressed="'+(date===selected)+'" aria-label="'+summary+'" title="'+summary+'">'+
+        stack(day,'inflow',up*step)+stack(day,'outflow',down*step)+
+        '<small'+(minor?' class="cash-minor"':'')+'>'+(i+1)+'</small></button>';
+    }).join('');
+    const detail=selected?'<div class="cash-breakdown"><b>'+ruDateFull(selected)+'</b>'+
+      (active?kinds.filter(k=>active.kinds.has(k)).map(k=>'<div class="row between gap8"><span>'+key(k)+'</span><b>'+money((active.inflow.get(k)||0)-(active.outflow.get(k)||0),{sign:true})+'</b></div>').join(''):' · Нет платежей')+'</div>':'';
+    return header+'<small class="mu">'+label+' · Приход выше нуля, расход ниже</small>'+
+      '<div class="cash-plot" style="--above:'+100*up*step/range+'%">'+ticks+columns+'</div>'+
+      '<div class="row wrap gap8">'+kinds.map(k=>'<button class="cash-key" data-act="cash-kind" data-v="'+k+'">'+key(k)+'</button>').join('')+'</div>'+
+      (detail||'<small class="mu">Нажмите на день, чтобы увидеть суммы по категориям</small>')+'</section>';
+  }
   function cashLegend(){
     const row=(kind,title)=>'<div class="cash-shades '+kind+'"><small>'+title+'</small>'+
       [1,2,3,4].map(level=>'<div class="tone-'+level+'"></div>').join('')+'</div>';
@@ -7133,7 +7192,7 @@ const Management = (function(){
         h+='<button class="cash-day '+(date===today?'today ':'')+(date>=today&&balance<d.reserve?'low ':'')+(date===c.day?'chosen':'')+'" data-act="cash-day" data-v="'+date+'" aria-pressed="'+(date===c.day)+'" aria-label="'+summary+'" title="'+summary+'" style="grid-column:'+((new Date(date).getUTCDay()+6)%7+1)+'">'+Number(date.slice(-2))+
           cashBar('in',income,limit)+cashBar('out',expense,limit)+'<span>'+[...kinds].map(k=>'<i class="cash-dot c-'+k+'"></i>').join('')+'</span></button>';
       }
-      h+='</div><div class="row wrap gap8">'+[...new Set(shown.map(e=>e.kind))].map(k=>'<button class="cash-key" data-act="cash-kind" data-v="'+k+'"><i class="cash-dot c-'+k+'"></i>'+KCPayments.labels[k]+'</button>').join('')+'</div></section>';
+      h+='</div></section>'+cashColumns(Object.keys(d.balances),days,c.day);
     }
     const day=c.tab==='month'?c.day:'';
     const list=shown.filter(e=>!day||e.date===day);

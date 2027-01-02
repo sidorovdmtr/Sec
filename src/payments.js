@@ -106,9 +106,11 @@ const KCPayments=(()=>{
     const days=new Map();
     let peak=0;
     for(const {date,amount,kind} of events){
-      if(!days.has(date))days.set(date,{income:0,expense:0,kinds:new Set()});
+      if(!days.has(date))days.set(date,{income:0,expense:0,kinds:new Set(),inflow:new Map(),outflow:new Map()});
       const day=days.get(date);
       day[amount>0?'income':'expense']+=Math.abs(amount);
+      const stack=amount>0?day.inflow:day.outflow;
+      stack.set(kind,(stack.get(kind)||0)+Math.abs(amount));
       day.kinds.add(kind);
       peak=Math.max(peak,day.income,day.expense);
     }
