@@ -2187,7 +2187,7 @@ const KCPayments=(()=>{
   function readRates(raw){
     try{
       const rates=JSON.parse(raw);
-      if([rates.install,rates.production].every(n=>Number.isSafeInteger(n)&&n>=0)&&rates.install+rates.production<=5000)return rates;
+      if([rates.install,rates.production].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=5000))return rates;
     }catch{}
     return null;
   }
@@ -2196,7 +2196,7 @@ const KCPayments=(()=>{
     const share=n=>Number((BigInt(total)*BigInt(n)+5000n)/10000n);
     const install=rates?share(rates.install):null;
     const production=rates?share(rates.production):null;
-    const remaining=limit-(design??0)-(install??0)-(production??0);
+    const remaining=limit-(design??0)-(production??0);
     const ready=rates&&design!=null&&remaining>=0;
     return {limit,install,production,design,materials:ready?remaining:null,unassigned:ready?0:Math.max(0,remaining),excess:Math.max(0,-remaining)};
   }
@@ -2283,9 +2283,9 @@ const KCPayments=(()=>{
       }else{
         if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
         const split=splitBudget(p.total,c.design,rates);
-        if(!rates)warnings.push(name+' · задайте проценты монтажа и производства в «Нормативах».');
+        if(!rates)warnings.push(name+' · монтаж не учтён. Задайте проценты монтажа и производства в «Нормативах».');
         if(c.design==null)warnings.push(name+' · укажите площадь или тип изделия в плановом расчёте.');
-        if(split.excess)warnings.push(name+' · проектирование, монтаж и производство превышают 50% договора. Материалы не рассчитаны.');
+        if(split.excess)warnings.push(name+' · проектирование и производство превышают 50% договора. Материалы не рассчитаны.');
         for(const kind of ['design','materials','production','install']){
           if(split[kind])budget.push({amount:split[kind],kind,label:labels[kind],source:'Норматив'});
         }
@@ -2308,7 +2308,7 @@ const KCPayments=(()=>{
         b.left=use(spent,r=>costKind(r)===b.kind,b.left);
       }
       for(const b of budget.filter(b=>b.left)){
-        if(b.date)b.left=use(spent,r=>['materials','production','install','design'].includes(costKind(r)),b.left);
+        if(b.date)b.left=use(spent,r=>['materials','production','design'].includes(costKind(r)),b.left);
         push(b.date||dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
       }
     }
@@ -6706,9 +6706,9 @@ const Management = (function(){
     const rates=KCPayments.readRates(cash.ratesBase);
     const input=(key,title)=>'<label>'+title+', %<input class="input" inputmode="decimal" id="cash-'+key+'" placeholder="Не задано" value="'+(rates?String(rates[key]/100).replace('.',','):'')+'"></label>';
     const pct=n=>(100*n).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%';
-    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50%</b><small>Проектирование входит в долю. Ставка 500 ₽/м², без площади для шкафа 15 000 ₽, кухни 25 000 ₽. Плановый расчёт Excel имеет приоритет.</small>'+
+    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50% + монтаж</b><small>Проектирование входит в долю. Ставка 500 ₽/м², без площади для шкафа 15 000 ₽, кухни 25 000 ₽. Плановый расчёт Excel имеет приоритет.</small>'+
       '<b>Доли от полной суммы договора</b><div class="cash-select">'+input('install','Монтаж')+input('production','Производство')+'</div>'+
-      '<small>Материалы = 50% договора − проектирование − монтаж − производство. Пока сумма не определена, резервируем остаток на дату закупки.</small>'+
+      '<small>Материалы = 50% договора − проектирование − производство. Монтаж оплачивается сверх 50%. Пока сумма не определена, резервируем остаток на дату закупки.</small>'+
       cashBtn('rates','Сохранить нормативы','',true)+
       '<div class="row between">'+cashBtn('year','‹','-1')+'<b>Закрытые · '+s.year+'</b>'+cashBtn('year','›','1')+'</div>'+
       (s.count?'<strong class="cash-total">'+pct(s.ratio)+'</strong><span>'+money(s.expenses)+' из '+money(s.total)+'</span><small>Проектов '+s.count+' · договор по поступлениям '+s.derived+' · без расходов '+s.zero+'</small>'+
@@ -6821,7 +6821,7 @@ const Management = (function(){
         return /^\d{1,2}([.,]\d{1,2})?$/.test(text)?KC.parseMoney(text):null;
       };
       const raw=JSON.stringify({install:percent('install'),production:percent('production')});
-      if(!KCPayments.readRates(raw))return toast('Укажите оба процента. Суммарно не более 50%.');
+      if(!KCPayments.readRates(raw))return toast('Укажите оба процента. Каждая ставка от 0 до 50%.');
       return cashStore('cashRates',raw);
     }
     if(a==='reserve'){
@@ -6883,7 +6883,7 @@ const Management = (function(){
 
     if(d.stages.length)h+='<details class="glass cash-note"><summary>Сроки проектов · '+d.stages.length+'</summary><small>Плановые даты завершения этапов по рабочим дням. Отгрузка по отметке или сроку договора.</small>'+
       d.stages.map(x=>'<details class="report-article"><summary>'+esc(x.name)+'</summary>'+x.dates.map(([title,date])=>frow(title,esc(ruDateFull(date)))).join('')+'</details>').join('')+'</details>';
-    return h+'<details class="glass cash-note"><summary>Как рассчитан прогноз</summary><p>Остаток учитывает все группы, балансы Альфы, наличных и Промос. Наличные включены по учётному остатку. Личный кредитный счёт исключён. График всегда начинается сегодня. Плановые расчёты перечитываются при открытии или по кнопке «Обновить». План месяца включает и неподтверждённые суммы с прошедшим сроком.</p><p>Договор 70/30 с учётом поступлений. Проектирование на 9-й рабочий день, закупка на 10-й, производство на 12-й, доставка на 22-й. Остаток к отгрузке. Монтаж с 36-го рабочего дня при стандартном сроке, на три рабочих дня. Дата монтажа из карточки приоритетна.</p><p>Приоритет у Excel. Без файла материалы равны 50% договора за вычетом проектирования, монтажа и производства. Налог, прибыль, ДРР и доля постоянных из Excel не добавляются.</p>'+
+    return h+'<details class="glass cash-note"><summary>Как рассчитан прогноз</summary><p>Остаток учитывает все группы, балансы Альфы, наличных и Промос. Наличные включены по учётному остатку. Личный кредитный счёт исключён. График всегда начинается сегодня. Плановые расчёты перечитываются при открытии или по кнопке «Обновить». План месяца включает и неподтверждённые суммы с прошедшим сроком.</p><p>Договор 70/30 с учётом поступлений. Проектирование на 9-й рабочий день, закупка на 10-й, производство на 12-й, доставка на 22-й. Остаток к отгрузке. Монтаж с 36-го рабочего дня при стандартном сроке, на три рабочих дня. Дата монтажа из карточки приоритетна.</p><p>Приоритет у Excel. Без файла материалы равны 50% договора за вычетом проектирования и производства. Монтаж добавляется сверх этих 50% по отдельной ставке от договора. Налог, прибыль, ДРР и доля постоянных из Excel не добавляются.</p>'+
       '</details></div>';
   }
 

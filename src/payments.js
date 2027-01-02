@@ -51,7 +51,7 @@ const KCPayments=(()=>{
   function readRates(raw){
     try{
       const rates=JSON.parse(raw);
-      if([rates.install,rates.production].every(n=>Number.isSafeInteger(n)&&n>=0)&&rates.install+rates.production<=5000)return rates;
+      if([rates.install,rates.production].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=5000))return rates;
     }catch{}
     return null;
   }
@@ -60,7 +60,7 @@ const KCPayments=(()=>{
     const share=n=>Number((BigInt(total)*BigInt(n)+5000n)/10000n);
     const install=rates?share(rates.install):null;
     const production=rates?share(rates.production):null;
-    const remaining=limit-(design??0)-(install??0)-(production??0);
+    const remaining=limit-(design??0)-(production??0);
     const ready=rates&&design!=null&&remaining>=0;
     return {limit,install,production,design,materials:ready?remaining:null,unassigned:ready?0:Math.max(0,remaining),excess:Math.max(0,-remaining)};
   }
@@ -147,9 +147,9 @@ const KCPayments=(()=>{
       }else{
         if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
         const split=splitBudget(p.total,c.design,rates);
-        if(!rates)warnings.push(name+' · задайте проценты монтажа и производства в «Нормативах».');
+        if(!rates)warnings.push(name+' · монтаж не учтён. Задайте проценты монтажа и производства в «Нормативах».');
         if(c.design==null)warnings.push(name+' · укажите площадь или тип изделия в плановом расчёте.');
-        if(split.excess)warnings.push(name+' · проектирование, монтаж и производство превышают 50% договора. Материалы не рассчитаны.');
+        if(split.excess)warnings.push(name+' · проектирование и производство превышают 50% договора. Материалы не рассчитаны.');
         for(const kind of ['design','materials','production','install']){
           if(split[kind])budget.push({amount:split[kind],kind,label:labels[kind],source:'Норматив'});
         }
@@ -172,7 +172,7 @@ const KCPayments=(()=>{
         b.left=use(spent,r=>costKind(r)===b.kind,b.left);
       }
       for(const b of budget.filter(b=>b.left)){
-        if(b.date)b.left=use(spent,r=>['materials','production','install','design'].includes(costKind(r)),b.left);
+        if(b.date)b.left=use(spent,r=>['materials','production','design'].includes(costKind(r)),b.left);
         push(b.date||dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
       }
     }
