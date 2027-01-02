@@ -308,18 +308,23 @@
       '<div class="cash-stats"><span>По фильтру</span><span>Приход</span><span>Расход</span><b>Факт</b><b class="pos">'+money(sum(1,true))+'</b><b class="neg">'+money(sum(-1,true))+'</b><b>План</b><b>'+money(sum(1,false))+'</b><b>'+money(sum(-1,false))+'</b></div></details>';
     if(d.overdue.length&&m>=today.slice(0,7))h+='<details class="glass cash-note"><summary>Срок прошёл · '+d.overdue.length+'</summary><small>Нет подтверждения оплаты. Эти суммы не меняют будущий остаток.</small>'+d.overdue.map(cashLine).join('')+'</details>';
     h+='<div class="cash-select"><select class="input" aria-label="Вид платежа" data-cash-filter="filter">'+reportOptions([['','Все платежи'],['plan','План'],['fact','Факт']],c.filter)+'</select><select class="input" aria-label="Группа" data-cash-filter="kind">'+reportOptions([['','Все группы'],...Object.entries(KCPayments.labels)],c.kind)+'</select></div>';
+    const {days,peak}=KCPayments.dailyVolumes(shown);
     if(c.tab==='month'){
-      h+='<section class="glass cash-box"><div class="cash-grid">'+'Пн Вт Ср Чт Пт Сб Вс'.split(' ').map(x=>'<small>'+x+'</small>').join('');
+      const bar=(kind,value)=>'<div aria-hidden="true" class="cash-track '+kind+'">'+(value?'<div style="width:'+100*value/peak+'%"></div>':'')+'</div>';
+      h+='<section class="glass cash-box"><div class="row wrap gap8 cash-scale"><small>Приход</small><small>Расход</small><small class="mu">'+(peak?'100% = '+money(peak):'Нет платежей')+'</small></div>'+
+        '<div class="cash-grid">'+'Пн Вт Ср Чт Пт Сб Вс'.split(' ').map(x=>'<small>'+x+'</small>').join('');
       for(const [date,balance] of Object.entries(d.balances)){
-        const kinds=[...new Set(shown.filter(e=>e.date===date).map(e=>e.kind))];
-        h+='<button class="cash-day '+(date===today?'today ':'')+(date>=today&&balance<d.reserve?'low ':'')+(date===c.day?'chosen':'')+'" data-act="cash-day" data-v="'+date+'" aria-label="'+ruDateFull(date)+'" style="grid-column:'+((new Date(date).getUTCDay()+6)%7+1)+'">'+Number(date.slice(-2))+'<span>'+kinds.map(k=>'<i class="cash-dot c-'+k+'"></i>').join('')+'</span></button>';
+        const {income,expense,kinds}=days.get(date)||{income:0,expense:0,kinds:[]};
+        const summary=ruDateFull(date)+', приход '+money(income)+', расход '+money(expense);
+        h+='<button class="cash-day '+(date===today?'today ':'')+(date>=today&&balance<d.reserve?'low ':'')+(date===c.day?'chosen':'')+'" data-act="cash-day" data-v="'+date+'" aria-pressed="'+(date===c.day)+'" aria-label="'+summary+'" title="'+summary+'" style="grid-column:'+((new Date(date).getUTCDay()+6)%7+1)+'">'+Number(date.slice(-2))+
+          bar('in',income)+bar('out',expense)+'<span>'+[...kinds].map(k=>'<i class="cash-dot c-'+k+'"></i>').join('')+'</span></button>';
       }
       h+='</div><div class="row wrap gap8">'+[...new Set(shown.map(e=>e.kind))].map(k=>'<button class="cash-key" data-act="cash-kind" data-v="'+k+'"><i class="cash-dot c-'+k+'"></i>'+KCPayments.labels[k]+'</button>').join('')+'</div></section>';
     }
     const day=c.tab==='month'?c.day:'';
     const list=shown.filter(e=>!day||e.date===day);
     h+='<section class="glass cash-box"><div class="row between wrap gap8"><b>'+(day?ruDateFull(day):'Платежи месяца')+'</b>'+cashBtn('new','+ Запланировать')+'</div>'+
-      (day?'<small>К концу дня · '+money(d.balances[day])+'</small>':'')+(list.map(cashLine).join('')||'<small class="mu">Нет платежей</small>')+'</section>';
+      (day?'<div class="row between wrap gap8"><b class="pos">Приход '+money(days.get(day)?.income||0)+'</b><b class="neg">Расход '+money(days.get(day)?.expense||0)+'</b></div><small>К концу дня · '+money(d.balances[day])+'</small>':'')+(list.map(cashLine).join('')||'<small class="mu">Нет платежей</small>')+'</section>';
 
     if(d.stages.length)h+='<details class="glass cash-note"><summary>Сроки проектов · '+d.stages.length+'</summary><small>Плановые даты завершения этапов по рабочим дням. Отгрузка по отметке или сроку договора.</small>'+
       d.stages.map(x=>'<details class="report-article"><summary>'+esc(x.name)+'</summary>'+x.dates.map(([title,date])=>frow(title,esc(ruDateFull(date)))).join('')+'</details>').join('')+'</details>';

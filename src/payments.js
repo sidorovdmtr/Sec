@@ -102,6 +102,18 @@ const KCPayments=(()=>{
     }
     return {first,last};
   }
+  function dailyVolumes(events){
+    const days=new Map();
+    let peak=0;
+    for(const {date,amount,kind} of events){
+      if(!days.has(date))days.set(date,{income:0,expense:0,kinds:new Set()});
+      const day=days.get(date);
+      day[amount>0?'income':'expense']+=Math.abs(amount);
+      day.kinds.add(kind);
+      peak=Math.max(peak,day.income,day.expense);
+    }
+    return {days,peak};
+  }
   function calculate({today,selected,records,projects,leads,docs,settings,salaries,days=30,year=String(+today.slice(0,4)-1)}){
     const startMonth=month(today),until=KC.addDays(today,days-1),last=end(selected),from=selected+'-01';
     const upper=last>until?last:until;
@@ -261,5 +273,5 @@ const KCPayments=(()=>{
     }
     return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
   }
-  return {adjustment,periods,recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
+  return {dailyVolumes,adjustment,periods,recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
 })();
