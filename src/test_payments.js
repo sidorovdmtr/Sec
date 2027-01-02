@@ -166,7 +166,17 @@ const {chromium}=require('playwright');
  if(process.env.CASH_SHOT)await p.locator('.cash-view').screenshot({path:process.env.CASH_SHOT+'-rates.png',style:'.nav{visibility:hidden}'});
  await click('tab','month');
  assert.match((await p.innerText('.cash-view')).replace(/\s/g,''),/350000/);
- await click('range','90');
+ for(const range of [7,30,90]){
+   await click('range',String(range));
+   const labels=await p.locator('.cash-trend time:visible').evaluateAll(nodes=>nodes.map(el=>{
+     const {left,right}=el.getBoundingClientRect();
+     return {left,right,date:el.dateTime};
+   }));
+   assert.equal(labels[0].date,'2027-01-04');
+   assert.equal(labels.at(-1).date,KC.addDays('2027-01-04',range-1));
+   assert(labels.length>=4&&labels.every((t,i)=>!i||t.left>labels[i-1].right));
+   if(process.env.CASH_SHOT)await p.locator('.cash-forecast').screenshot({path:process.env.CASH_SHOT+'-trend-'+range+'.png',style:'.nav{visibility:hidden}'});
+ }
  assert.equal(await p.locator('.cash-track').count(),62);
  const full=()=>p.locator('.cash-track div').evaluateAll(nodes=>nodes.some(n=>n.style.width==='100%'));
  assert(await full());
