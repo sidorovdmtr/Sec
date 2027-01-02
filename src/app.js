@@ -5601,6 +5601,20 @@
     if (a === 'theme' ) return;
   }
   function onInput(e) {
+    if(e.target.id==='cash-filter-article'&&cash?.edit){
+      const q=KCContacts.nameKey(e.target.value);
+      const matches=cashArticles().filter(a=>KCContacts.nameKey(a).includes(q));
+      const selected=cash.edit.article;
+      if(selected&&!matches.includes(selected))matches.unshift(selected);
+      $('[data-cash-field="article"]').innerHTML=reportOptions([['','Выберите статью'],...matches.map(a=>[a,a])],selected);
+      return;
+    }
+    if(e.target.id==='cash-search'&&cash&&canUseReports()){
+      cash.query=e.target.value;$('#cash-templates').innerHTML=cashTemplates(cash.query);return;
+    }
+    if(e.target.dataset.cashField==='party'&&cash?.edit){
+      delete cash.edit.contactId;cash.edit.party=e.target.value;return cashPartyHints(e.target);
+    }
     if(e.target.dataset.cashField&&cash?.edit){cash.edit[e.target.dataset.cashField]=e.target.value;return;}
     if(e.target.matches('input:not([type=checkbox])[data-cost],input[data-line]'))return editCost(e.target);
     if (e.target.id==='agent-response' && $('[data-profile-part]')) {

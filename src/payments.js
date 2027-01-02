@@ -65,6 +65,23 @@ const KCPayments=(()=>{
     const ready=design!=null&&remaining>=0;
     return {limit,install,production,design,materials:ready?remaining:null,unassigned:ready?0:Math.max(0,remaining),excess:Math.max(0,-remaining)};
   }
+  function recentExpenses(records,names,today){
+    const rows=new Map(names.map(a=>[a,new Map()]));
+    for(const r of records){
+      const parties=rows.get(r.article);
+      if(!parties||r.project||r.deleted||r.planned||!(r.amount<0)||!KC.validDate(r.date)||r.date>today||KC.wallet(r.wallet)?.hidden||KC.isOffReport(r))continue;
+      const id=r.contactId||key(r.counterparty);
+      if(!parties.has(id)||parties.get(id).date<r.date)parties.set(id,r);
+    }
+    return new Map([...rows].map(([a,m])=>[a,[...m.values()].sort((x,y)=>y.date.localeCompare(x.date))]));
+  }
+  function nextPayment(date,today){
+    let m=month(today);
+    const day=date.slice(-2);
+    const at=()=>m+'-'+(day>end(m).slice(-2)?end(m).slice(-2):day);
+    if(month(date)===m||at()<today)m=KC.shiftMonth(m,1);
+    return at();
+  }
   function calculate({today,selected,records,projects,leads,docs,settings,salaries,days=30,year=String(+today.slice(0,4)-1)}){
     const startMonth=month(today),until=KC.addDays(today,days-1),last=end(selected),from=selected+'-01';
     const upper=last>until?last:until;
@@ -107,7 +124,7 @@ const KCPayments=(()=>{
         if(rule.every?months%rule.every:months)continue;
         const date=m+'-'+(rule.date.slice(-2)>end(m).slice(-2)?end(m).slice(-2):rule.date.slice(-2));
         if(rule.until&&date>rule.until)break;
-        const need=use(coverage,r=>!r.project&&r.amount<0&&month(r.date)===m&&key(r.article)===key(rule.article)&&(!rule.party||key(r.counterparty)===key(rule.party)),rule.amount);
+        const need=use(coverage,r=>!r.project&&r.amount<0&&month(r.date)===m&&key(r.article)===key(rule.article)&&(!rule.party||(rule.contactId&&r.contactId?rule.contactId===r.contactId:key(r.counterparty)===key(rule.party))),rule.amount);
         push(date,-need,rule.article+(rule.party?' · '+rule.party:''),'fixed','График');
       }
     }
@@ -207,5 +224,5 @@ const KCPayments=(()=>{
     }
     return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
   }
-  return {calculate,candidates,labels,end,defaults,readRates,splitBudget};
+  return {recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
 })();
