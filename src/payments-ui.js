@@ -13,12 +13,17 @@
       (risk?'<div class="banner warn">Ниже резерва с '+ruDateFull(risk[0])+' · минимум '+money(Math.min(...values))+'</div>':'<small class="pos">Остаток не опускается ниже резерва</small>')+'</section>';
   }
   function cashNorms(s){
+    const rates=KCPayments.readRates(cash.ratesBase);
+    const input=(key,title)=>'<label>'+title+', %<input class="input" inputmode="decimal" id="cash-'+key+'" placeholder="Не задано" value="'+(rates?String(rates[key]/100).replace('.',','):'')+'"></label>';
     const pct=n=>(100*n).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%';
-    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50%</b><small>Проектирование входит в долю. Ставка 500 ₽/м², без площади для шкафа 15 000 ₽, кухни 25 000 ₽. Данные Excel приоритетны.</small>'+
+    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50%</b><small>Проектирование входит в долю. Ставка 500 ₽/м², без площади для шкафа 15 000 ₽, кухни 25 000 ₽. Плановый расчёт Excel имеет приоритет.</small>'+
+      '<b>Доли от полной суммы договора</b><div class="cash-select">'+input('install','Монтаж')+input('production','Производство')+'</div>'+
+      '<small>Материалы = 50% договора − проектирование − монтаж − производство. Пока сумма не определена, резервируем остаток на дату закупки.</small>'+
+      cashBtn('rates','Сохранить нормативы','',true)+
       '<div class="row between">'+cashBtn('year','‹','-1')+'<b>Закрытые · '+s.year+'</b>'+cashBtn('year','›','1')+'</div>'+
       (s.count?'<strong class="cash-total">'+pct(s.ratio)+'</strong><span>'+money(s.expenses)+' из '+money(s.total)+'</span><small>Проектов '+s.count+' · договор по поступлениям '+s.derived+' · без расходов '+s.zero+'</small>'+
       s.articles.map(([name,value])=>'<div>'+frow(esc(name),pct(value/s.total))+'<small class="mu">В среднем '+money(Math.round(value/s.count))+' на проект</small><div class="cash-bar" style="width:'+Math.min(100,100*value/s.total)+'%"></div></div>').join(''):'Нет закрытых проектов с известной суммой.')+
-      '<small class="mu">Берём год закрытия и операции за весь срок. Без суммы исключено '+s.missing+'. Для прогноза используем распределение за прошлый год. Оно применяется к остатку норматива после проектирования и сметы. Сам норматив не меняется.</small></section>';
+      '<small class="mu">Берём год закрытия и операции за весь срок. Без суммы исключено '+s.missing+'. История для сравнения. Она не меняет заданные ставки.</small></section>';
   }
   let cash=null;
   function resetPayments(){
@@ -34,12 +39,11 @@
     const docs=new Map();
     async function readNext(){
       while(active()&&names.length){
-        const name=names.shift(),k=JSON.stringify([S.mode,name]);
+        const name=names.shift();
         try{
           const plan=await planRepository(name).read();
           if(!active())return;
-          const estimate=plan?.file?null:CFG.firebase?(await Remote.fs.getDocFromServer(estimateRef(k))).data():jparse(lsGet(estimateLocalKey(k)),null);
-          docs.set(name,{plan,items:estimate?.items||[]});
+          docs.set(name,{plan});
         }catch(e){docs.set(name,{failed:true});}
         const status=$('#cash-load');
         if(active()&&status)status.textContent='Проверено проектов '+docs.size+' из '+count;
@@ -94,7 +98,7 @@
   async function cashStore(id,after){
     if(cash.saving||report.busy)return;
     const state=cash;
-    const before=id==='cashReserve'?state.reserveBase:state.edit.base??null;
+    const before=id==='cashRates'?state.ratesBase:id==='cashReserve'?state.reserveBase:state.edit.base??null;
     if(before===after){state.edit=null;return render();}
     state.saving=true;report.busy=true;render();
     try{
@@ -121,6 +125,15 @@
       cash.edit=v?{...JSON.parse(base),amount:String(JSON.parse(base).amount/100),id:v,base}:{date:KC.today(),every:'1'};
     }
     if(a==='remove'&&confirm('Убрать правило из прогноза? Фактические операции сохранятся.'))return cashStore(cash.edit.id,null);
+    if(a==='rates'){
+      const percent=id=>{
+        const text=$('#cash-'+id).value.trim();
+        return /^\d{1,2}([.,]\d{1,2})?$/.test(text)?KC.parseMoney(text):null;
+      };
+      const raw=JSON.stringify({install:percent('install'),production:percent('production')});
+      if(!KCPayments.readRates(raw))return toast('Укажите оба процента. Суммарно не более 50%.');
+      return cashStore('cashRates',raw);
+    }
     if(a==='reserve'){
       const amount=KC.parseMoney($('#cash-reserve').value);
       if(!Number.isSafeInteger(amount)||amount<0)return toast('Проверьте размер резерва');
@@ -147,7 +160,7 @@
     if(c.error)h+='<div class="banner warn">'+esc(c.error)+'</div>';
     if(!c.loaded){
       if(!c.busy&&!c.error)queueMicrotask(()=>{if(c===cash&&S.view==='payments')loadPayments()});
-      return h+(c.error?'':'<p id="cash-load" role="status">Загружаем планы и сметы активных проектов…</p>')+'</div>';
+      return h+(c.error?'':'<p id="cash-load" role="status">Загружаем расчёты активных проектов…</p>')+'</div>';
     }
     h+='<div class="row wrap gap8">'+[['month','Месяц'],['list','Список'],['norms','Нормативы'],['rules','Правила']].map(([k,t])=>cashBtn('tab',t,k,c.tab===k)).join('')+'</div>';
     if(c.saving)return h+'Сохраняем…</div>';
@@ -155,7 +168,7 @@
     const horizon=KC.addDays(today,c.days-1).slice(0,7);
     const d=KCPayments.calculate({today,selected:m,records:S.records,projects:S.meta.projects,leads:S.meta.leads,docs:c.docs,settings:p,days:c.days,year:c.year,salaries:paymentSalary(p,m>horizon?m:horizon)});
     if(d.warnings.length&&c.tab!=='norms')h+='<details class="glass cash-note"><summary>Уточнить прогноз · '+d.warnings.length+'</summary>'+d.warnings.map(x=>'<p>'+esc(x)+'</p>').join('')+'</details>';
-    if(c.tab==='norms')return h+cashNorms(d.stats)+'</div>';
+    if(c.tab==='norms'){c.ratesBase=p.cashRates??null;return h+cashNorms(d.stats)+'</div>';}
     h+=cashChart(d,c.days);
     const shown=d.events.filter(e=>(!c.filter||(c.filter==='fact')===e.fact)&&(!c.kind||e.kind===c.kind));
     const sum=(sign,fact)=>shown.reduce((a,e)=>a+(e.fact===fact&&Math.sign(e.amount)===sign?Math.abs(e.amount):0),0);
@@ -180,6 +193,6 @@
 
     if(d.stages.length)h+='<details class="glass cash-note"><summary>Сроки проектов · '+d.stages.length+'</summary><small>Плановые даты завершения этапов по рабочим дням. Отгрузка по отметке или сроку договора.</small>'+
       d.stages.map(x=>'<details class="report-article"><summary>'+esc(x.name)+'</summary>'+x.dates.map(([title,date])=>frow(title,esc(ruDateFull(date)))).join('')+'</details>').join('')+'</details>';
-    return h+'<details class="glass cash-note"><summary>Как рассчитан прогноз</summary><p>Остаток учитывает все группы, балансы Альфы, наличных и Промос. Наличные включены по учётному остатку. Личный кредитный счёт исключён. График всегда начинается сегодня. Планы и сметы перечитываются при открытии или по кнопке «Обновить». План месяца включает и неподтверждённые суммы с прошедшим сроком.</p><p>Договор 70/30 с учётом поступлений. Проектирование на 9-й рабочий день, закупка на 10-й, производство на 12-й, доставка на 22-й. Остаток к отгрузке. Монтаж с 36-го рабочего дня при стандартном сроке, на три рабочих дня. Дата монтажа из карточки приоритетна.</p><p>Приоритет у Excel. Без файла используем смету и норматив 50% с проектированием внутри. Налог, прибыль, ДРР и доля постоянных из Excel не добавляются.</p>'+
+    return h+'<details class="glass cash-note"><summary>Как рассчитан прогноз</summary><p>Остаток учитывает все группы, балансы Альфы, наличных и Промос. Наличные включены по учётному остатку. Личный кредитный счёт исключён. График всегда начинается сегодня. Плановые расчёты перечитываются при открытии или по кнопке «Обновить». План месяца включает и неподтверждённые суммы с прошедшим сроком.</p><p>Договор 70/30 с учётом поступлений. Проектирование на 9-й рабочий день, закупка на 10-й, производство на 12-й, доставка на 22-й. Остаток к отгрузке. Монтаж с 36-го рабочего дня при стандартном сроке, на три рабочих дня. Дата монтажа из карточки приоритетна.</p><p>Приоритет у Excel. Без файла материалы равны 50% договора за вычетом проектирования, монтажа и производства. Налог, прибыль, ДРР и доля постоянных из Excel не добавляются.</p>'+
       '</details></div>';
   }

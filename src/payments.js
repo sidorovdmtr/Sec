@@ -47,15 +47,31 @@ const KCPayments=(()=>{
     return {count:sample.size,ratio:total?expenses/total:null,groups,expenses,year,total,
       derived,missing,zero:sample.size-paid.size,articles:[...articles].sort((a,b)=>b[1]-a[1])};
   }
+  // Проценты от договора в сотых долях процента. Округление до копеек.
+  function readRates(raw){
+    try{
+      const rates=JSON.parse(raw);
+      if([rates.install,rates.production].every(n=>Number.isSafeInteger(n)&&n>=0)&&rates.install+rates.production<=5000)return rates;
+    }catch{}
+    return null;
+  }
+  function splitBudget(total,design,rates){
+    const limit=Math.round(total/2);
+    const share=n=>Number((BigInt(total)*BigInt(n)+5000n)/10000n);
+    const install=rates?share(rates.install):null;
+    const production=rates?share(rates.production):null;
+    const remaining=limit-(design??0)-(install??0)-(production??0);
+    const ready=rates&&design!=null&&remaining>=0;
+    return {limit,install,production,design,materials:ready?remaining:null,unassigned:ready?0:Math.max(0,remaining),excess:Math.max(0,-remaining)};
+  }
   function calculate({today,selected,records,projects,leads,docs,settings,salaries,days=30,year=String(+today.slice(0,4)-1)}){
     const startMonth=month(today),until=KC.addDays(today,days-1),last=end(selected),from=selected+'-01';
     const upper=last>until?last:until;
     const valid=records.filter(r=>!r.deleted&&KC.validDate(r.date)&&!KC.wallet(r.wallet)?.hidden);
     const fact=valid.filter(r=>!r.planned&&r.date<=today);
     const actual=fact.filter(r=>!KC.isOffReport(r)),events=[],warnings=[],stages=[];
-    const basis=String(+today.slice(0,4)-1);
-    const stats=history(actual,projects,leads,today,basis);
-    const review=year===basis?stats:history(actual,projects,leads,today,year);
+    const review=history(actual,projects,leads,today,year);
+    const rates=readRates(settings.cashRates);
     const push=(date,amount,label,kind,source,project='',id='')=>{
       if(!amount||!Number.isSafeInteger(amount)||!KC.validDate(date)||date>upper)return;
       events.push({date,amount,label,kind,source,project,id,fact:source==='Факт'});
@@ -118,8 +134,8 @@ const KCPayments=(()=>{
       const deposit=p.start?0:Math.min(unpaid,Math.max(0,Math.round(p.total*.7)-p.paid-pending));
       push(pre||start,deposit,'Предоплата','income','Договор',name);
       push(shipped||due||install,unpaid-deposit,'Остаток к отгрузке','income','Договор',name);
-      if(!doc||doc.failed){warnings.push(name+' · расчёт и смета не загружены, прямые расходы не учтены');continue;}
-      const plan=doc.plan,rows=doc.items||[],budget=[];
+      if(!doc||doc.failed){warnings.push(name+' · плановый расчёт не загружен, прямые расходы не учтены');continue;}
+      const plan=doc.plan,budget=[];
       const type=plan?.type||(/кухн/i.test(name)?'kitchen':/шкаф/i.test(name)?'wardrobe':'');
       const c=KCCostPlan.calculate(plan?{...plan,type}:{lines:[],areaText:'',type},p.total,KC.parseMoney);
       if(c.errors.length){warnings.push(name+' · проверьте плановый расчёт');continue;}
@@ -130,22 +146,14 @@ const KCPayments=(()=>{
         }
       }else{
         if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
-        const design=c.design||0;
-        if(design)budget.push({amount:design,kind:'design',label:'Проектирование',source:'Норматив'});
-        const buy=rows.filter(r=>!r.inStock);
-        const known=buy.filter(r=>KC.parseMoney(r.sumText)>0);
-        const unknown=buy.filter(r=>!r.status?.[3]&&!(KC.parseMoney(r.sumText)>0));
-        if(unknown.length)warnings.push(name+' · позиций сметы без суммы: '+unknown.length);
-        for(const r of known)budget.push({amount:KC.parseMoney(r.sumText),kind:'materials',label:r.supplier||r.name,source:'Смета',paid:!!r.status?.[3]});
-        const remaining=Math.max(0,c.total-budget.reduce((a,x)=>a+x.amount,0));
-        const weights=Object.entries(stats.groups).filter(([id])=>!['design','salary'].includes(id)&&!(id==='materials'&&buy.length&&!unknown.length));
-        const all=weights.reduce((a,[,n])=>a+n,0);
-        let rest=remaining;
-        for(const [i,[kind,n]] of weights.entries()){
-          const amount=i===weights.length-1?rest:Math.min(rest,Math.round(remaining*n/all));
-          rest-=amount;budget.push({amount,kind,label:labels[kind],source:'По истории'});
+        const split=splitBudget(p.total,c.design,rates);
+        if(!rates)warnings.push(name+' · задайте проценты монтажа и производства в «Нормативах».');
+        if(c.design==null)warnings.push(name+' · укажите площадь или тип изделия в плановом расчёте.');
+        if(split.excess)warnings.push(name+' · проектирование, монтаж и производство превышают 50% договора. Материалы не рассчитаны.');
+        for(const kind of ['design','materials','production','install']){
+          if(split[kind])budget.push({amount:split[kind],kind,label:labels[kind],source:'Норматив'});
         }
-        if(rest)budget.push({amount:rest,kind:'other',label:'Прямые расходы',source:'Норматив'});
+        if(split.unassigned)budget.push({amount:split.unassigned,kind:'other',label:'Нераспределённые прямые расходы',source:'Резерв на дату закупки',date:dates.materials});
       }
       const spent=projectRows.filter(r=>r.amount<0);
       function costKind(r){
@@ -156,18 +164,16 @@ const KCPayments=(()=>{
         }
         return group(r);
       }
-      // Оплаченную смету и зарегистрированные платежи за неё учитываем один раз.
-      for(const b of budget.filter(b=>b.paid))use(spent,r=>costKind(r)===b.kind,b.amount);
-      for(const b of budget.filter(b=>!b.paid)){
+      for(const b of budget){
         b.left=use(spent,r=>costKind(r)===b.kind&&(key(r.article)===key(b.label)||
-          b.kind==='materials'&&(b.key?b.key===(KC.materialKey(r)||plan?.links?.[r.id]||KCCostPlan.materialGroup(r)):key(r.counterparty)===key(b.label))),b.amount);
+          b.kind==='materials'&&b.key&&b.key===(KC.materialKey(r)||plan?.links?.[r.id]||KCCostPlan.materialGroup(r))),b.amount);
       }
       for(const b of budget.filter(b=>b.left)){
         b.left=use(spent,r=>costKind(r)===b.kind,b.left);
       }
       for(const b of budget.filter(b=>b.left)){
-        if(!plan?.file&&b.kind!=='design')b.left=use(spent,r=>costKind(r)!=='design',b.left);
-        push(dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
+        if(b.date)b.left=use(spent,r=>['materials','production','install','design'].includes(costKind(r)),b.left);
+        push(b.date||dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
       }
     }
     events.sort((a,b)=>a.date.localeCompare(b.date)||b.amount-a.amount);
@@ -199,5 +205,5 @@ const KCPayments=(()=>{
     }
     return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
   }
-  return {calculate,candidates,labels,end};
+  return {calculate,candidates,labels,end,readRates,splitBudget};
 })();

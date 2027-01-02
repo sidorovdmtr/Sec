@@ -2183,15 +2183,31 @@ const KCPayments=(()=>{
     return {count:sample.size,ratio:total?expenses/total:null,groups,expenses,year,total,
       derived,missing,zero:sample.size-paid.size,articles:[...articles].sort((a,b)=>b[1]-a[1])};
   }
+  // Проценты от договора в сотых долях процента. Округление до копеек.
+  function readRates(raw){
+    try{
+      const rates=JSON.parse(raw);
+      if([rates.install,rates.production].every(n=>Number.isSafeInteger(n)&&n>=0)&&rates.install+rates.production<=5000)return rates;
+    }catch{}
+    return null;
+  }
+  function splitBudget(total,design,rates){
+    const limit=Math.round(total/2);
+    const share=n=>Number((BigInt(total)*BigInt(n)+5000n)/10000n);
+    const install=rates?share(rates.install):null;
+    const production=rates?share(rates.production):null;
+    const remaining=limit-(design??0)-(install??0)-(production??0);
+    const ready=rates&&design!=null&&remaining>=0;
+    return {limit,install,production,design,materials:ready?remaining:null,unassigned:ready?0:Math.max(0,remaining),excess:Math.max(0,-remaining)};
+  }
   function calculate({today,selected,records,projects,leads,docs,settings,salaries,days=30,year=String(+today.slice(0,4)-1)}){
     const startMonth=month(today),until=KC.addDays(today,days-1),last=end(selected),from=selected+'-01';
     const upper=last>until?last:until;
     const valid=records.filter(r=>!r.deleted&&KC.validDate(r.date)&&!KC.wallet(r.wallet)?.hidden);
     const fact=valid.filter(r=>!r.planned&&r.date<=today);
     const actual=fact.filter(r=>!KC.isOffReport(r)),events=[],warnings=[],stages=[];
-    const basis=String(+today.slice(0,4)-1);
-    const stats=history(actual,projects,leads,today,basis);
-    const review=year===basis?stats:history(actual,projects,leads,today,year);
+    const review=history(actual,projects,leads,today,year);
+    const rates=readRates(settings.cashRates);
     const push=(date,amount,label,kind,source,project='',id='')=>{
       if(!amount||!Number.isSafeInteger(amount)||!KC.validDate(date)||date>upper)return;
       events.push({date,amount,label,kind,source,project,id,fact:source==='Факт'});
@@ -2254,8 +2270,8 @@ const KCPayments=(()=>{
       const deposit=p.start?0:Math.min(unpaid,Math.max(0,Math.round(p.total*.7)-p.paid-pending));
       push(pre||start,deposit,'Предоплата','income','Договор',name);
       push(shipped||due||install,unpaid-deposit,'Остаток к отгрузке','income','Договор',name);
-      if(!doc||doc.failed){warnings.push(name+' · расчёт и смета не загружены, прямые расходы не учтены');continue;}
-      const plan=doc.plan,rows=doc.items||[],budget=[];
+      if(!doc||doc.failed){warnings.push(name+' · плановый расчёт не загружен, прямые расходы не учтены');continue;}
+      const plan=doc.plan,budget=[];
       const type=plan?.type||(/кухн/i.test(name)?'kitchen':/шкаф/i.test(name)?'wardrobe':'');
       const c=KCCostPlan.calculate(plan?{...plan,type}:{lines:[],areaText:'',type},p.total,KC.parseMoney);
       if(c.errors.length){warnings.push(name+' · проверьте плановый расчёт');continue;}
@@ -2266,22 +2282,14 @@ const KCPayments=(()=>{
         }
       }else{
         if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
-        const design=c.design||0;
-        if(design)budget.push({amount:design,kind:'design',label:'Проектирование',source:'Норматив'});
-        const buy=rows.filter(r=>!r.inStock);
-        const known=buy.filter(r=>KC.parseMoney(r.sumText)>0);
-        const unknown=buy.filter(r=>!r.status?.[3]&&!(KC.parseMoney(r.sumText)>0));
-        if(unknown.length)warnings.push(name+' · позиций сметы без суммы: '+unknown.length);
-        for(const r of known)budget.push({amount:KC.parseMoney(r.sumText),kind:'materials',label:r.supplier||r.name,source:'Смета',paid:!!r.status?.[3]});
-        const remaining=Math.max(0,c.total-budget.reduce((a,x)=>a+x.amount,0));
-        const weights=Object.entries(stats.groups).filter(([id])=>!['design','salary'].includes(id)&&!(id==='materials'&&buy.length&&!unknown.length));
-        const all=weights.reduce((a,[,n])=>a+n,0);
-        let rest=remaining;
-        for(const [i,[kind,n]] of weights.entries()){
-          const amount=i===weights.length-1?rest:Math.min(rest,Math.round(remaining*n/all));
-          rest-=amount;budget.push({amount,kind,label:labels[kind],source:'По истории'});
+        const split=splitBudget(p.total,c.design,rates);
+        if(!rates)warnings.push(name+' · задайте проценты монтажа и производства в «Нормативах».');
+        if(c.design==null)warnings.push(name+' · укажите площадь или тип изделия в плановом расчёте.');
+        if(split.excess)warnings.push(name+' · проектирование, монтаж и производство превышают 50% договора. Материалы не рассчитаны.');
+        for(const kind of ['design','materials','production','install']){
+          if(split[kind])budget.push({amount:split[kind],kind,label:labels[kind],source:'Норматив'});
         }
-        if(rest)budget.push({amount:rest,kind:'other',label:'Прямые расходы',source:'Норматив'});
+        if(split.unassigned)budget.push({amount:split.unassigned,kind:'other',label:'Нераспределённые прямые расходы',source:'Резерв на дату закупки',date:dates.materials});
       }
       const spent=projectRows.filter(r=>r.amount<0);
       function costKind(r){
@@ -2292,18 +2300,16 @@ const KCPayments=(()=>{
         }
         return group(r);
       }
-      // Оплаченную смету и зарегистрированные платежи за неё учитываем один раз.
-      for(const b of budget.filter(b=>b.paid))use(spent,r=>costKind(r)===b.kind,b.amount);
-      for(const b of budget.filter(b=>!b.paid)){
+      for(const b of budget){
         b.left=use(spent,r=>costKind(r)===b.kind&&(key(r.article)===key(b.label)||
-          b.kind==='materials'&&(b.key?b.key===(KC.materialKey(r)||plan?.links?.[r.id]||KCCostPlan.materialGroup(r)):key(r.counterparty)===key(b.label))),b.amount);
+          b.kind==='materials'&&b.key&&b.key===(KC.materialKey(r)||plan?.links?.[r.id]||KCCostPlan.materialGroup(r))),b.amount);
       }
       for(const b of budget.filter(b=>b.left)){
         b.left=use(spent,r=>costKind(r)===b.kind,b.left);
       }
       for(const b of budget.filter(b=>b.left)){
-        if(!plan?.file&&b.kind!=='design')b.left=use(spent,r=>costKind(r)!=='design',b.left);
-        push(dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
+        if(b.date)b.left=use(spent,r=>['materials','production','install','design'].includes(costKind(r)),b.left);
+        push(b.date||dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
       }
     }
     events.sort((a,b)=>a.date.localeCompare(b.date)||b.amount-a.amount);
@@ -2335,7 +2341,7 @@ const KCPayments=(()=>{
     }
     return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
   }
-  return {calculate,candidates,labels,end};
+  return {calculate,candidates,labels,end,readRates,splitBudget};
 })();
 
 // План в копейках. Прогноз не создаёт операции и не изменяет закупочную смету.
@@ -5366,10 +5372,10 @@ const Management = (function(){
       { label: 'Дата прайса', text: item.date }
     ].filter(function (note) { return note.text; });
   }
-  var estimateEditFields = ['name', 'article', 'quantity', 'unit', 'supplier','sumText'];
+  var estimateEditFields = ['name', 'article', 'quantity', 'unit', 'supplier'];
   function estimateItemForm(draft, readOnly) {
     if (!draft || readOnly) return '';
-    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Контрагент', 100],['sumText','Сумма позиции, ₽',24]];
+    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Контрагент', 100]];
     return '<div class="glass shipment-form row gap8 wrap">' + fields.map(function (field) {
       var searchField = field[0] === 'name' || field[0] === 'article';
       return '<label class="cflabel"><span>' + field[1] + '</span><input class="input" type="text" data-estimate-field="' + field[0] + '"' +
@@ -5382,7 +5388,6 @@ const Management = (function(){
     var card = S.pcard, draft = card.estimateDraft, key = projectEstimateKey();
     if (!draft || draft.busy) return;
     var name = draft.name.trim(), quantity = draft.quantity.trim();
-    if(draft.sumText?.trim()&&!(KC.parseMoney(draft.sumText)>0))return toast('Проверьте сумму позиции');
     if (!name || !quantity) return toast('Введите наименование и количество.');
     if (draft.supplier.trim()&&!draft.supplierContactId) {
       var value=draft.supplier;
@@ -5392,7 +5397,7 @@ const Management = (function(){
       } catch (error) {return toast(error.message);}
       finally {draft.busy=false;}
     }
-    var item = { sumText:(draft.sumText||'').trim(), name: name, quantity: quantity, article: draft.article.trim(), unit: draft.unit.trim(), supplier: draft.supplier.trim(), supplierContactId:draft.supplierContactId||'',
+    var item = { name: name, quantity: quantity, article: draft.article.trim(), unit: draft.unit.trim(), supplier: draft.supplier.trim(), supplierContactId:draft.supplierContactId||'',
       manual: true, inStock: false, loaded: false, notes: estimateCatalogNotes(draft.catalogItem), cancellations: [], status: estimateStages.map(function () { return false; }) };
     var revision = KC.uid();
     draft.busy = true;
@@ -5466,7 +5471,7 @@ const Management = (function(){
       group.rows.push('<li class="glass estimate-item' + (assembled ? ' estimate-item-assembled' : '') + '" data-estimate-index="' + index + '" data-estimate-search="' + esc(estimateSearchTerms(row.name + ' ' + row.article)) + '">' + estimatePhotoHtml(row, index, readOnly || assembled) +
         '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') +
         (readOnly || draft ? '' : editButton('pc-estimate-edit', 'Редактировать позицию «' + row.name + '»', ' data-row="' + index + '"')) + '</div>' +
-        '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + (row.sumText?'<br>'+esc(row.sumText)+' ₽':'')+'</div>' +
+        '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
         '<label class="estimate-supplier cflabel"><span>Контрагент</span><input class="input" type="text" data-estimate-supplier="' + index + '" list="estimate-supplier-suggestions" autocomplete="off" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' + (readOnly || assembled || row.inStock?'':contactPickButton('supplier',index,row.supplierContactId)) +
         (notes ? '<div class="estimate-notes small mu">' + notes + '</div>' : '') +
         '<div class="estimate-progress">' + quick + '<label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly || assembled ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
@@ -5556,7 +5561,6 @@ const Management = (function(){
         if (header < 0) return;
         var cols = table[header].map(function (cell) { return String(cell).trim().toLowerCase().replace(/ё/g, 'е'); });
         var nameCol = cols.findIndex(function (cell) { return /^наименование/.test(cell); });
-        var sumCol=cols.findIndex(c=>/^(сумма|стоимость позиции|итого)(,? (руб\.?|₽))?$/.test(c));
         var qtyCol = cols.findIndex(function (cell) { return /^(кол-во|количество)$/.test(cell); });
         if (qtyCol < 0) return;
         var noteCols = cols.reduce(function (out, col, i) { if (/^примечани/.test(col)) out.push(i); return out; }, []);
@@ -5568,7 +5572,7 @@ const Management = (function(){
         table.slice(header + 1).forEach(function (row) {
           var title = String(row[nameCol] || '').trim(), quantity = String(row[qtyCol] || '').trim();
           if (!title || !quantity || /^(итого|всего)(?:\s|:|$)/i.test(title)) return;
-          items.push({ sumText:sumCol<0?'':String(row[sumCol]||'').trim(), name: title, quantity: quantity, article: String(row[cols.indexOf('артикул')] || '').trim(), unit: String(row[cols.indexOf('ед. изм.')] || '').trim(),
+          items.push({ name: title, quantity: quantity, article: String(row[cols.indexOf('артикул')] || '').trim(), unit: String(row[cols.indexOf('ед. изм.')] || '').trim(),
             notes: noteCols.map(function (i) { return { label: String(table[header][i]).trim(), text: String(row[i] || '').trim() }; }).filter(function (n) { return n.text; }),
             supplier: String(row[supplierCol] || '').trim(), inStock: marked(row[stockCol]), cancellations: [],
             status: statusCols.map(function (i, stage) { return (stage === estimateAssembly || !marked(row[stockCol])) && marked(row[i]); }) });
@@ -5659,7 +5663,7 @@ const Management = (function(){
       var index = a === 'pc-estimate-edit' ? Number(t.getAttribute('data-row')) : null;
       var estimate = projectEstimates.get(projectEstimateKey()), row = index === null ? null : estimate && estimate.items[index];
       if (index !== null && !row) return;
-      var draft = { name: '', article: '', quantity: '', unit: '', supplier: '', sumText:'', index: index,
+      var draft = { name: '', article: '', quantity: '', unit: '', supplier: '', index: index,
         revision: t.closest('.project-estimate').getAttribute('data-estimate-revision'), original: row };
       if (row) {
         estimateEditFields.forEach(function (field) { draft[field] = row[field] || ''; });
@@ -6699,12 +6703,17 @@ const Management = (function(){
       (risk?'<div class="banner warn">Ниже резерва с '+ruDateFull(risk[0])+' · минимум '+money(Math.min(...values))+'</div>':'<small class="pos">Остаток не опускается ниже резерва</small>')+'</section>';
   }
   function cashNorms(s){
+    const rates=KCPayments.readRates(cash.ratesBase);
+    const input=(key,title)=>'<label>'+title+', %<input class="input" inputmode="decimal" id="cash-'+key+'" placeholder="Не задано" value="'+(rates?String(rates[key]/100).replace('.',','):'')+'"></label>';
     const pct=n=>(100*n).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%';
-    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50%</b><small>Проектирование входит в долю. Ставка 500 ₽/м², без площади для шкафа 15 000 ₽, кухни 25 000 ₽. Данные Excel приоритетны.</small>'+
+    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50%</b><small>Проектирование входит в долю. Ставка 500 ₽/м², без площади для шкафа 15 000 ₽, кухни 25 000 ₽. Плановый расчёт Excel имеет приоритет.</small>'+
+      '<b>Доли от полной суммы договора</b><div class="cash-select">'+input('install','Монтаж')+input('production','Производство')+'</div>'+
+      '<small>Материалы = 50% договора − проектирование − монтаж − производство. Пока сумма не определена, резервируем остаток на дату закупки.</small>'+
+      cashBtn('rates','Сохранить нормативы','',true)+
       '<div class="row between">'+cashBtn('year','‹','-1')+'<b>Закрытые · '+s.year+'</b>'+cashBtn('year','›','1')+'</div>'+
       (s.count?'<strong class="cash-total">'+pct(s.ratio)+'</strong><span>'+money(s.expenses)+' из '+money(s.total)+'</span><small>Проектов '+s.count+' · договор по поступлениям '+s.derived+' · без расходов '+s.zero+'</small>'+
       s.articles.map(([name,value])=>'<div>'+frow(esc(name),pct(value/s.total))+'<small class="mu">В среднем '+money(Math.round(value/s.count))+' на проект</small><div class="cash-bar" style="width:'+Math.min(100,100*value/s.total)+'%"></div></div>').join(''):'Нет закрытых проектов с известной суммой.')+
-      '<small class="mu">Берём год закрытия и операции за весь срок. Без суммы исключено '+s.missing+'. Для прогноза используем распределение за прошлый год. Оно применяется к остатку норматива после проектирования и сметы. Сам норматив не меняется.</small></section>';
+      '<small class="mu">Берём год закрытия и операции за весь срок. Без суммы исключено '+s.missing+'. История для сравнения. Она не меняет заданные ставки.</small></section>';
   }
   let cash=null;
   function resetPayments(){
@@ -6720,12 +6729,11 @@ const Management = (function(){
     const docs=new Map();
     async function readNext(){
       while(active()&&names.length){
-        const name=names.shift(),k=JSON.stringify([S.mode,name]);
+        const name=names.shift();
         try{
           const plan=await planRepository(name).read();
           if(!active())return;
-          const estimate=plan?.file?null:CFG.firebase?(await Remote.fs.getDocFromServer(estimateRef(k))).data():jparse(lsGet(estimateLocalKey(k)),null);
-          docs.set(name,{plan,items:estimate?.items||[]});
+          docs.set(name,{plan});
         }catch(e){docs.set(name,{failed:true});}
         const status=$('#cash-load');
         if(active()&&status)status.textContent='Проверено проектов '+docs.size+' из '+count;
@@ -6780,7 +6788,7 @@ const Management = (function(){
   async function cashStore(id,after){
     if(cash.saving||report.busy)return;
     const state=cash;
-    const before=id==='cashReserve'?state.reserveBase:state.edit.base??null;
+    const before=id==='cashRates'?state.ratesBase:id==='cashReserve'?state.reserveBase:state.edit.base??null;
     if(before===after){state.edit=null;return render();}
     state.saving=true;report.busy=true;render();
     try{
@@ -6807,6 +6815,15 @@ const Management = (function(){
       cash.edit=v?{...JSON.parse(base),amount:String(JSON.parse(base).amount/100),id:v,base}:{date:KC.today(),every:'1'};
     }
     if(a==='remove'&&confirm('Убрать правило из прогноза? Фактические операции сохранятся.'))return cashStore(cash.edit.id,null);
+    if(a==='rates'){
+      const percent=id=>{
+        const text=$('#cash-'+id).value.trim();
+        return /^\d{1,2}([.,]\d{1,2})?$/.test(text)?KC.parseMoney(text):null;
+      };
+      const raw=JSON.stringify({install:percent('install'),production:percent('production')});
+      if(!KCPayments.readRates(raw))return toast('Укажите оба процента. Суммарно не более 50%.');
+      return cashStore('cashRates',raw);
+    }
     if(a==='reserve'){
       const amount=KC.parseMoney($('#cash-reserve').value);
       if(!Number.isSafeInteger(amount)||amount<0)return toast('Проверьте размер резерва');
@@ -6833,7 +6850,7 @@ const Management = (function(){
     if(c.error)h+='<div class="banner warn">'+esc(c.error)+'</div>';
     if(!c.loaded){
       if(!c.busy&&!c.error)queueMicrotask(()=>{if(c===cash&&S.view==='payments')loadPayments()});
-      return h+(c.error?'':'<p id="cash-load" role="status">Загружаем планы и сметы активных проектов…</p>')+'</div>';
+      return h+(c.error?'':'<p id="cash-load" role="status">Загружаем расчёты активных проектов…</p>')+'</div>';
     }
     h+='<div class="row wrap gap8">'+[['month','Месяц'],['list','Список'],['norms','Нормативы'],['rules','Правила']].map(([k,t])=>cashBtn('tab',t,k,c.tab===k)).join('')+'</div>';
     if(c.saving)return h+'Сохраняем…</div>';
@@ -6841,7 +6858,7 @@ const Management = (function(){
     const horizon=KC.addDays(today,c.days-1).slice(0,7);
     const d=KCPayments.calculate({today,selected:m,records:S.records,projects:S.meta.projects,leads:S.meta.leads,docs:c.docs,settings:p,days:c.days,year:c.year,salaries:paymentSalary(p,m>horizon?m:horizon)});
     if(d.warnings.length&&c.tab!=='norms')h+='<details class="glass cash-note"><summary>Уточнить прогноз · '+d.warnings.length+'</summary>'+d.warnings.map(x=>'<p>'+esc(x)+'</p>').join('')+'</details>';
-    if(c.tab==='norms')return h+cashNorms(d.stats)+'</div>';
+    if(c.tab==='norms'){c.ratesBase=p.cashRates??null;return h+cashNorms(d.stats)+'</div>';}
     h+=cashChart(d,c.days);
     const shown=d.events.filter(e=>(!c.filter||(c.filter==='fact')===e.fact)&&(!c.kind||e.kind===c.kind));
     const sum=(sign,fact)=>shown.reduce((a,e)=>a+(e.fact===fact&&Math.sign(e.amount)===sign?Math.abs(e.amount):0),0);
@@ -6866,7 +6883,7 @@ const Management = (function(){
 
     if(d.stages.length)h+='<details class="glass cash-note"><summary>Сроки проектов · '+d.stages.length+'</summary><small>Плановые даты завершения этапов по рабочим дням. Отгрузка по отметке или сроку договора.</small>'+
       d.stages.map(x=>'<details class="report-article"><summary>'+esc(x.name)+'</summary>'+x.dates.map(([title,date])=>frow(title,esc(ruDateFull(date)))).join('')+'</details>').join('')+'</details>';
-    return h+'<details class="glass cash-note"><summary>Как рассчитан прогноз</summary><p>Остаток учитывает все группы, балансы Альфы, наличных и Промос. Наличные включены по учётному остатку. Личный кредитный счёт исключён. График всегда начинается сегодня. Планы и сметы перечитываются при открытии или по кнопке «Обновить». План месяца включает и неподтверждённые суммы с прошедшим сроком.</p><p>Договор 70/30 с учётом поступлений. Проектирование на 9-й рабочий день, закупка на 10-й, производство на 12-й, доставка на 22-й. Остаток к отгрузке. Монтаж с 36-го рабочего дня при стандартном сроке, на три рабочих дня. Дата монтажа из карточки приоритетна.</p><p>Приоритет у Excel. Без файла используем смету и норматив 50% с проектированием внутри. Налог, прибыль, ДРР и доля постоянных из Excel не добавляются.</p>'+
+    return h+'<details class="glass cash-note"><summary>Как рассчитан прогноз</summary><p>Остаток учитывает все группы, балансы Альфы, наличных и Промос. Наличные включены по учётному остатку. Личный кредитный счёт исключён. График всегда начинается сегодня. Плановые расчёты перечитываются при открытии или по кнопке «Обновить». План месяца включает и неподтверждённые суммы с прошедшим сроком.</p><p>Договор 70/30 с учётом поступлений. Проектирование на 9-й рабочий день, закупка на 10-й, производство на 12-й, доставка на 22-й. Остаток к отгрузке. Монтаж с 36-го рабочего дня при стандартном сроке, на три рабочих дня. Дата монтажа из карточки приоритетна.</p><p>Приоритет у Excel. Без файла материалы равны 50% договора за вычетом проектирования, монтажа и производства. Налог, прибыль, ДРР и доля постоянных из Excel не добавляются.</p>'+
       '</details></div>';
   }
 
@@ -6874,12 +6891,12 @@ const Management = (function(){
   function managedOps(){
     const p=reportSettings?.management||{};
     if(renderOps?.rows)return renderOps.rows;
-    const rows=!Object.keys(p).some(k=>!k.startsWith('cashRule:')&&k!=='cashReserve')?S.records.filter(r=>r.wallet!=='credit'):Management.calculate(S.records,p,KC.today(),KC.today()).ops;
+    const rows=!Object.keys(p).some(k=>!k.startsWith('cashRule:')&&k!=='cashReserve'&&k!=='cashRates')?S.records.filter(r=>r.wallet!=='credit'):Management.calculate(S.records,p,KC.today(),KC.today()).ops;
     if(renderOps)renderOps.rows=rows;
     return rows;
   }
   function mgmtTitle(k){
-    if(k==='cashReserve'||k.startsWith('cashRule:'))return 'Платёжный календарь';
+    if(k==='cashRates'||k==='cashReserve'||k.startsWith('cashRule:'))return 'Платёжный календарь';
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payTitle(k);
     if(k.startsWith('channel:'))return 'Источник · '+k.slice(8);
     if(k.startsWith('budget:'))return 'Бюджет · '+k.slice(7,14)+' · '+k.slice(15);
@@ -6897,6 +6914,7 @@ const Management = (function(){
   }
   function mgmtValue(k,v){
     if(v==null)return '—';
+    if(k==='cashRates'){const r=JSON.parse(v);return 'Монтаж '+r.install/100+'%, производство '+r.production/100+'%';}
     if(k==='cashReserve')return 'Резерв '+money(v);
     if(k.startsWith('cashRule:')){const r=JSON.parse(v);return r.article+' · '+money(r.amount)+' · '+r.date;}
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payValue(k,v);
@@ -9380,7 +9398,7 @@ const Management = (function(){
       var draft = S.pcard.estimateDraft, field = e.target.getAttribute('data-estimate-field');
       if (field==='supplier' && draft.supplier!==e.target.value) draft.supplierContactId='';
       draft[field] = e.target.value;
-      if (field !== 'quantity' && field !== 'sumText') draft.catalogItem = null;
+      if (field !== 'quantity') draft.catalogItem = null;
       if (field === 'name' || field === 'article') {
         draft.catalogQuery = e.target.value;
         requestCatalogSearch(catalogState(), draft.catalogQuery);

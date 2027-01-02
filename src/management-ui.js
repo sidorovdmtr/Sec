@@ -2,12 +2,12 @@
   function managedOps(){
     const p=reportSettings?.management||{};
     if(renderOps?.rows)return renderOps.rows;
-    const rows=!Object.keys(p).some(k=>!k.startsWith('cashRule:')&&k!=='cashReserve')?S.records.filter(r=>r.wallet!=='credit'):Management.calculate(S.records,p,KC.today(),KC.today()).ops;
+    const rows=!Object.keys(p).some(k=>!k.startsWith('cashRule:')&&k!=='cashReserve'&&k!=='cashRates')?S.records.filter(r=>r.wallet!=='credit'):Management.calculate(S.records,p,KC.today(),KC.today()).ops;
     if(renderOps)renderOps.rows=rows;
     return rows;
   }
   function mgmtTitle(k){
-    if(k==='cashReserve'||k.startsWith('cashRule:'))return 'Платёжный календарь';
+    if(k==='cashRates'||k==='cashReserve'||k.startsWith('cashRule:'))return 'Платёжный календарь';
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payTitle(k);
     if(k.startsWith('channel:'))return 'Источник · '+k.slice(8);
     if(k.startsWith('budget:'))return 'Бюджет · '+k.slice(7,14)+' · '+k.slice(15);
@@ -25,6 +25,7 @@
   }
   function mgmtValue(k,v){
     if(v==null)return '—';
+    if(k==='cashRates'){const r=JSON.parse(v);return 'Монтаж '+r.install/100+'%, производство '+r.production/100+'%';}
     if(k==='cashReserve')return 'Резерв '+money(v);
     if(k.startsWith('cashRule:')){const r=JSON.parse(v);return r.article+' · '+money(r.amount)+' · '+r.date;}
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payValue(k,v);

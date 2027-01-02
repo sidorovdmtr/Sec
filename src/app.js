@@ -2471,10 +2471,10 @@
       { label: 'Дата прайса', text: item.date }
     ].filter(function (note) { return note.text; });
   }
-  var estimateEditFields = ['name', 'article', 'quantity', 'unit', 'supplier','sumText'];
+  var estimateEditFields = ['name', 'article', 'quantity', 'unit', 'supplier'];
   function estimateItemForm(draft, readOnly) {
     if (!draft || readOnly) return '';
-    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Контрагент', 100],['sumText','Сумма позиции, ₽',24]];
+    var fields = [['name', 'Наименование', 160], ['article', 'Артикул', 80], ['quantity', 'Количество', 50], ['unit', 'Ед. изм.', 30], ['supplier', 'Контрагент', 100]];
     return '<div class="glass shipment-form row gap8 wrap">' + fields.map(function (field) {
       var searchField = field[0] === 'name' || field[0] === 'article';
       return '<label class="cflabel"><span>' + field[1] + '</span><input class="input" type="text" data-estimate-field="' + field[0] + '"' +
@@ -2487,7 +2487,6 @@
     var card = S.pcard, draft = card.estimateDraft, key = projectEstimateKey();
     if (!draft || draft.busy) return;
     var name = draft.name.trim(), quantity = draft.quantity.trim();
-    if(draft.sumText?.trim()&&!(KC.parseMoney(draft.sumText)>0))return toast('Проверьте сумму позиции');
     if (!name || !quantity) return toast('Введите наименование и количество.');
     if (draft.supplier.trim()&&!draft.supplierContactId) {
       var value=draft.supplier;
@@ -2497,7 +2496,7 @@
       } catch (error) {return toast(error.message);}
       finally {draft.busy=false;}
     }
-    var item = { sumText:(draft.sumText||'').trim(), name: name, quantity: quantity, article: draft.article.trim(), unit: draft.unit.trim(), supplier: draft.supplier.trim(), supplierContactId:draft.supplierContactId||'',
+    var item = { name: name, quantity: quantity, article: draft.article.trim(), unit: draft.unit.trim(), supplier: draft.supplier.trim(), supplierContactId:draft.supplierContactId||'',
       manual: true, inStock: false, loaded: false, notes: estimateCatalogNotes(draft.catalogItem), cancellations: [], status: estimateStages.map(function () { return false; }) };
     var revision = KC.uid();
     draft.busy = true;
@@ -2571,7 +2570,7 @@
       group.rows.push('<li class="glass estimate-item' + (assembled ? ' estimate-item-assembled' : '') + '" data-estimate-index="' + index + '" data-estimate-search="' + esc(estimateSearchTerms(row.name + ' ' + row.article)) + '">' + estimatePhotoHtml(row, index, readOnly || assembled) +
         '<div class="estimate-name"><div class="bold">' + esc(row.name) + '</div>' + (row.article ? '<div class="tiny mu">Арт. ' + esc(row.article) + '</div>' : '') +
         (readOnly || draft ? '' : editButton('pc-estimate-edit', 'Редактировать позицию «' + row.name + '»', ' data-row="' + index + '"')) + '</div>' +
-        '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + (row.sumText?'<br>'+esc(row.sumText)+' ₽':'')+'</div>' +
+        '<div class="estimate-quantity num">' + esc(row.quantity || '—') + (row.unit ? ' ' + esc(row.unit) : '') + '</div>' +
         '<label class="estimate-supplier cflabel"><span>Контрагент</span><input class="input" type="text" data-estimate-supplier="' + index + '" list="estimate-supplier-suggestions" autocomplete="off" value="' + esc(row.supplier) + '"' + (readOnly || assembled || row.inStock ? ' readonly' : '') + '></label>' + (readOnly || assembled || row.inStock?'':contactPickButton('supplier',index,row.supplierContactId)) +
         (notes ? '<div class="estimate-notes small mu">' + notes + '</div>' : '') +
         '<div class="estimate-progress">' + quick + '<label class="estimate-stage estimate-stock"><input type="checkbox" data-estimate-stock data-estimate-row="' + index + '"' + (row.inStock ? ' checked' : '') + (readOnly || assembled ? ' disabled' : '') + '>Не закупать (есть в цехе)</label>' +
@@ -2661,7 +2660,6 @@
         if (header < 0) return;
         var cols = table[header].map(function (cell) { return String(cell).trim().toLowerCase().replace(/ё/g, 'е'); });
         var nameCol = cols.findIndex(function (cell) { return /^наименование/.test(cell); });
-        var sumCol=cols.findIndex(c=>/^(сумма|стоимость позиции|итого)(,? (руб\.?|₽))?$/.test(c));
         var qtyCol = cols.findIndex(function (cell) { return /^(кол-во|количество)$/.test(cell); });
         if (qtyCol < 0) return;
         var noteCols = cols.reduce(function (out, col, i) { if (/^примечани/.test(col)) out.push(i); return out; }, []);
@@ -2673,7 +2671,7 @@
         table.slice(header + 1).forEach(function (row) {
           var title = String(row[nameCol] || '').trim(), quantity = String(row[qtyCol] || '').trim();
           if (!title || !quantity || /^(итого|всего)(?:\s|:|$)/i.test(title)) return;
-          items.push({ sumText:sumCol<0?'':String(row[sumCol]||'').trim(), name: title, quantity: quantity, article: String(row[cols.indexOf('артикул')] || '').trim(), unit: String(row[cols.indexOf('ед. изм.')] || '').trim(),
+          items.push({ name: title, quantity: quantity, article: String(row[cols.indexOf('артикул')] || '').trim(), unit: String(row[cols.indexOf('ед. изм.')] || '').trim(),
             notes: noteCols.map(function (i) { return { label: String(table[header][i]).trim(), text: String(row[i] || '').trim() }; }).filter(function (n) { return n.text; }),
             supplier: String(row[supplierCol] || '').trim(), inStock: marked(row[stockCol]), cancellations: [],
             status: statusCols.map(function (i, stage) { return (stage === estimateAssembly || !marked(row[stockCol])) && marked(row[i]); }) });
@@ -2764,7 +2762,7 @@
       var index = a === 'pc-estimate-edit' ? Number(t.getAttribute('data-row')) : null;
       var estimate = projectEstimates.get(projectEstimateKey()), row = index === null ? null : estimate && estimate.items[index];
       if (index !== null && !row) return;
-      var draft = { name: '', article: '', quantity: '', unit: '', supplier: '', sumText:'', index: index,
+      var draft = { name: '', article: '', quantity: '', unit: '', supplier: '', index: index,
         revision: t.closest('.project-estimate').getAttribute('data-estimate-revision'), original: row };
       if (row) {
         estimateEditFields.forEach(function (field) { draft[field] = row[field] || ''; });
@@ -5717,7 +5715,7 @@
       var draft = S.pcard.estimateDraft, field = e.target.getAttribute('data-estimate-field');
       if (field==='supplier' && draft.supplier!==e.target.value) draft.supplierContactId='';
       draft[field] = e.target.value;
-      if (field !== 'quantity' && field !== 'sumText') draft.catalogItem = null;
+      if (field !== 'quantity') draft.catalogItem = null;
       if (field === 'name' || field === 'article') {
         draft.catalogQuery = e.target.value;
         requestCatalogSearch(catalogState(), draft.catalogQuery);
