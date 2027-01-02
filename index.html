@@ -520,14 +520,17 @@ button.catalog-favorite:hover,button.catalog-favorite:focus-visible{opacity:1}
 button.cash-item,.cash-key{background:none;border:0;color:var(--tx);cursor:pointer}
 button.cash-item{border-top:1px solid var(--div)}.cash-key{padding:3px 0;font-size:12px}
 .cash-forecast{container-type:inline-size}
-.cash-trend{position:relative;margin:0 17px 20px;height:90px}
+.cash-trend{position:relative;margin:0 17px 20px 54px;height:144px}
+.cash-level{position:absolute;width:100%;border-top:1px dashed var(--div)}
+.cash-level span{position:absolute;right:calc(100% + 7px);transform:translateY(-50%);white-space:nowrap;font-size:11px;color:var(--mu)}
+.cash-level.zero{border-top:1px solid var(--mu)}
 .cash-trend svg{position:relative;display:block;width:100%;height:100%}
 .cash-trend time{position:absolute;top:100%;transform:translateX(-50%);white-space:nowrap;color:var(--mu);font-size:11px;padding-top:4px}
-.cash-trend time::before{content:"";position:absolute;bottom:100%;left:50%;height:90px;border-left:1px dashed var(--div)}
-@container (max-width:400px){.cash-trend:not(.days-7) time:nth-child(even){display:none}}
-@container (max-width:285px){.cash-trend.days-7 time:nth-child(even){display:none}}
+.cash-trend time::before{content:"";position:absolute;bottom:100%;left:50%;height:144px;border-left:1px dashed var(--div)}
+@container (max-width:430px){.cash-trend:not(.days-7) time:nth-child(even){display:none}}
+@container (max-width:315px){.cash-trend.days-7 time:nth-child(even){display:none}}
 .cash-view .cash-box{gap:8px}.cash-view .banner{margin:0}
-@media(min-width:900px){.cash-trend,.cash-trend time::before{height:128px}}
+@media(min-width:900px){.cash-trend,.cash-trend time::before{height:180px}}
 
 /* Платежи по дням */
 .cash-plot{position:relative;display:flex;height:220px;margin:12px 6px 26px 42px;isolation:isolate}
@@ -2273,6 +2276,17 @@ const KCPayments=(()=>{
     }
     return {first,last};
   }
+  function balanceAxis(values,reserve){
+    const low=Math.min(reserve,...values),high=Math.max(reserve,...values);
+    const target=Math.max(1,(high-low||Math.abs(high)||400)/4);
+    const power=10**Math.floor(Math.log10(target));
+    const step=Math.ceil([1,2,2.5,5,10].find(n=>n*power>=target)*power);
+    let bottom=Math.floor(low/step),top=Math.ceil(high/step);
+    if(low===high){bottom--;top++;}
+    const ticks=Array.from({length:top-bottom+1},(_,i)=>(top-i)*step);
+    const unit=step>=100000000?100000000:step>=10000?100000:100;
+    return {ticks,unit,min:bottom*step,max:top*step};
+  }
   function dailyVolumes(events){
     const days=new Map();
     let peak=0;
@@ -2446,7 +2460,7 @@ const KCPayments=(()=>{
     }
     return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
   }
-  return {dailyVolumes,adjustment,periods,recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
+  return {balanceAxis,dailyVolumes,adjustment,periods,recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
 })();
 
 // План в копейках. Прогноз не создаёт операции и не изменяет закупочную смету.
@@ -6809,8 +6823,10 @@ const Management = (function(){
 
     function cashChart(d,days){
     const points=Object.entries(d.trend),values=Object.values(d.trend);
-    const min=Math.min(d.reserve,...values),max=Math.max(d.reserve,...values);
-    const y=n=>8+72*(max-n)/(max-min||1);
+    const {min,max,ticks:levels,unit}=KCPayments.balanceAxis(values,d.reserve);
+    const y=n=>8+72*(max-n)/(max-min);
+    const unitLabel=unit===100?'₽':unit===100000?'тыс. ₽':'млн ₽';
+    const axis=levels.map(n=>'<div class="cash-level'+(n===0?' zero':'')+'" style="top:'+100*y(n)/88+'%"><span>'+ (n/unit).toLocaleString('ru-RU',{maximumFractionDigits:2})+'</span></div>').join('');
     let path='M0 '+y(values[0]);
     values.slice(1).forEach((n,i)=>path+=' H'+(320*(i+1)/(values.length-1))+' V'+y(n));
     const intervals=days===7?6:8;
@@ -6823,7 +6839,8 @@ const Management = (function(){
     return '<section class="glass cash-box cash-forecast"><div class="row between wrap gap8"><b>Прогноз остатка</b><div class="row gap8">'+[7,30,90].map(n=>cashBtn('range',n+' дн.',String(n),days===n)).join('')+'</div></div>'+
       '<small class="mu">Остаток к '+ruDateFull(points.at(-1)[0])+' · сейчас '+money(d.now)+'</small><strong class="cash-total">'+money(values.at(-1))+'</strong>'+
       '<div class="row between gap8"><b class="pos">'+money(d.incoming,{sign:true})+'</b><b class="neg">'+money(-d.outgoing)+'</b></div>'+
-      '<div class="cash-trend days-'+days+'">'+ticks+'<svg viewBox="0 0 320 88"  preserveAspectRatio="none" role="img" aria-label="Прогноз остатка по дням"><path d="M0 '+y(d.reserve)+' H320" stroke="var(--warntx)" stroke-dasharray="4 4"/><path d="'+path+'" stroke="var(--acc1)" stroke-width="2.5" fill="none"/></svg></div>'+
+      '<small class="mu">Остаток, '+unitLabel+'</small>'+
+      '<div class="cash-trend days-'+days+'">'+ticks+axis+'<svg viewBox="0 0 320 88"  preserveAspectRatio="none" role="img" aria-label="Прогноз остатка по дням"><path d="M0 '+y(d.reserve)+' H320" stroke="var(--warntx)" stroke-dasharray="4 4"/><path d="'+path+'" stroke="var(--acc1)" stroke-width="2.5" fill="none"/></svg></div>'+
       '<div class="row between wrap gap8"><small>Сегодня · '+ruDateFull(points[0][0])+'</small><small style="color:var(--warntx)">Резерв '+money(d.reserve)+'</small></div>'+
       (risk?'<div class="banner warn">Ниже резерва с '+ruDateFull(risk[0])+' · минимум '+money(Math.min(...values))+'</div>':'<small class="pos">Остаток не опускается ниже резерва</small>')+'</section>';
   }

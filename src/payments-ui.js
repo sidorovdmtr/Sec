@@ -1,7 +1,9 @@
   function cashChart(d,days){
     const points=Object.entries(d.trend),values=Object.values(d.trend);
-    const min=Math.min(d.reserve,...values),max=Math.max(d.reserve,...values);
-    const y=n=>8+72*(max-n)/(max-min||1);
+    const {min,max,ticks:levels,unit}=KCPayments.balanceAxis(values,d.reserve);
+    const y=n=>8+72*(max-n)/(max-min);
+    const unitLabel=unit===100?'₽':unit===100000?'тыс. ₽':'млн ₽';
+    const axis=levels.map(n=>'<div class="cash-level'+(n===0?' zero':'')+'" style="top:'+100*y(n)/88+'%"><span>'+ (n/unit).toLocaleString('ru-RU',{maximumFractionDigits:2})+'</span></div>').join('');
     let path='M0 '+y(values[0]);
     values.slice(1).forEach((n,i)=>path+=' H'+(320*(i+1)/(values.length-1))+' V'+y(n));
     const intervals=days===7?6:8;
@@ -14,7 +16,8 @@
     return '<section class="glass cash-box cash-forecast"><div class="row between wrap gap8"><b>Прогноз остатка</b><div class="row gap8">'+[7,30,90].map(n=>cashBtn('range',n+' дн.',String(n),days===n)).join('')+'</div></div>'+
       '<small class="mu">Остаток к '+ruDateFull(points.at(-1)[0])+' · сейчас '+money(d.now)+'</small><strong class="cash-total">'+money(values.at(-1))+'</strong>'+
       '<div class="row between gap8"><b class="pos">'+money(d.incoming,{sign:true})+'</b><b class="neg">'+money(-d.outgoing)+'</b></div>'+
-      '<div class="cash-trend days-'+days+'">'+ticks+'<svg viewBox="0 0 320 88"  preserveAspectRatio="none" role="img" aria-label="Прогноз остатка по дням"><path d="M0 '+y(d.reserve)+' H320" stroke="var(--warntx)" stroke-dasharray="4 4"/><path d="'+path+'" stroke="var(--acc1)" stroke-width="2.5" fill="none"/></svg></div>'+
+      '<small class="mu">Остаток, '+unitLabel+'</small>'+
+      '<div class="cash-trend days-'+days+'">'+ticks+axis+'<svg viewBox="0 0 320 88"  preserveAspectRatio="none" role="img" aria-label="Прогноз остатка по дням"><path d="M0 '+y(d.reserve)+' H320" stroke="var(--warntx)" stroke-dasharray="4 4"/><path d="'+path+'" stroke="var(--acc1)" stroke-width="2.5" fill="none"/></svg></div>'+
       '<div class="row between wrap gap8"><small>Сегодня · '+ruDateFull(points[0][0])+'</small><small style="color:var(--warntx)">Резерв '+money(d.reserve)+'</small></div>'+
       (risk?'<div class="banner warn">Ниже резерва с '+ruDateFull(risk[0])+' · минимум '+money(Math.min(...values))+'</div>':'<small class="pos">Остаток не опускается ниже резерва</small>')+'</section>';
   }

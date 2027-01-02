@@ -12,6 +12,12 @@ const calc=(extra={})=>api.calculate({...data,...extra});
 assert.equal(api.nextPayment('2027-01-31','2027-01-31'),'2027-02-28');
 const exampleRent=row(-9000,'2026-12-10','Аренда','',{counterparty:'Арендодатель'});
 assert.deepEqual([...api.recentExpenses([exampleRent,{...exampleRent,planned:true,date:'2027-01-01'},{...exampleRent,project:name,date:'2027-01-02'}],['Аренда'],'2027-01-03').get('Аренда')],[exampleRent]);
+for(const [low,high] of [[-9000000,40000000],[0,0],[12,12],[-500,-12],[100000000,900000000]]){
+ const axis=api.balanceAxis([low,high],low);
+ assert(axis.min<=low&&axis.max>=high&&axis.min<axis.max);
+ assert(axis.ticks.every((n,i)=>!i||axis.ticks[i-1]>n));
+ if(low<=0&&high>=0)assert(axis.ticks.includes(0));
+}
 const flow=api.dailyVolumes([row(12,'2027-01-03','А'),row(-80,'2027-01-03','Б'),row(78,'2027-01-03','А'),row(-50,'2027-01-04','Б')]);
 assert.equal(flow.peak,9000);
 assert.equal(flow.days.get('2027-01-03').expense,8000);
@@ -168,6 +174,8 @@ const {chromium}=require('playwright');
  assert.match((await p.innerText('.cash-view')).replace(/\s/g,''),/350000/);
  for(const range of [7,30,90]){
    await click('range',String(range));
+   const levels=await p.locator('.cash-level span').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect()));
+   assert(levels.length>=3&&levels.every((r,i)=>r.left>=0&&(!i||r.top>levels[i-1].bottom)));
    const labels=await p.locator('.cash-trend time:visible').evaluateAll(nodes=>nodes.map(el=>{
      const {left,right}=el.getBoundingClientRect();
      return {left,right,date:el.dateTime};

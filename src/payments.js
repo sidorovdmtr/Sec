@@ -102,6 +102,17 @@ const KCPayments=(()=>{
     }
     return {first,last};
   }
+  function balanceAxis(values,reserve){
+    const low=Math.min(reserve,...values),high=Math.max(reserve,...values);
+    const target=Math.max(1,(high-low||Math.abs(high)||400)/4);
+    const power=10**Math.floor(Math.log10(target));
+    const step=Math.ceil([1,2,2.5,5,10].find(n=>n*power>=target)*power);
+    let bottom=Math.floor(low/step),top=Math.ceil(high/step);
+    if(low===high){bottom--;top++;}
+    const ticks=Array.from({length:top-bottom+1},(_,i)=>(top-i)*step);
+    const unit=step>=100000000?100000000:step>=10000?100000:100;
+    return {ticks,unit,min:bottom*step,max:top*step};
+  }
   function dailyVolumes(events){
     const days=new Map();
     let peak=0;
@@ -275,5 +286,5 @@ const KCPayments=(()=>{
     }
     return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
   }
-  return {dailyVolumes,adjustment,periods,recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
+  return {balanceAxis,dailyVolumes,adjustment,periods,recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
 })();
