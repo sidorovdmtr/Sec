@@ -128,17 +128,32 @@
       }).join('')+
       '</section>';
   }
-  async function cashStore(id,after){
+  async function cashStore(id,after,form=null){
     if(cash.saving||report.busy)return;
     const state=cash;
-    const before=id==='cashRates'?state.ratesBase:id==='cashReserve'?state.reserveBase:state.edit.base??null;
+    const before=id==='cashRates'?state.ratesBase:id==='cashReserve'?state.reserveBase:form?null:state.edit.base??null;
     if(before===after){state.edit=null;return render();}
     state.saving=true;report.busy=true;render();
     try{
       await saveReportPackage({id:KC.uid(),scope:reportDraftKey(),label:'Платёжный календарь',rows:[],config:[{section:'management',id,before,after}]});
-      state.edit=null;toast('Сохранено в журнале');
-    }catch(e){state.error=e.message;}
+      if(form){if(form===S.form)closeForm();}else state.edit=null;
+      toast(form?'Постоянный платёж сохранён':'Сохранено в журнале');
+    }catch(e){state.error=e.message;if(form&&S.form===form){form.errors=[e.message];renderErrs();}}
     finally{state.saving=false;report.busy=false;render();}
+  }
+  function saveCashRule(draft,form=null){
+      if(!canUseReports()||!cash||cash.scope!==agentScope()||cash.saving)return;
+      const fail=message=>{if(form){form.errors=[message];renderErrs();}else toast(message);};
+      const {id,article,party,date,until,every}=draft,amount=KC.parseMoney(draft.amount);
+      if(!article||!Number.isSafeInteger(amount)||amount<=0||!KC.validDate(date)||until&&until<date)return fail('Проверьте статью, сумму и даты');
+      const rule={article,party:(party||'').trim(),date,until:until||'',every:Number(every),amount};
+      if(rule.party&&draft.contactId)rule.contactId=draft.contactId;
+      for(const [k,value] of Object.entries(reportSettings.management)){
+        if(k===id||!k.startsWith('cashRule:')||!value)continue;
+        const old=JSON.parse(value);
+        if(old.article===article&&KCContacts.nameKey(old.party)===KCContacts.nameKey(rule.party)&&old.amount===amount&&old.every===rule.every&&old.date===date&&old.until===rule.until)return fail('Такой платёж уже запланирован');
+      }
+      return cashStore(id||'cashRule:'+KC.uid(),JSON.stringify(rule),form);
   }
   function cashAction(a,b){
     if(!canUseReports()||!cash||cash.scope!==agentScope()||cash.saving)return;
@@ -151,7 +166,7 @@
     if(a==='range')cash.days=+v;
     if(a==='year')cash.year=String(Math.max(2000,Math.min(+KC.today().slice(0,4),+cash.year+Number(v))));
     if(a==='day')cash.day=cash.day===v?'':v;
-    if(a==='new'){S.form={...newForm(),planned:true,date:(cash.tab==='month'&&cash.day)||(cash.month===KC.today().slice(0,7)?KC.today():cash.month+'-01')};return renderForm();}
+    if(a==='new'){if(contactPage.mode!==S.mode&&!contactPage.loading)loadContacts();S.form={...newForm(),calendar:true,planned:true,date:(cash.tab==='month'&&cash.day)||(cash.month===KC.today().slice(0,7)?KC.today():cash.month+'-01')};return renderForm();}
     if(a==='party'){
       const c=contactPage.rows.find(x=>x.id===v);
       if(!c||!cash.edit||contactPage.mode!==S.mode)return;
@@ -199,16 +214,7 @@
       return cashStore('cashReserve',amount);
     }
     if(a==='save'){
-      const {id,article,party,date,until,every}=cash.edit,amount=KC.parseMoney(cash.edit.amount);
-      if(!article||!Number.isSafeInteger(amount)||amount<=0||!KC.validDate(date)||until&&until<date)return toast('Проверьте статью, сумму и даты');
-      const rule={article,party:(party||'').trim(),date,until:until||'',every:Number(every),amount};
-      if(rule.party&&cash.edit.contactId)rule.contactId=cash.edit.contactId;
-      for(const [k,value] of Object.entries(reportSettings.management)){
-        if(k===id||!k.startsWith('cashRule:')||!value)continue;
-        const old=JSON.parse(value);
-        if(old.article===article&&KCContacts.nameKey(old.party)===KCContacts.nameKey(rule.party)&&old.amount===amount&&old.every===rule.every&&old.date===date&&old.until===rule.until)return toast('Такой платёж уже запланирован');
-      }
-      return cashStore(id||'cashRule:'+KC.uid(),JSON.stringify(rule));
+      return saveCashRule(cash.edit);
     }
     render();
   }
@@ -222,7 +228,7 @@
     if(!canUseReports())return '';
     if(!cash||cash.scope!==agentScope())resetPayments();
     const c=cash,m=c.month,today=KC.today(),p=reportSettings.management||{};
-    let h='<div class="cash-view"><div class="row between wrap gap8"><h2 class="h2">Платёжный календарь</h2>'+cashBtn('refresh','Обновить')+'</div>';
+    let h='<div class="cash-view"><div class="row between wrap gap8"><div class="row gap8"><h2 class="h2" style="margin:0">Платёжный календарь</h2><button class="iconbtn task-add" type="button" aria-label="Добавить операцию" data-act="cash-new">'+svg('plus',22)+'</button></div>'+cashBtn('refresh','Обновить')+'</div>';
     if(c.error)h+='<div class="banner warn">'+esc(c.error)+'</div>';
     if(!c.loaded){
       if(!c.busy&&!c.error)queueMicrotask(()=>{if(c===cash&&S.view==='payments')loadPayments()});

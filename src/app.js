@@ -997,8 +997,12 @@
     var title = (f.editId ? 'Операция' : 'Новая операция'), isTr = f.type === 'transfer', lock = f.locked ? ' disabled' : '';
     var ro = isTr && f.editId;
     var h = '<div class="sheet"><div class="inner"><div class="row between"><button type="button" class="iconbtn" data-act="closeform" aria-label="Закрыть">' + svg('close', 22) + '</button><div class="bold" style="font-size:17px">' + title + '</div>' + (f.editId ? '<button type="button" class="iconbtn" style="color:var(--neg)" data-act="deleterec" aria-label="' + (ro ? 'Удалить перевод (обе записи)' : 'Удалить операцию') + '">' + svg('trash', 22) + '</button>' : '<span style="width:44px"></span>') + '</div>';
-    if (!S.online) h += '<div class="banner warn">Нет связи: запись сохранится в телефоне и отправится позже</div>';
-    if (!f.editId) h += '<div class="seg glass"><button type="button" class="' + (f.type === 'income' ? 'on' : '') + '" data-act="ftype" data-v="income">Приход</button><button type="button" class="' + (f.type === 'expense' ? 'on' : '') + '" data-act="ftype" data-v="expense">Расход</button><button type="button" class="' + (f.type === 'transfer' ? 'on' : '') + '" data-act="ftype" data-v="transfer">Перевод</button></div>';
+    if(f.calendar){
+      h+='<div class="seg glass"><button type="button" data-act="calendar-mode" data-v="once" class="'+(!f.recurring?'on':'')+'">Разовая</button><button type="button" data-act="calendar-mode" data-v="repeat" class="'+(f.recurring?'on':'')+'">Постоянная</button></div>';
+      if(f.recurring)h+='<div class="tiny mu">Плановый расход без проекта. После сохранения график можно изменить в «Правилах».</div>';
+    }
+    if (!S.online&&!f.recurring) h += '<div class="banner warn">Нет связи: запись сохранится в телефоне и отправится позже</div>';
+    if (!f.editId&&!f.recurring) h += '<div class="seg glass"><button type="button" class="' + (f.type === 'income' ? 'on' : '') + '" data-act="ftype" data-v="income">Приход</button><button type="button" class="' + (f.type === 'expense' ? 'on' : '') + '" data-act="ftype" data-v="expense">Расход</button><button type="button" class="' + (f.type === 'transfer' ? 'on' : '') + '" data-act="ftype" data-v="transfer">Перевод</button></div>';
     h += '<div class="glass" style="overflow:hidden">';
     if (ro) {
       var rec = byId(f.editId); h += '<div class="field"><label>Перевод</label><div class="bold">' + esc(transferText(rec)) + '</div></div><div class="field"><label>Сумма</label><div class="bold num">' + money(Math.abs(rec.amount)) + '</div></div><div class="field"><label>Дата</label><div>' + esc(KC.dayLabel(rec.date, KC.today())) + '</div></div>';
@@ -1009,28 +1013,30 @@
         '<div class="field"><label for="f-date">Когда</label><input id="f-date" class="input" type="date" value="' + esc(f.date) + '"></div>';
     } else {
       h += '<div class="field"><label for="f-amount">Сумма</label><input id="f-amount" class="input big ' + (f.type === 'expense' ? 'neg' : 'pos') + '" type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0" value="' + esc(f.amount) + '"' + lock + '></div>' +
-        '<div class="field"><label>Со счёта</label>' + walletBtns(f.wallet, 'wallet') + '</div>' +
+        (f.recurring?'':'<div class="field"><label>Со счёта</label>' + walletBtns(f.wallet, 'wallet') + '</div>') +
         '<div class="field"><label for="f-cp">Контрагент</label><input id="f-cp" class="input" type="text" enterkeyhint="next" autocomplete="off" value="' + esc(f.counterparty) + '"><div class="sug" id="sug-f-cp"></div>' + contactPickButton('operation',null,f.contactId || operationContact(f.counterparty)?.id) + '</div>' +
         '<div class="field"><label for="f-art">Статья</label><input id="f-art" class="input ' + (f.artSuggested ? 'suggested' : '') + '" type="text" enterkeyhint="next" autocomplete="off" placeholder="Выберите из списка" value="' + esc(f.article) + '"><div class="sug" id="sug-f-art"></div><div class="tiny" id="arthint" style="color:var(--warntx)">' + (!S.meta.articles.filter(function (x) { return !x.system && !x.archived; }).length ? 'Справочник статей пуст: добавьте статьи в Настройках. ' : '') + (f.artSuggested ? 'Предложена по контрагенту. Нажмите на поле, чтобы изменить, или <a href="#" data-act="confirmart" style="color:inherit;font-weight:600">подтвердить</a>' : '') + '</div></div>' +
-        (f.type==='expense'?'<div id="material-field" class="field"><label for="f-material">Категория материала</label><div class="row gap8">'+
+        (f.type==='expense'&&!f.recurring?'<div id="material-field" class="field"><label for="f-material">Категория материала</label><div class="row gap8">'+
           '<select class="input" style="min-width:0" id="f-material">'+reportOptions(Object.entries(KC.materialCategories),'otherMaterials')+'</select>'+
           '<button type="button" class="btn" id="material-lock" data-act="material-lock"></button></div><div class="tiny mu" id="material-hint"></div></div>':'')+
         '<div id="advance-field" hidden><label class="row gap8"><input type="checkbox" id="f-advance"'+(f.salesAdvance?' checked':'')+'>Авансовый платёж</label>'+
         '<div class="tiny mu">Уменьшает остаток к оплате. Срок и продажа начнутся с первого поступления без этой отметки.</div></div>'+
+        (f.recurring?'<div class="field"><label for="f-every">Повторять</label><select class="input" id="f-every">'+reportOptions([['1','Каждый месяц'],['3','Каждый квартал'],['6','Раз в полгода'],['12','Ежегодно']],f.every||'1')+'</select></div>':
         '<div class="field"><label for="f-proj">Проект</label><input id="f-proj" class="input" type="text" enterkeyhint="next" autocomplete="off" placeholder="Поиск по буквам" value="' + esc(f.project) + '"><div class="sug" id="sug-f-proj"></div></div>' +
-        '<div class="field"><label for="f-desc">Описание</label><input id="f-desc" class="input" type="text" enterkeyhint="done" autocomplete="off" placeholder="Что оплатили" value="' + esc(f.description) + '"></div>' +
-        '<div class="field"><label for="f-date">Когда</label><input id="f-date" class="input" type="date" value="' + esc(f.date) + '"' + lock + '></div>';
+        '<div class="field"><label for="f-desc">Описание</label><input id="f-desc" class="input" type="text" enterkeyhint="done" autocomplete="off" placeholder="Что оплатили" value="' + esc(f.description) + '"></div>') +
+        '<div class="field"><label for="f-date">'+(f.recurring?'Первый платёж':'Когда')+'</label><input id="f-date" class="input" type="date" value="' + esc(f.date) + '"' + lock + '></div>';
     }
-    if (!ro) h += '<div class="field" style="flex-direction:row;align-items:center;justify-content:space-between"><label>Плановая</label><button type="button" class="switch ' + (f.planned ? 'on' : '') + '" data-act="planned" aria-label="Плановая" aria-pressed="' + (f.planned ? 'true' : 'false') + '"></button></div>';
+    if(f.recurring)h+='<div class="field"><label for="f-until">Последний день · необязательно</label><input class="input" type="date" id="f-until" value="'+esc(f.until||'')+'"></div>';
+    if (!ro) h += '<div class="field" style="flex-direction:row;align-items:center;justify-content:space-between"><label>Плановая</label><button type="button" class="switch ' + (f.planned ? 'on' : '') + '" data-act="planned" '+(f.recurring?'disabled':'')+' aria-label="Плановая"  aria-pressed="' + (f.planned ? 'true' : 'false') + '"></button></div>';
     h += '</div>';
     if (f.locked) h += '<div class="tiny mu">Запись из выписки: сумму, счёт и дату менять нельзя.</div>';
     h += '<div class="errs" id="errs">' + esc(f.errors.join('. ')) + '</div>';
     if (!ro) h += '<button type="button" class="btn main wide" data-act="saveform">Сохранить</button>';
-    if (!f.editId) h += '<div class="tiny mu">Кнопка «Далее» в поле «Описание» сохраняет запись и закрывает окно: дата по умолчанию сегодня, план выключен. Сохранить можно и с одной суммой и кошельком, незаполненное попадёт в счётчик «не заполнено».</div>';
+    if (!f.editId&&!f.calendar) h += '<div class="tiny mu">Кнопка «Далее» в поле «Описание» сохраняет запись и закрывает окно: дата по умолчанию сегодня, план выключен. Сохранить можно и с одной суммой и кошельком, незаполненное попадёт в счётчик «не заполнено».</div>';
     h += '</div></div>';
     host.innerHTML = h;
     refreshAdvance();
-    if (!f.editId) { var a = $('#f-amount', host); if (a) a.focus(); }
+    if (!f.editId&&!f.calendar) { var a = $('#f-amount', host); if (a) a.focus(); }
   }
   function formKind() { return S.form.type === 'expense' ? -1 : 1; }
   function suggestionsFor(id, text) {
@@ -1177,6 +1183,8 @@
     else if (id === 'f-proj') { f.project = v; showSug(id); }
     else if (id === 'f-desc') f.description = v;
     else if (id === 'f-date') f.date = v;
+    else if (id === 'f-every') f.every = v;
+    else if (id === 'f-until') f.until = v;
   }
   async function saveForm() {
     var f = S.form; if (!f) return;
@@ -1200,6 +1208,10 @@
     if (f.artSuggested && KCReports.articleFor({counterparty:f.counterparty,amount:signed},reportSettings,S.meta.articles)?.name===f.article) {
       if (!confirm('Применить закреплённую статью «'+f.article+'»?')) return;
       f.artSuggested=false;
+    }
+    if(f.calendar&&f.recurring){
+      if(!cashArticles().includes(f.article)){f.errors=['Выберите расходную статью. Зарплата планируется в ведомости.'];return renderErrs();}
+      return saveCashRule({article:f.article,amount:f.amount,date:f.date,every:f.every||'1',until:f.until,party:f.counterparty,contactId:f.contactId||operationContact(f.counterparty)?.id},f);
     }
     var pj = f.project.trim(), canon = pj ? KC.findProjectName(S.records, S.meta.projects, pj) : null, canonNote = canon && canon !== pj ? canon : '';
     if (canonNote) pj = canonNote;
@@ -5504,6 +5516,14 @@
     if (a.indexOf('tk-') === 0) { e.preventDefault(); return tkAction(a, t); }
     if (a.indexOf('dimp-') === 0) { e.preventDefault(); return dimpAction(a); }
     if (a.indexOf('art-') === 0) { e.preventDefault(); if (a === 'art-open') return openArtSheet(t.getAttribute('data-id')); return artAction(a, t); }
+    if (a === 'calendar-mode'&&S.form?.calendar){
+      const f=S.form,repeat=t.dataset.v==='repeat';
+      if(repeat&&(f.type!=='expense'||f.project.trim()||f.description.trim())){
+        f.errors=['Постоянные платежи доступны для расходов без проекта и описания.'];return renderErrs();
+      }
+      f.recurring=repeat;if(repeat)f.planned=true;
+      f.errors=[];return renderForm();
+    }
     if (a === 'closeform') return closeForm();
     if (a === 'saveform') return saveForm();
     if (a === 'ftype') { var f = S.form; f.type = t.getAttribute('data-v'); f.errors = []; var cur = f.article ? KC.findArticle(S.meta.articles, f.article) : null; if (f.type !== 'income') f.salesAdvance=false; if (f.type === 'transfer' || f.artSuggested || (cur && (cur.kind === 'expense') !== (f.type === 'expense'))) { f.article = ''; f.artSuggested = false; } renderForm(); return; }
@@ -5754,7 +5774,7 @@
   function onChange(e) {
     if(e.target.dataset.cashField&&cash?.edit){cash.edit[e.target.dataset.cashField]=e.target.value;return;}
     if(e.target.dataset.cashFilter&&cash){cash[e.target.dataset.cashFilter]=e.target.value;return render();}
-    if(e.target.id==='f-material')return onFormInput(e);
+    if(['f-material','f-every','f-until'].includes(e.target.id))return onFormInput(e);
     if(e.target.id==='cost-file'){const file=e.target.files[0];if(file)uploadCost(file);return;}
     if(e.target.matches('select[data-cost],select[data-line],input[type=checkbox][data-cost]'))return editCost(e.target);
     if(e.target.id==='sales-year'||e.target.id==='sales-month'){
