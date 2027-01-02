@@ -82,6 +82,26 @@ const KCPayments=(()=>{
     if(month(date)===m||at()<today)m=KC.shiftMonth(m,1);
     return at();
   }
+  // The key describes the source occurrence, independent of its revised date.
+  function adjustment(settings,parts,date,total){
+    const ref='cashChange:'+JSON.stringify(parts),base=settings[ref]??null;
+    let change;
+    try{change=JSON.parse(base);}catch{}
+    const amount=Number.isSafeInteger(change?.amount)&&change.amount>0?change.amount:total;
+    return {ref,base,date:KC.validDate(change?.date)?change.date:date,total:amount};
+  }
+  function periods(settings,first,last){
+    for(const k of Object.keys(settings)){
+      if(!k.startsWith('cashChange:')||!settings[k])continue;
+      try{
+        const [type,,m]=JSON.parse(k.slice(11));
+        if(!['salary','rule'].includes(type)||!KC.validDate(m+'-01'))continue;
+        if(m<first)first=m;
+        if(m>last)last=m;
+      }catch{}
+    }
+    return {first,last};
+  }
   function calculate({today,selected,records,projects,leads,docs,settings,salaries,days=30,year=String(+today.slice(0,4)-1)}){
     const startMonth=month(today),until=KC.addDays(today,days-1),last=end(selected),from=selected+'-01';
     const upper=last>until?last:until;
@@ -90,9 +110,10 @@ const KCPayments=(()=>{
     const actual=fact.filter(r=>!KC.isOffReport(r)),events=[],warnings=[],stages=[];
     const review=history(actual,projects,leads,today,year);
     const rates=readRates(settings.cashRates)||defaults;
-    const push=(date,amount,label,kind,source,project='',id='')=>{
+    const span=periods(settings,startMonth,month(upper));
+    const push=(date,amount,label,kind,source,project='',id='',plan=null)=>{
       if(!amount||!Number.isSafeInteger(amount)||!KC.validDate(date)||date>upper)return;
-      events.push({date,amount,label,kind,source,project,id,fact:source==='Факт'});
+      events.push({date,amount,label,kind,source,project,id,fact:source==='Факт',plan});
     };
     const pool=actual.map(r=>({...r,left:Math.abs(r.amount)}));
     function use(list,test,need){
@@ -104,14 +125,15 @@ const KCPayments=(()=>{
     const manual=[];
     for(const r of actual)if(r.date>=from)push(r.date,r.amount,r.article||'Без статьи',group(r),'Факт',r.project,r.id);
     for(const r of valid.filter(r=>!KC.isOffReport(r)&&(r.planned||r.date>today)).sort((a,b)=>a.date.localeCompare(b.date))){
-      const match=x=>Math.sign(x.amount)===Math.sign(r.amount)&&KC.isSalesAdvance(x)===KC.isSalesAdvance(r)&&month(x.date)===month(r.date)&&key(x.project)===key(r.project)&&key(x.counterparty)===key(r.counterparty)&&key(x.article)===key(r.article)&&
-        (r.counterparty||r.project||r.date===x.date)&&
-        (x.amount===r.amount||r.article&&r.counterparty&&r.date===x.date);
-      const left=r.planned&&(r.article||r.counterparty||r.project)?use(pool,match,Math.abs(r.amount)):Math.abs(r.amount);
+      const plan=adjustment(settings,['op',r.id],r.date,Math.abs(r.amount));
+      const match=x=>Math.sign(x.amount)===Math.sign(r.amount)&&KC.isSalesAdvance(x)===KC.isSalesAdvance(r)&&month(x.date)===month(plan.date)&&key(x.project)===key(r.project)&&key(x.counterparty)===key(r.counterparty)&&key(x.article)===key(r.article)&&
+        (r.counterparty||r.project||plan.date===x.date)&&
+        (x.amount===Math.sign(r.amount)*plan.total||r.article&&r.counterparty&&plan.date===x.date);
+      const left=r.planned&&(r.article||r.counterparty||r.project)?use(pool,match,plan.total):plan.total;
       if(!left)continue;
       const amount=left*Math.sign(r.amount);
-      manual.push({...r,amount,left});
-      push(r.date,amount,r.article||'Плановая операция',group(r),left<Math.abs(r.amount)?'Остаток плана':'Операция',r.project,r.id);
+      manual.push({...r,date:plan.date,amount,left});
+      push(plan.date,amount,r.article||'Плановая операция',group(r),left<plan.total?'Остаток плана':'Операция',r.project,r.id,plan);
     }
     const coverage=[...actual,...manual].map(r=>({...r,left:Math.abs(r.amount)}));
     for(const [field,raw] of Object.entries(settings)){
@@ -119,20 +141,24 @@ const KCPayments=(()=>{
       const rule=JSON.parse(raw);
       if(!KC.validDate(rule.date)||!Number.isSafeInteger(rule.amount)||rule.amount<=0)continue;
       const first=month(rule.date);
-      for(let m=first>startMonth?first:startMonth;m<=month(upper);m=KC.shiftMonth(m,1)){
+      for(let m=first>span.first?first:span.first;m<=span.last;m=KC.shiftMonth(m,1)){
         const months=(+m.slice(0,4)- +first.slice(0,4))*12+Number(m.slice(5))-Number(first.slice(5));
         if(rule.every?months%rule.every:months)continue;
         const date=m+'-'+(rule.date.slice(-2)>end(m).slice(-2)?end(m).slice(-2):rule.date.slice(-2));
         if(rule.until&&date>rule.until)break;
-        const need=use(coverage,r=>!r.project&&r.amount<0&&month(r.date)===m&&key(r.article)===key(rule.article)&&(!rule.party||(rule.contactId&&r.contactId?rule.contactId===r.contactId:key(r.counterparty)===key(rule.party))),rule.amount);
-        push(date,-need,rule.article+(rule.party?' · '+rule.party:''),'fixed','График');
+        const plan=adjustment(settings,['rule',field,m],date,rule.amount);
+        if(m<startMonth&&!plan.base)continue;
+        const need=use(coverage,r=>!r.project&&r.amount<0&&month(r.date)===month(plan.date)&&key(r.article)===key(rule.article)&&(!rule.party||(rule.contactId&&r.contactId?rule.contactId===r.contactId:key(r.counterparty)===key(rule.party))),plan.total);
+        push(plan.date,-need,rule.article+(rule.party?' · '+rule.party:''),'fixed','График','','',plan);
       }
     }
     for(const s of salaries){
-      if(!s.date||month(s.date)<startMonth||s.date>upper)continue;
-      const need=use(manual,r=>r.amount<0&&group(r)==='salary'&&month(r.date)===month(s.date)&&key(r.counterparty)===key(s.name),s.amount);
+      if(!s.date)continue;
+      const plan=s.plan||adjustment(settings,['salary',s.name,month(s.date),s.label],s.date,s.amount);
+      if(month(s.date)<startMonth&&!plan.base||plan.date>upper)continue;
+      const need=use(manual,r=>r.amount<0&&group(r)==='salary'&&month(r.date)===month(plan.date)&&key(r.counterparty)===key(s.name),s.plan?s.amount:plan.total);
       if(s.date.length===7){if(need&&(s.date===selected||s.date===startMonth))warnings.push(s.name+' · зарплата без даты '+need/100+' ₽. Укажите день в ведомости.');continue;}
-      push(s.date,-need,s.name+' · '+s.label,'salary','Ведомость');
+      push(plan.date,-need,s.name+' · '+s.label,'salary','Ведомость','','',plan);
     }
     for(const {name,card,start,pre,p} of candidates(actual,projects,leads,today)){
       const doc=docs.get(name);
@@ -150,8 +176,12 @@ const KCPayments=(()=>{
       const pending=projectRows.filter(r=>r.amount>0&&!KC.isSalesAdvance(r)).filter(r=>r.planned||r.date>today).reduce((a,r)=>a+r.amount,0);
       const unpaid=Math.max(0,p.total-p.paid-pending);
       const deposit=p.start?0:Math.min(unpaid,Math.max(0,Math.round(p.total*.7)-p.paid-pending));
-      push(pre||start,deposit,'Предоплата','income','Договор',name);
-      push(shipped||due||install,unpaid-deposit,'Остаток к отгрузке','income','Договор',name);
+      const projectRef=card.id||name;
+      const prePlan=adjustment(settings,['income',projectRef,'deposit'],pre||start,deposit);
+      const advance=deposit?prePlan.total:0;
+      push(prePlan.date,advance,'Предоплата','income','Договор',name,'',prePlan);
+      const finalPlan=adjustment(settings,['income',projectRef,'final'],shipped||due||install,Math.max(0,unpaid-advance));
+      if(unpaid)push(finalPlan.date,finalPlan.total,'Остаток к отгрузке','income','Договор',name,'',finalPlan);
       if(!doc||doc.failed){warnings.push(name+' · плановый расчёт не загружен, прямые расходы не учтены');continue;}
       const plan=doc.plan,budget=[];
       const type=KCCostPlan.productType(plan,name);
@@ -167,12 +197,19 @@ const KCPayments=(()=>{
         if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
         if(split.excess)warnings.push(name+' · проектирование и производство превышают 50% договора. Материалы не рассчитаны.');
         for(const kind of ['design','materials','production']){
-          if(split[kind])budget.push({amount:split[kind],kind,label:labels[kind],source:'Норматив'});
+          budget.push({amount:split[kind]||0,kind,label:labels[kind],source:'Норматив'});
         }
         if(split.unassigned)budget.push({amount:split.unassigned,kind:'other',label:'Нераспределённые прямые расходы',source:'Резерв на дату закупки',date:dates.materials});
       }
-      if(split.install&&!budget.some(b=>b.kind==='install')){
+      if(!budget.some(b=>b.kind==='install')){
         budget.push({amount:split.install,kind:'install',label:labels.install,source:'Норматив'});
+      }
+      const counts=new Map();
+      for(const b of budget)counts.set(b.kind,(counts.get(b.kind)||0)+1);
+      for(const b of budget){
+        const part=counts.get(b.kind)===1&&['design','install','production'].includes(b.kind)?b.kind:b.key||b.kind;
+        b.plan=adjustment(settings,['cost',projectRef,b.kind,part],b.date||dates[b.kind]||dates.production,b.amount);
+        b.amount=b.plan.total;
       }
       const spent=projectRows.filter(r=>r.amount<0);
       function costKind(r){
@@ -192,7 +229,7 @@ const KCPayments=(()=>{
       }
       for(const b of budget.filter(b=>b.left)){
         if(b.date)b.left=use(spent,r=>['materials','design'].includes(costKind(r)),b.left);
-        push(b.date||dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
+        push(b.plan.date,-b.left,b.label,b.kind,b.source,name,'',b.plan);
       }
     }
     events.sort((a,b)=>a.date.localeCompare(b.date)||b.amount-a.amount);
@@ -224,5 +261,5 @@ const KCPayments=(()=>{
     }
     return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
   }
-  return {recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
+  return {adjustment,periods,recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
 })();

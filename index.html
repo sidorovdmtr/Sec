@@ -2218,6 +2218,26 @@ const KCPayments=(()=>{
     if(month(date)===m||at()<today)m=KC.shiftMonth(m,1);
     return at();
   }
+  // The key describes the source occurrence, independent of its revised date.
+  function adjustment(settings,parts,date,total){
+    const ref='cashChange:'+JSON.stringify(parts),base=settings[ref]??null;
+    let change;
+    try{change=JSON.parse(base);}catch{}
+    const amount=Number.isSafeInteger(change?.amount)&&change.amount>0?change.amount:total;
+    return {ref,base,date:KC.validDate(change?.date)?change.date:date,total:amount};
+  }
+  function periods(settings,first,last){
+    for(const k of Object.keys(settings)){
+      if(!k.startsWith('cashChange:')||!settings[k])continue;
+      try{
+        const [type,,m]=JSON.parse(k.slice(11));
+        if(!['salary','rule'].includes(type)||!KC.validDate(m+'-01'))continue;
+        if(m<first)first=m;
+        if(m>last)last=m;
+      }catch{}
+    }
+    return {first,last};
+  }
   function calculate({today,selected,records,projects,leads,docs,settings,salaries,days=30,year=String(+today.slice(0,4)-1)}){
     const startMonth=month(today),until=KC.addDays(today,days-1),last=end(selected),from=selected+'-01';
     const upper=last>until?last:until;
@@ -2226,9 +2246,10 @@ const KCPayments=(()=>{
     const actual=fact.filter(r=>!KC.isOffReport(r)),events=[],warnings=[],stages=[];
     const review=history(actual,projects,leads,today,year);
     const rates=readRates(settings.cashRates)||defaults;
-    const push=(date,amount,label,kind,source,project='',id='')=>{
+    const span=periods(settings,startMonth,month(upper));
+    const push=(date,amount,label,kind,source,project='',id='',plan=null)=>{
       if(!amount||!Number.isSafeInteger(amount)||!KC.validDate(date)||date>upper)return;
-      events.push({date,amount,label,kind,source,project,id,fact:source==='Факт'});
+      events.push({date,amount,label,kind,source,project,id,fact:source==='Факт',plan});
     };
     const pool=actual.map(r=>({...r,left:Math.abs(r.amount)}));
     function use(list,test,need){
@@ -2240,14 +2261,15 @@ const KCPayments=(()=>{
     const manual=[];
     for(const r of actual)if(r.date>=from)push(r.date,r.amount,r.article||'Без статьи',group(r),'Факт',r.project,r.id);
     for(const r of valid.filter(r=>!KC.isOffReport(r)&&(r.planned||r.date>today)).sort((a,b)=>a.date.localeCompare(b.date))){
-      const match=x=>Math.sign(x.amount)===Math.sign(r.amount)&&KC.isSalesAdvance(x)===KC.isSalesAdvance(r)&&month(x.date)===month(r.date)&&key(x.project)===key(r.project)&&key(x.counterparty)===key(r.counterparty)&&key(x.article)===key(r.article)&&
-        (r.counterparty||r.project||r.date===x.date)&&
-        (x.amount===r.amount||r.article&&r.counterparty&&r.date===x.date);
-      const left=r.planned&&(r.article||r.counterparty||r.project)?use(pool,match,Math.abs(r.amount)):Math.abs(r.amount);
+      const plan=adjustment(settings,['op',r.id],r.date,Math.abs(r.amount));
+      const match=x=>Math.sign(x.amount)===Math.sign(r.amount)&&KC.isSalesAdvance(x)===KC.isSalesAdvance(r)&&month(x.date)===month(plan.date)&&key(x.project)===key(r.project)&&key(x.counterparty)===key(r.counterparty)&&key(x.article)===key(r.article)&&
+        (r.counterparty||r.project||plan.date===x.date)&&
+        (x.amount===Math.sign(r.amount)*plan.total||r.article&&r.counterparty&&plan.date===x.date);
+      const left=r.planned&&(r.article||r.counterparty||r.project)?use(pool,match,plan.total):plan.total;
       if(!left)continue;
       const amount=left*Math.sign(r.amount);
-      manual.push({...r,amount,left});
-      push(r.date,amount,r.article||'Плановая операция',group(r),left<Math.abs(r.amount)?'Остаток плана':'Операция',r.project,r.id);
+      manual.push({...r,date:plan.date,amount,left});
+      push(plan.date,amount,r.article||'Плановая операция',group(r),left<plan.total?'Остаток плана':'Операция',r.project,r.id,plan);
     }
     const coverage=[...actual,...manual].map(r=>({...r,left:Math.abs(r.amount)}));
     for(const [field,raw] of Object.entries(settings)){
@@ -2255,20 +2277,24 @@ const KCPayments=(()=>{
       const rule=JSON.parse(raw);
       if(!KC.validDate(rule.date)||!Number.isSafeInteger(rule.amount)||rule.amount<=0)continue;
       const first=month(rule.date);
-      for(let m=first>startMonth?first:startMonth;m<=month(upper);m=KC.shiftMonth(m,1)){
+      for(let m=first>span.first?first:span.first;m<=span.last;m=KC.shiftMonth(m,1)){
         const months=(+m.slice(0,4)- +first.slice(0,4))*12+Number(m.slice(5))-Number(first.slice(5));
         if(rule.every?months%rule.every:months)continue;
         const date=m+'-'+(rule.date.slice(-2)>end(m).slice(-2)?end(m).slice(-2):rule.date.slice(-2));
         if(rule.until&&date>rule.until)break;
-        const need=use(coverage,r=>!r.project&&r.amount<0&&month(r.date)===m&&key(r.article)===key(rule.article)&&(!rule.party||(rule.contactId&&r.contactId?rule.contactId===r.contactId:key(r.counterparty)===key(rule.party))),rule.amount);
-        push(date,-need,rule.article+(rule.party?' · '+rule.party:''),'fixed','График');
+        const plan=adjustment(settings,['rule',field,m],date,rule.amount);
+        if(m<startMonth&&!plan.base)continue;
+        const need=use(coverage,r=>!r.project&&r.amount<0&&month(r.date)===month(plan.date)&&key(r.article)===key(rule.article)&&(!rule.party||(rule.contactId&&r.contactId?rule.contactId===r.contactId:key(r.counterparty)===key(rule.party))),plan.total);
+        push(plan.date,-need,rule.article+(rule.party?' · '+rule.party:''),'fixed','График','','',plan);
       }
     }
     for(const s of salaries){
-      if(!s.date||month(s.date)<startMonth||s.date>upper)continue;
-      const need=use(manual,r=>r.amount<0&&group(r)==='salary'&&month(r.date)===month(s.date)&&key(r.counterparty)===key(s.name),s.amount);
+      if(!s.date)continue;
+      const plan=s.plan||adjustment(settings,['salary',s.name,month(s.date),s.label],s.date,s.amount);
+      if(month(s.date)<startMonth&&!plan.base||plan.date>upper)continue;
+      const need=use(manual,r=>r.amount<0&&group(r)==='salary'&&month(r.date)===month(plan.date)&&key(r.counterparty)===key(s.name),s.plan?s.amount:plan.total);
       if(s.date.length===7){if(need&&(s.date===selected||s.date===startMonth))warnings.push(s.name+' · зарплата без даты '+need/100+' ₽. Укажите день в ведомости.');continue;}
-      push(s.date,-need,s.name+' · '+s.label,'salary','Ведомость');
+      push(plan.date,-need,s.name+' · '+s.label,'salary','Ведомость','','',plan);
     }
     for(const {name,card,start,pre,p} of candidates(actual,projects,leads,today)){
       const doc=docs.get(name);
@@ -2286,8 +2312,12 @@ const KCPayments=(()=>{
       const pending=projectRows.filter(r=>r.amount>0&&!KC.isSalesAdvance(r)).filter(r=>r.planned||r.date>today).reduce((a,r)=>a+r.amount,0);
       const unpaid=Math.max(0,p.total-p.paid-pending);
       const deposit=p.start?0:Math.min(unpaid,Math.max(0,Math.round(p.total*.7)-p.paid-pending));
-      push(pre||start,deposit,'Предоплата','income','Договор',name);
-      push(shipped||due||install,unpaid-deposit,'Остаток к отгрузке','income','Договор',name);
+      const projectRef=card.id||name;
+      const prePlan=adjustment(settings,['income',projectRef,'deposit'],pre||start,deposit);
+      const advance=deposit?prePlan.total:0;
+      push(prePlan.date,advance,'Предоплата','income','Договор',name,'',prePlan);
+      const finalPlan=adjustment(settings,['income',projectRef,'final'],shipped||due||install,Math.max(0,unpaid-advance));
+      if(unpaid)push(finalPlan.date,finalPlan.total,'Остаток к отгрузке','income','Договор',name,'',finalPlan);
       if(!doc||doc.failed){warnings.push(name+' · плановый расчёт не загружен, прямые расходы не учтены');continue;}
       const plan=doc.plan,budget=[];
       const type=KCCostPlan.productType(plan,name);
@@ -2303,12 +2333,19 @@ const KCPayments=(()=>{
         if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
         if(split.excess)warnings.push(name+' · проектирование и производство превышают 50% договора. Материалы не рассчитаны.');
         for(const kind of ['design','materials','production']){
-          if(split[kind])budget.push({amount:split[kind],kind,label:labels[kind],source:'Норматив'});
+          budget.push({amount:split[kind]||0,kind,label:labels[kind],source:'Норматив'});
         }
         if(split.unassigned)budget.push({amount:split.unassigned,kind:'other',label:'Нераспределённые прямые расходы',source:'Резерв на дату закупки',date:dates.materials});
       }
-      if(split.install&&!budget.some(b=>b.kind==='install')){
+      if(!budget.some(b=>b.kind==='install')){
         budget.push({amount:split.install,kind:'install',label:labels.install,source:'Норматив'});
+      }
+      const counts=new Map();
+      for(const b of budget)counts.set(b.kind,(counts.get(b.kind)||0)+1);
+      for(const b of budget){
+        const part=counts.get(b.kind)===1&&['design','install','production'].includes(b.kind)?b.kind:b.key||b.kind;
+        b.plan=adjustment(settings,['cost',projectRef,b.kind,part],b.date||dates[b.kind]||dates.production,b.amount);
+        b.amount=b.plan.total;
       }
       const spent=projectRows.filter(r=>r.amount<0);
       function costKind(r){
@@ -2328,7 +2365,7 @@ const KCPayments=(()=>{
       }
       for(const b of budget.filter(b=>b.left)){
         if(b.date)b.left=use(spent,r=>['materials','design'].includes(costKind(r)),b.left);
-        push(b.date||dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
+        push(b.plan.date,-b.left,b.label,b.kind,b.source,name,'',b.plan);
       }
     }
     events.sort((a,b)=>a.date.localeCompare(b.date)||b.amount-a.amount);
@@ -2360,7 +2397,7 @@ const KCPayments=(()=>{
     }
     return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
   }
-  return {recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
+  return {adjustment,periods,recentExpenses,nextPayment,calculate,candidates,labels,end,defaults,readRates,splitBudget};
 })();
 
 // План в копейках. Прогноз не создаёт операции и не изменяет закупочную смету.
@@ -6787,15 +6824,17 @@ const Management = (function(){
   }
   function paymentSalary(settings,month){
     const rows=[],today=KC.today(),first=today.slice(0,7);
-    for(let y=+first.slice(0,4);y<=+month.slice(0,4);y++){
+    const span=KCPayments.periods(settings,first,month);
+    for(let y=+span.first.slice(0,4);y<=+span.last.slice(0,4);y++){
       const data=payrollData(settings,String(y),'','',today);
       const paid=new Map();
       for(const entry of data.entries)paid.set(entry.name+'|'+entry.m,Math.max(0,entry.fact-(entry.opening||0)));
       const planned=data.events.filter(e=>e[3]>0).sort((a,b)=>a[2]==='Аванс'&&b[2]!=='Аванс'?-1:b[2]==='Аванс'&&a[2]!=='Аванс'?1:0);
       for(const [date,name,label,rub] of planned){
-        const id=name+'|'+date.slice(0,7),amount=Math.round(rub*100),used=Math.min(amount,paid.get(id)||0);
+        const plan=KCPayments.adjustment(settings,['salary',name,date.slice(0,7),label],date,Math.round(rub*100));
+        const id=name+'|'+date.slice(0,7),amount=plan.total,used=Math.min(amount,paid.get(id)||0);
         paid.set(id,(paid.get(id)||0)-used);
-        if(amount>used)rows.push({date,name,label,amount:amount-used});
+        if(amount>used)rows.push({date,name,label,amount:amount-used,plan});
       }
     }
     return rows;
@@ -6851,15 +6890,15 @@ const Management = (function(){
       }).join('')+
       '</section>';
   }
-  async function cashStore(id,after,form=null){
+  async function cashStore(id,after,form=null,original){
     if(cash.saving||report.busy)return;
     const state=cash;
-    const before=id==='cashRates'?state.ratesBase:id==='cashReserve'?state.reserveBase:form?null:state.edit.base??null;
+    const before=original!==undefined?original:id==='cashRates'?state.ratesBase:id==='cashReserve'?state.reserveBase:form?null:state.edit.base??null;
     if(before===after){state.edit=null;return render();}
     state.saving=true;report.busy=true;render();
     try{
       await saveReportPackage({id:KC.uid(),scope:reportDraftKey(),label:'Платёжный календарь',rows:[],config:[{section:'management',id,before,after}]});
-      if(form){if(form===S.form)closeForm();}else state.edit=null;
+      if(form){if(form===S.form)closeForm();}else if(original===undefined)state.edit=null;
       toast(form?'Постоянный платёж сохранён':'Сохранено в журнале');
     }catch(e){state.error=e.message;if(form&&S.form===form){form.errors=[e.message];renderErrs();}}
     finally{state.saving=false;report.busy=false;render();}
@@ -6882,6 +6921,7 @@ const Management = (function(){
     if(!canUseReports()||!cash||cash.scope!==agentScope()||cash.saving)return;
     const v=b.dataset.v;
     cash.error='';
+    if(a==='adjust')return adjustPayment(cash.adjustments.get(v));
     if(a==='refresh'){cash.loaded=false;cash.docs.clear();}
     if(a==='tab')cash.tab=v;
     if(a==='shift'){const m=v?KC.shiftMonth(cash.month,+v):KC.today().slice(0,7);if(m>='2000-01'&&m<=KC.shiftMonth(KC.today().slice(0,7),36))cash.month=m;cash.day='';}
@@ -6941,11 +6981,65 @@ const Management = (function(){
     }
     render();
   }
+  function adjustPayment(e){
+    if(!e?.plan||e.fact||document.querySelector('#cash-adjust'))return;
+    const {plan}=e,state=cash,remaining=Math.abs(e.amount);
+    const dialog=document.createElement('dialog');
+    dialog.id='cash-adjust';
+    dialog.className='contact-picker-dialog';
+    dialog.setAttribute('aria-label','Изменить плановый платёж');
+    dialog.innerHTML='<form class="cash-box" method="dialog"><b>'+esc([e.project,e.label].filter(Boolean).join(' · '))+'</b>'+
+      '<small>Изменения действуют только для этого платежа в календаре. Фактические оплаты учитываются отдельно.</small>'+
+      '<label>Дата<input class="input" type="date" name="date" required value="'+e.date+'"></label>'+
+      '<label>Осталось '+(e.amount>0?'получить':'оплатить')+', ₽<input class="input" inputmode="decimal" name="amount" required value="'+String(remaining/100).replace('.',',')+'"></label>'+
+      '<div class="neg" role="alert"></div><button class="btn main">Сохранить</button>'+
+      (plan.base?'<button type="button" class="btn" name="restore">Вернуть автоматический расчёт</button>':'')+
+      '<button class="btn" type="button" name="cancel">Отмена</button></form>';
+    document.body.appendChild(dialog);
+    const form=dialog.querySelector('form');
+    dialog.onclose=()=>dialog.remove();
+    form.elements.cancel.onclick=()=>dialog.close();
+    const save=async after=>{
+      if(cash!==state||S.view!=='payments'||state.scope!==agentScope()||!canUseReports())return dialog.close();
+      if(cash.saving||report.busy)return;
+      form.querySelectorAll('button').forEach(b=>b.disabled=true);
+      state.error='';
+      await cashStore(plan.ref,after,null,plan.base);
+      if(state.error){
+        form.querySelector('[role=alert]').textContent=state.error;
+        form.querySelectorAll('button').forEach(b=>b.disabled=false);
+        return;
+      }
+      dialog.close();
+      if(after&&cash===state){
+        const date=JSON.parse(after).date;
+        if(date){state.month=date.slice(0,7);if(state.day)state.day=date;render();}
+      }
+    };
+    if(form.elements.restore)form.elements.restore.onclick=()=>save(null);
+    form.onsubmit=event=>{
+      event.preventDefault();
+      const value=KC.parseMoney(form.elements.amount.value),date=form.elements.date.value;
+      const total=plan.total-remaining+value;
+      if(!KC.validDate(date)||!Number.isSafeInteger(total)||!(value>0)){
+        form.querySelector('[role=alert]').textContent='Проверьте дату и сумму больше нуля.';return;
+      }
+      const change=plan.base?JSON.parse(plan.base):{};
+      if(value!==remaining)change.amount=total;
+      if(date!==e.date)change.date=date;
+      if(value===remaining&&date===e.date)return dialog.close();
+      save(JSON.stringify(change));
+    };
+    dialog.showModal();
+  }
   function cashLine(e){
     const label=e.project?[e.project,e.label]:[e.label,''];
     const action=e.id?'data-act="edit" data-id="'+esc(e.id)+'"':e.project?'data-act="openproject" data-p="'+esc(e.project)+'"':'';
     const tag=action?'button':'div';
-    return '<'+tag+' class="cash-item" '+action+'><div><b><i class="cash-dot c-'+e.kind+'"></i>'+esc(label[0])+'</b><small>'+esc([label[1],e.source,ruDateFull(e.date)].filter(Boolean).join(' · '))+'</small></div><b class="'+(e.amount>0?'pos':'neg')+'">'+money(e.amount,{sign:true})+'</b></'+tag+'>';
+    const line='<'+tag+' class="cash-item" '+action+'><div><b><i class="cash-dot c-'+e.kind+'"></i>'+esc(label[0])+'</b><small>'+esc([label[1],e.source,e.plan?.base?'Вручную':'',ruDateFull(e.date)].filter(Boolean).join(' · '))+'</small></div><b class="'+(e.amount>0?'pos':'neg')+'">'+money(e.amount,{sign:true})+'</b></'+tag+'>';
+    if(!e.plan)return line;
+    cash.adjustments.set(e.plan.ref,e);
+    return '<div class="row gap8"><div style="flex:1;min-width:0">'+line+'</div><button class="iconbtn" type="button" data-act="cash-adjust" data-v="'+esc(e.plan.ref)+'" aria-label="Изменить план · '+esc(e.label)+'">'+svg('pencil',18)+'</button></div>';
   }
   function viewPayments(){
     if(!canUseReports())return '';
@@ -6964,6 +7058,7 @@ const Management = (function(){
     const d=KCPayments.calculate({today,selected:m,records:S.records,projects:S.meta.projects,leads:S.meta.leads,docs:c.docs,settings:p,days:c.days,year:c.year,salaries:paymentSalary(p,m>horizon?m:horizon)});
     if(d.warnings.length&&c.tab!=='norms')h+='<details class="glass cash-note"><summary>Уточнить прогноз · '+d.warnings.length+'</summary>'+d.warnings.map(x=>'<p>'+esc(x)+'</p>').join('')+'</details>';
     if(c.tab==='norms'){c.ratesBase=p.cashRates??null;return h+cashNorms(d.stats)+'</div>';}
+    c.adjustments=new Map();
     h+=cashChart(d,c.days);
     const shown=d.events.filter(e=>(!c.filter||(c.filter==='fact')===e.fact)&&(!c.kind||e.kind===c.kind));
     const sum=(sign,fact)=>shown.reduce((a,e)=>a+(e.fact===fact&&Math.sign(e.amount)===sign?Math.abs(e.amount):0),0);
@@ -6996,11 +7091,12 @@ const Management = (function(){
   function managedOps(){
     const p=reportSettings?.management||{};
     if(renderOps?.rows)return renderOps.rows;
-    const rows=!Object.keys(p).some(k=>!k.startsWith('cashRule:')&&k!=='cashReserve'&&k!=='cashRates')?S.records.filter(r=>r.wallet!=='credit'):Management.calculate(S.records,p,KC.today(),KC.today()).ops;
+    const rows=!Object.keys(p).some(k=>!k.startsWith('cashChange:')&&!k.startsWith('cashRule:')&&k!=='cashReserve'&&k!=='cashRates')?S.records.filter(r=>r.wallet!=='credit'):Management.calculate(S.records,p,KC.today(),KC.today()).ops;
     if(renderOps)renderOps.rows=rows;
     return rows;
   }
   function mgmtTitle(k){
+    if(k.startsWith('cashChange:'))return 'Корректировка платежа';
     if(k==='cashRates'||k==='cashReserve'||k.startsWith('cashRule:'))return 'Платёжный календарь';
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payTitle(k);
     if(k.startsWith('channel:'))return 'Источник · '+k.slice(8);
@@ -7019,6 +7115,7 @@ const Management = (function(){
   }
   function mgmtValue(k,v){
     if(v==null)return '—';
+    if(k.startsWith('cashChange:')){const r=JSON.parse(v);return [r.date,r.amount?money(r.amount):''].filter(Boolean).join(' · ');}
     if(k==='cashRates'){const r=JSON.parse(v);if(r.version===2)return 'Монтаж '+r.install/100+'%, кухня '+money(r.kitchen)+', шкаф '+money(r.wardrobe)+', остальные '+money(r.other);return 'Монтаж '+r.install/100+'%, производство '+r.production/100+'%';}
     if(k==='cashReserve')return 'Резерв '+money(v);
     if(k.startsWith('cashRule:')){const r=JSON.parse(v);return r.article+' · '+money(r.amount)+' · '+r.date;}
