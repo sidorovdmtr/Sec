@@ -163,7 +163,9 @@ const KCCostPlan = (function(){
     }
     if(d.areaText.trim()){area=Number(d.areaText.trim().replace(',','.'));hasArea=true;}
     if(hasArea&&(!Number.isFinite(area)||area<0||area>1000000))errors.push('Проверьте площадь листового материала.');
-    const design=explicit??(d.type==='kitchen'?2500000:d.type==='wardrobe'?1500000:1200000);
+    const manual=!file&&d.designText?.trim()?parse(d.designText):null;
+    if(!file&&d.designText?.trim()&&(!Number.isSafeInteger(manual)||manual<0))errors.push('Проверьте сумму проектирования.');
+    const design=explicit??(Number.isSafeInteger(manual)&&manual>=0?manual:null)??(d.type==='kitchen'?2500000:d.type==='wardrobe'?1500000:1200000);
     if(file&&!names.size)errors.push('Выберите лист со статьями и суммами.');
     if(!file&&contract)sum=Math.round(contract/2);
     const add=file&&explicit===null&&!d.included;

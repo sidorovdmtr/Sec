@@ -161,7 +161,8 @@
       (!readOnly?'<label class="estimate-upload">Загрузить расчёт Excel<input id="cost-file" type="file" accept=".xlsx,.xls"></label>':'')+
       '<details class="cost-compare" open><summary>Сравнение с операциями</summary><div id="cost-facts">'+comparison(d,planNumbers(d),s.facts,!readOnly)+'</div></details>'+
       '<fieldset '+(readOnly?'disabled':'')+'>'+(d.file?costTable(d):'')+
-      '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','По названию проекта'],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽'],['other','Другое изделие · 12 000 ₽']],d.type)+
+      '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','Авто · '+({kitchen:'кухня',wardrobe:'шкаф',other:'другое изделие'})[KCCostPlan.productType(null,pkey())]],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽'],['other','Другое изделие · 12 000 ₽']],d.type)+
+      (!d.file?'<label>Проектирование, ₽<input class="input" data-cost="designText" placeholder="Автоматически" inputmode="decimal" value="'+esc(d.designText||'')+'"><small>Оставьте пустым для расчёта по типу изделия.</small></label>':'')+
       '<label>Листовой материал, м² (справочно)<input class="input" data-cost="areaText" placeholder="По строкам или вручную" inputmode="decimal" value="'+esc(d.areaText)+'"></label></div></fieldset>'+
       (!readOnly?'<div class="row wrap gap8"><button class="btn main" data-act="pc-cost-save" '+(!s.dirty||planNumbers(d).errors.length?'disabled':'')+'>Сохранить расчёт</button>'+
       '<button class="btn" data-act="pc-cost-cancel" '+(s.dirty?'':'hidden')+'>Отменить правки</button>'+
