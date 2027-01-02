@@ -6990,7 +6990,7 @@ const Management = (function(){
     dialog.setAttribute('aria-label','Изменить плановый платёж');
     dialog.innerHTML='<form class="cash-box" method="dialog"><b>'+esc([e.project,e.label].filter(Boolean).join(' · '))+'</b>'+
       '<small>Изменения действуют только для этого платежа в календаре. Фактические оплаты учитываются отдельно.</small>'+
-      '<label>Дата<input class="input" type="date" name="date" required value="'+e.date+'"></label>'+
+      '<label>Дата<input class="input" type="date" name="date" min="2000-01-01" max="'+KCPayments.end(KC.shiftMonth(KC.today().slice(0,7),36))+'" required value="'+e.date+'"></label>'+
       '<label>Осталось '+(e.amount>0?'получить':'оплатить')+', ₽<input class="input" inputmode="decimal" name="amount" required value="'+String(remaining/100).replace('.',',')+'"></label>'+
       '<div class="neg" role="alert"></div><button class="btn main">Сохранить</button>'+
       (plan.base?'<button type="button" class="btn" name="restore">Вернуть автоматический расчёт</button>':'')+

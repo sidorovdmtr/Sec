@@ -95,6 +95,8 @@ assert.equal(amount(adjustedIncome,'income'),40000000);
 assert.equal(adjustedIncome.incoming,100000000);
 const excelInstall=excel.events.find(x=>x.kind==='install');
 assert.equal(amount(calc({selected:'2027-02',docs:new Map([[name,{plan:explicit}]]),settings:change(excelInstall,{amount:1000000})}),'install'),-1000000);
+const zeroRates={cashRates:JSON.stringify({...api.defaults,install:0})};
+assert.equal(amount(calc({selected:'2027-02',settings:{...zeroRates,...change(excelInstall,{amount:1000000})}}),'install'),-1000000);
 const completed={status:'done',doneAt:'2026-07-14',f:{sum:'100000'}};
 const screen=calc({projects:{old:completed},records:[row(-30000,'2026-05-01','Материалы','old'),row(-15000,'2026-07-01','Производство','old')]});
 assert.equal(screen.stats.ratio,.45);assert.equal(screen.stats.groups.materials,3000000);
