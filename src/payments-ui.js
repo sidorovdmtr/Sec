@@ -295,12 +295,19 @@
       '<small class="mu">Один масштаб для прихода и расхода. Другие месяцы не изменятся.</small>'+
       '<div class="row wrap gap8">'+cashBtn('limit','Закрепить',month,true)+(manual?cashBtn('auto-limit','Вернуть авто',month):'')+'</div></div></details>';
   }
+  function cashLegend(){
+    const row=(kind,title)=>'<div class="cash-shades '+kind+'"><small>'+title+'</small>'+
+      [1,2,3,4].map(level=>'<div class="tone-'+level+'"></div>').join('')+'</div>';
+    return '<div class="cash-legend"><div class="cash-shades"><small>Шкала</small><small>×1</small><small>×2</small><small>×3</small><small>×4+</small></div>'+
+      row('in','Приход')+row('out','Расход')+'</div>';
+  }
   function cashBar(kind,value,limit){
-    const ratio=limit?value/limit:0;
-    const factor=ratio>1?ratio<1.005?'×1+':'×'+ratio.toLocaleString('ru-RU',{maximumFractionDigits:2,useGrouping:false}):'';
-    return '<div aria-hidden="true" class="cash-volume '+kind+'"><div class="cash-track '+kind+'">'+
-      (value?'<div style="width:'+Math.min(100,ratio*100)+'%"></div>':'')+'</div>'+
-      (factor?'<b>'+factor+'</b>':'')+'</div>';
+    let layers='';
+    for(let level=1,left=value;limit>0&&left>0&&level<=4;level++,left-=limit){
+      const width=100*Math.min(left,limit)/limit;
+      layers+='<div class="tone-'+level+'" style="width:'+width+'%"></div>';
+    }
+    return '<div aria-hidden="true" class="cash-track '+kind+'">'+layers+'</div>';
   }
   function viewPayments(){
     if(!canUseReports())return '';
@@ -333,7 +340,7 @@
     if(c.tab==='month'){
       c.limitBase=p['cashScale:'+m]??null;
       const manual=Number.isSafeInteger(c.limitBase)&&c.limitBase>0,limit=manual?c.limitBase:peak;
-      h+='<section class="glass cash-box"><div class="row wrap gap8 cash-scale"><small>Приход</small><small>Расход</small></div>'+cashScale(m,limit,manual)+
+      h+='<section class="glass cash-box">'+cashScale(m,limit,manual)+cashLegend()+
         '<div class="cash-grid">'+'Пн Вт Ср Чт Пт Сб Вс'.split(' ').map(x=>'<small>'+x+'</small>').join('');
       for(const [date,balance] of Object.entries(d.balances)){
         const {income,expense,kinds}=days.get(date)||{income:0,expense:0,kinds:[]};
