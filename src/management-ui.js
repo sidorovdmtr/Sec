@@ -25,7 +25,7 @@
   }
   function mgmtValue(k,v){
     if(v==null)return '—';
-    if(k==='cashRates'){const r=JSON.parse(v);return 'Монтаж '+r.install/100+'%, производство '+r.production/100+'%';}
+    if(k==='cashRates'){const r=JSON.parse(v);if(r.version===2)return 'Монтаж '+r.install/100+'%, кухня '+money(r.kitchen)+', шкаф '+money(r.wardrobe)+', остальные '+money(r.other);return 'Монтаж '+r.install/100+'%, производство '+r.production/100+'%';}
     if(k==='cashReserve')return 'Резерв '+money(v);
     if(k.startsWith('cashRule:')){const r=JSON.parse(v);return r.article+' · '+money(r.amount)+' · '+r.date;}
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payValue(k,v);

@@ -2183,21 +2183,22 @@ const KCPayments=(()=>{
     return {count:sample.size,ratio:total?expenses/total:null,groups,expenses,year,total,
       derived,missing,zero:sample.size-paid.size,articles:[...articles].sort((a,b)=>b[1]-a[1])};
   }
-  // Проценты от договора в сотых долях процента. Округление до копеек.
+  // Монтаж в сотых долях процента, производство в копейках за проект.
+  const defaults=Object.freeze({version:2,install:1000,kitchen:4000000,wardrobe:3000000,other:2500000});
   function readRates(raw){
     try{
-      const rates=JSON.parse(raw);
-      if([rates.install,rates.production].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=5000))return rates;
+      const r=JSON.parse(raw);
+      if(r.version===2&&Number.isInteger(r.install)&&r.install>=0&&r.install<=5000&&
+        [r.kitchen,r.wardrobe,r.other].every(n=>Number.isSafeInteger(n)&&n>=0))return r;
     }catch{}
     return null;
   }
-  function splitBudget(total,design,rates){
+  function splitBudget(total,design,rates,type){
     const limit=Math.round(total/2);
-    const share=n=>Number((BigInt(total)*BigInt(n)+5000n)/10000n);
-    const install=rates?share(rates.install):null;
-    const production=rates?share(rates.production):null;
-    const remaining=limit-(design??0)-(production??0);
-    const ready=rates&&design!=null&&remaining>=0;
+    const install=Number((BigInt(total)*BigInt(rates.install)+5000n)/10000n);
+    const production=type==='kitchen'?rates.kitchen:type==='wardrobe'?rates.wardrobe:rates.other;
+    const remaining=limit-(design??0)-production;
+    const ready=design!=null&&remaining>=0;
     return {limit,install,production,design,materials:ready?remaining:null,unassigned:ready?0:Math.max(0,remaining),excess:Math.max(0,-remaining)};
   }
   function calculate({today,selected,records,projects,leads,docs,settings,salaries,days=30,year=String(+today.slice(0,4)-1)}){
@@ -2207,7 +2208,7 @@ const KCPayments=(()=>{
     const fact=valid.filter(r=>!r.planned&&r.date<=today);
     const actual=fact.filter(r=>!KC.isOffReport(r)),events=[],warnings=[],stages=[];
     const review=history(actual,projects,leads,today,year);
-    const rates=readRates(settings.cashRates);
+    const rates=readRates(settings.cashRates)||defaults;
     const push=(date,amount,label,kind,source,project='',id='')=>{
       if(!amount||!Number.isSafeInteger(amount)||!KC.validDate(date)||date>upper)return;
       events.push({date,amount,label,kind,source,project,id,fact:source==='Факт'});
@@ -2272,9 +2273,10 @@ const KCPayments=(()=>{
       push(shipped||due||install,unpaid-deposit,'Остаток к отгрузке','income','Договор',name);
       if(!doc||doc.failed){warnings.push(name+' · плановый расчёт не загружен, прямые расходы не учтены');continue;}
       const plan=doc.plan,budget=[];
-      const type=plan?.type||(/кухн/i.test(name)?'kitchen':/шкаф/i.test(name)?'wardrobe':'');
-      const c=KCCostPlan.calculate(plan?{...plan,type}:{lines:[],areaText:'',type},p.total,KC.parseMoney);
+      const type=KCCostPlan.productType(plan,name);
+      const c=KCCostPlan.calculate(plan?{...plan,type}:{lines:[],areaText:'',type},0,KC.parseMoney);
       if(c.errors.length){warnings.push(name+' · проверьте плановый расчёт');continue;}
+      const split=splitBudget(p.total,c.design,rates,type);
       if(plan?.file){
         for(const x of c.items){
           const kind=x.key==='design'?'design':Object.hasOwn(KC.materialCategories,x.key)?'materials':group({article:x.article,amount:-1});
@@ -2282,14 +2284,15 @@ const KCPayments=(()=>{
         }
       }else{
         if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
-        const split=splitBudget(p.total,c.design,rates);
-        if(!rates)warnings.push(name+' · монтаж не учтён. Задайте проценты монтажа и производства в «Нормативах».');
-        if(c.design==null)warnings.push(name+' · укажите площадь или тип изделия в плановом расчёте.');
+        if(c.design==null)warnings.push(name+' · проектирование не задано. Укажите сумму в Excel или выберите тип изделия.');
         if(split.excess)warnings.push(name+' · проектирование и производство превышают 50% договора. Материалы не рассчитаны.');
-        for(const kind of ['design','materials','production','install']){
+        for(const kind of ['design','materials','production']){
           if(split[kind])budget.push({amount:split[kind],kind,label:labels[kind],source:'Норматив'});
         }
         if(split.unassigned)budget.push({amount:split.unassigned,kind:'other',label:'Нераспределённые прямые расходы',source:'Резерв на дату закупки',date:dates.materials});
+      }
+      if(split.install&&!budget.some(b=>b.kind==='install')){
+        budget.push({amount:split.install,kind:'install',label:labels.install,source:'Норматив'});
       }
       const spent=projectRows.filter(r=>r.amount<0);
       function costKind(r){
@@ -2308,7 +2311,7 @@ const KCPayments=(()=>{
         b.left=use(spent,r=>costKind(r)===b.kind,b.left);
       }
       for(const b of budget.filter(b=>b.left)){
-        if(b.date)b.left=use(spent,r=>['materials','production','design'].includes(costKind(r)),b.left);
+        if(b.date)b.left=use(spent,r=>['materials','design'].includes(costKind(r)),b.left);
         push(b.date||dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
       }
     }
@@ -2341,7 +2344,7 @@ const KCPayments=(()=>{
     }
     return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
   }
-  return {calculate,candidates,labels,end,readRates,splitBudget};
+  return {calculate,candidates,labels,end,defaults,readRates,splitBudget};
 })();
 
 // План в копейках. Прогноз не создаёт операции и не изменяет закупочную смету.
@@ -2471,6 +2474,9 @@ const KCCostPlan = (function(){
     }
     d.included=false;
   }
+  function productType(d,name){
+    return d?.type||(/кухн|кухон/i.test(name)?'kitchen':/шкаф/i.test(name)?'wardrobe':'other');
+  }
   function calculate(d,contract,parse){
     const errors=[],items=[],file=!!d.file;
     let sum=0,explicit=null,area=0,hasArea=false;
@@ -2506,8 +2512,7 @@ const KCCostPlan = (function(){
     }
     if(d.areaText.trim()){area=Number(d.areaText.trim().replace(',','.'));hasArea=true;}
     if(hasArea&&(!Number.isFinite(area)||area<0||area>1000000))errors.push('Проверьте площадь листового материала.');
-    const byArea=hasArea?Math.round(area*50000):null;
-    const design=explicit??byArea??({kitchen:2500000,wardrobe:1500000}[d.type]??null);
+    const design=explicit??({kitchen:2500000,wardrobe:1500000}[d.type]??null);
     if(file&&!names.size)errors.push('Выберите лист со статьями и суммами.');
     if(!file&&contract)sum=Math.round(contract/2);
     const add=file&&explicit===null&&!d.included;
@@ -2515,9 +2520,9 @@ const KCCostPlan = (function(){
     if(!Number.isSafeInteger(sum))errors.push('Проверьте итоговую сумму.');
     if(!file&&sum&&design>sum)errors.push('Проектирование превышает норматив прямых расходов. Проверьте договор.');
     items.push(...names.values());
-    return {indicators,percent,total:errors.length||(!file&&!contract)?null:sum,items,design,byArea,explicit,area:hasArea?area:null,errors,add};
+    return {indicators,percent,total:errors.length||(!file&&!contract)?null:sum,items,design,explicit,area:hasArea?area:null,errors,add};
   }
-  return {workbook,mapSheet,calculate,compare,metrics,materialGroup,materialLabels};
+  return {productType,workbook,mapSheet,calculate,compare,metrics,materialGroup,materialLabels};
 })();
 
 // Атрибуция по календарным событиям. Бюджет — аналитика, не дополнительное списание.
@@ -4849,7 +4854,7 @@ const Management = (function(){
     finally{s.busy=false;if(S.pcard===p&&p.step==='cost')renderPCard();}
   }
   function planNumbers(d){
-    return KCCostPlan.calculate(d,projectPaymentData(pkey()).total,KC.parseMoney);
+    return KCCostPlan.calculate({...d,type:KCCostPlan.productType(d,pkey())},projectPaymentData(pkey()).total,KC.parseMoney);
   }
   function costFacts(name){
     const records=managedOps().filter(r=>Management.actual(r)&&r.date<=KC.today());
@@ -4894,7 +4899,7 @@ const Management = (function(){
     try{
       const d=await planRepository(name).read()||blankCost();
       if(!button.isConnected||!canUseReports())return;
-      const c=KCCostPlan.calculate(d,projectPaymentData(name).total,KC.parseMoney);
+      const c=KCCostPlan.calculate({...d,type:KCCostPlan.productType(d,name)},projectPaymentData(name).total,KC.parseMoney);
       el.innerHTML='<small>'+esc(d.file?'Excel · '+d.file:'Норматив · 50% договора')+'</small>'+comparison(d,c,costFacts(name),false);
     }catch(e){el.textContent=planError(e);}
     finally{button.disabled=false;}
@@ -4904,12 +4909,10 @@ const Management = (function(){
     const notices=[...c.errors];
     if(!d.file&&!contract.total)notices.push('Для расчёта 50% укажите сумму договора.');
     if(!d.file&&contract.total&&!contract.entered)notices.push('Сумма договора оценена по поступлениям. Проверьте полную цену.');
-    if(c.design===null)notices.push('Для оплаты проектировщика укажите площадь или выберите тип изделия.');
-    if(c.byArea!==null&&c.explicit!==null&&c.byArea!==c.explicit)notices.push('В файле другая сумма проектирования. В итог вошла сумма строки Excel. Проверьте её перед сохранением.');
+    if(c.design===null&&!d.included)notices.push('Укажите проектирование в Excel или выберите кухню либо шкаф.');
     return '<div class="tiny mu">'+(d.file?'По данным Excel':'Норматив · 50% договора')+'</div>'+
       frow('Прямые расходы',fmt(c.total),'',true)+
       (contract.total&&c.total!=null?frow('Доля договора',(c.total/contract.total*100).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%'):'')+
-      (c.area!=null&&Number.isFinite(c.area)?frow(c.area.toLocaleString('ru-RU')+' м² × 500 ₽',fmt(c.byArea)):'')+
       frow('Проектировщик',fmt(c.design))+
       '<div class="small mu">'+(c.explicit!==null?'Учтён в строках Excel.':!d.file?'Входит в 50% прямых расходов.':d.included?'Уже входит в суммы файла.':c.design!=null?'Добавлен к статьям файла один раз.':'Сумма проектирования пока не определена.')+'</div>'+
       notices.slice(0,4).map(n=>'<p class="small warn">'+esc(n)+'</p>').join('')+
@@ -4949,8 +4952,8 @@ const Management = (function(){
       (!readOnly?'<label class="estimate-upload">Загрузить расчёт Excel<input id="cost-file" type="file" accept=".xlsx,.xls"></label>':'')+
       '<details class="cost-compare" open><summary>Сравнение с операциями</summary><div id="cost-facts">'+comparison(d,planNumbers(d),s.facts,!readOnly)+'</div></details>'+
       '<fieldset '+(readOnly?'disabled':'')+'>'+(d.file?costTable(d):'')+
-      '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','Не выбран'],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽']],d.type)+
-      '<label>Листовой материал, м²<input class="input" data-cost="areaText" placeholder="По строкам или вручную" inputmode="decimal" value="'+esc(d.areaText)+'"></label></div></fieldset>'+
+      '<div class="cost-grid">'+costSelect('type','Тип изделия',[['','По названию проекта'],['kitchen','Кухня · 25 000 ₽'],['wardrobe','Шкаф · 15 000 ₽'],['other','Другое изделие']],d.type)+
+      '<label>Листовой материал, м² (справочно)<input class="input" data-cost="areaText" placeholder="По строкам или вручную" inputmode="decimal" value="'+esc(d.areaText)+'"></label></div></fieldset>'+
       (!readOnly?'<div class="row wrap gap8"><button class="btn main" data-act="pc-cost-save" '+(!s.dirty||planNumbers(d).errors.length?'disabled':'')+'>Сохранить расчёт</button>'+
       '<button class="btn" data-act="pc-cost-cancel" '+(s.dirty?'':'hidden')+'>Отменить правки</button>'+
       (d.file?'<button class="btn" data-act="pc-cost-reset">К нормативам</button>':'')+'</div>':'')+'</section>';
@@ -6703,11 +6706,12 @@ const Management = (function(){
       (risk?'<div class="banner warn">Ниже резерва с '+ruDateFull(risk[0])+' · минимум '+money(Math.min(...values))+'</div>':'<small class="pos">Остаток не опускается ниже резерва</small>')+'</section>';
   }
   function cashNorms(s){
-    const rates=KCPayments.readRates(cash.ratesBase);
-    const input=(key,title)=>'<label>'+title+', %<input class="input" inputmode="decimal" id="cash-'+key+'" placeholder="Не задано" value="'+(rates?String(rates[key]/100).replace('.',','):'')+'"></label>';
+    const rates=KCPayments.readRates(cash.ratesBase)||KCPayments.defaults;
+    const input=(key,title)=>'<label>'+title+'<input class="input" inputmode="decimal" id="cash-'+key+'" placeholder="Не задано" value="'+String(rates[key]/100).replace('.',',')+'"></label>';
     const pct=n=>(100*n).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%';
-    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50% + монтаж</b><small>Проектирование входит в долю. Ставка 500 ₽/м², без площади для шкафа 15 000 ₽, кухни 25 000 ₽. Плановый расчёт Excel имеет приоритет.</small>'+
-      '<b>Доли от полной суммы договора</b><div class="cash-select">'+input('install','Монтаж')+input('production','Производство')+'</div>'+
+    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50% + монтаж</b><small>Проектирование входит в долю. Шкаф — 15 000 ₽, кухня — 25 000 ₽. Для остальных изделий укажите проектирование в Excel. Плановый расчёт Excel имеет приоритет. Если в нём нет строки монтажа, используем ставку от договора.</small>'+
+      input('install','Монтаж, % от всего договора')+
+      '<b>Производство за проект</b><div class="cash-select">'+input('kitchen','Кухня, ₽')+input('wardrobe','Шкаф, ₽')+input('other','Остальные, ₽')+'</div>'+
       '<small>Материалы = 50% договора − проектирование − производство. Монтаж оплачивается сверх 50%. Пока сумма не определена, резервируем остаток на дату закупки.</small>'+
       cashBtn('rates','Сохранить нормативы','',true)+
       '<div class="row between">'+cashBtn('year','‹','-1')+'<b>Закрытые · '+s.year+'</b>'+cashBtn('year','›','1')+'</div>'+
@@ -6820,8 +6824,9 @@ const Management = (function(){
         const text=$('#cash-'+id).value.trim();
         return /^\d{1,2}([.,]\d{1,2})?$/.test(text)?KC.parseMoney(text):null;
       };
-      const raw=JSON.stringify({install:percent('install'),production:percent('production')});
-      if(!KCPayments.readRates(raw))return toast('Укажите оба процента. Каждая ставка от 0 до 50%.');
+      const amount=id=>KC.parseMoney($('#cash-'+id).value.trim());
+      const raw=JSON.stringify({version:2,install:percent('install'),kitchen:amount('kitchen'),wardrobe:amount('wardrobe'),other:amount('other')});
+      if(!KCPayments.readRates(raw))return toast('Монтаж от 0 до 50%. Укажите три суммы производства в рублях.');
       return cashStore('cashRates',raw);
     }
     if(a==='reserve'){
@@ -6914,7 +6919,7 @@ const Management = (function(){
   }
   function mgmtValue(k,v){
     if(v==null)return '—';
-    if(k==='cashRates'){const r=JSON.parse(v);return 'Монтаж '+r.install/100+'%, производство '+r.production/100+'%';}
+    if(k==='cashRates'){const r=JSON.parse(v);if(r.version===2)return 'Монтаж '+r.install/100+'%, кухня '+money(r.kitchen)+', шкаф '+money(r.wardrobe)+', остальные '+money(r.other);return 'Монтаж '+r.install/100+'%, производство '+r.production/100+'%';}
     if(k==='cashReserve')return 'Резерв '+money(v);
     if(k.startsWith('cashRule:')){const r=JSON.parse(v);return r.article+' · '+money(r.amount)+' · '+r.date;}
     if(/^(staff|payrow|bonus|schedule):/.test(k))return payValue(k,v);

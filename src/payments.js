@@ -47,21 +47,22 @@ const KCPayments=(()=>{
     return {count:sample.size,ratio:total?expenses/total:null,groups,expenses,year,total,
       derived,missing,zero:sample.size-paid.size,articles:[...articles].sort((a,b)=>b[1]-a[1])};
   }
-  // Проценты от договора в сотых долях процента. Округление до копеек.
+  // Монтаж в сотых долях процента, производство в копейках за проект.
+  const defaults=Object.freeze({version:2,install:1000,kitchen:4000000,wardrobe:3000000,other:2500000});
   function readRates(raw){
     try{
-      const rates=JSON.parse(raw);
-      if([rates.install,rates.production].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=5000))return rates;
+      const r=JSON.parse(raw);
+      if(r.version===2&&Number.isInteger(r.install)&&r.install>=0&&r.install<=5000&&
+        [r.kitchen,r.wardrobe,r.other].every(n=>Number.isSafeInteger(n)&&n>=0))return r;
     }catch{}
     return null;
   }
-  function splitBudget(total,design,rates){
+  function splitBudget(total,design,rates,type){
     const limit=Math.round(total/2);
-    const share=n=>Number((BigInt(total)*BigInt(n)+5000n)/10000n);
-    const install=rates?share(rates.install):null;
-    const production=rates?share(rates.production):null;
-    const remaining=limit-(design??0)-(production??0);
-    const ready=rates&&design!=null&&remaining>=0;
+    const install=Number((BigInt(total)*BigInt(rates.install)+5000n)/10000n);
+    const production=type==='kitchen'?rates.kitchen:type==='wardrobe'?rates.wardrobe:rates.other;
+    const remaining=limit-(design??0)-production;
+    const ready=design!=null&&remaining>=0;
     return {limit,install,production,design,materials:ready?remaining:null,unassigned:ready?0:Math.max(0,remaining),excess:Math.max(0,-remaining)};
   }
   function calculate({today,selected,records,projects,leads,docs,settings,salaries,days=30,year=String(+today.slice(0,4)-1)}){
@@ -71,7 +72,7 @@ const KCPayments=(()=>{
     const fact=valid.filter(r=>!r.planned&&r.date<=today);
     const actual=fact.filter(r=>!KC.isOffReport(r)),events=[],warnings=[],stages=[];
     const review=history(actual,projects,leads,today,year);
-    const rates=readRates(settings.cashRates);
+    const rates=readRates(settings.cashRates)||defaults;
     const push=(date,amount,label,kind,source,project='',id='')=>{
       if(!amount||!Number.isSafeInteger(amount)||!KC.validDate(date)||date>upper)return;
       events.push({date,amount,label,kind,source,project,id,fact:source==='Факт'});
@@ -136,9 +137,10 @@ const KCPayments=(()=>{
       push(shipped||due||install,unpaid-deposit,'Остаток к отгрузке','income','Договор',name);
       if(!doc||doc.failed){warnings.push(name+' · плановый расчёт не загружен, прямые расходы не учтены');continue;}
       const plan=doc.plan,budget=[];
-      const type=plan?.type||(/кухн/i.test(name)?'kitchen':/шкаф/i.test(name)?'wardrobe':'');
-      const c=KCCostPlan.calculate(plan?{...plan,type}:{lines:[],areaText:'',type},p.total,KC.parseMoney);
+      const type=KCCostPlan.productType(plan,name);
+      const c=KCCostPlan.calculate(plan?{...plan,type}:{lines:[],areaText:'',type},0,KC.parseMoney);
       if(c.errors.length){warnings.push(name+' · проверьте плановый расчёт');continue;}
+      const split=splitBudget(p.total,c.design,rates,type);
       if(plan?.file){
         for(const x of c.items){
           const kind=x.key==='design'?'design':Object.hasOwn(KC.materialCategories,x.key)?'materials':group({article:x.article,amount:-1});
@@ -146,14 +148,15 @@ const KCPayments=(()=>{
         }
       }else{
         if(!p.entered)warnings.push(name+' · норматив рассчитан по поступлениям. Проверьте сумму договора.');
-        const split=splitBudget(p.total,c.design,rates);
-        if(!rates)warnings.push(name+' · монтаж не учтён. Задайте проценты монтажа и производства в «Нормативах».');
-        if(c.design==null)warnings.push(name+' · укажите площадь или тип изделия в плановом расчёте.');
+        if(c.design==null)warnings.push(name+' · проектирование не задано. Укажите сумму в Excel или выберите тип изделия.');
         if(split.excess)warnings.push(name+' · проектирование и производство превышают 50% договора. Материалы не рассчитаны.');
-        for(const kind of ['design','materials','production','install']){
+        for(const kind of ['design','materials','production']){
           if(split[kind])budget.push({amount:split[kind],kind,label:labels[kind],source:'Норматив'});
         }
         if(split.unassigned)budget.push({amount:split.unassigned,kind:'other',label:'Нераспределённые прямые расходы',source:'Резерв на дату закупки',date:dates.materials});
+      }
+      if(split.install&&!budget.some(b=>b.kind==='install')){
+        budget.push({amount:split.install,kind:'install',label:labels.install,source:'Норматив'});
       }
       const spent=projectRows.filter(r=>r.amount<0);
       function costKind(r){
@@ -172,7 +175,7 @@ const KCPayments=(()=>{
         b.left=use(spent,r=>costKind(r)===b.kind,b.left);
       }
       for(const b of budget.filter(b=>b.left)){
-        if(b.date)b.left=use(spent,r=>['materials','production','design'].includes(costKind(r)),b.left);
+        if(b.date)b.left=use(spent,r=>['materials','design'].includes(costKind(r)),b.left);
         push(b.date||dates[b.kind]||dates.production,-b.left,b.label,b.kind,b.source,name);
       }
     }
@@ -205,5 +208,5 @@ const KCPayments=(()=>{
     }
     return {stages,now,trend,incoming,outgoing,events:shown,overdue,warnings,balances,reserve,risk,low,balance,stats:review};
   }
-  return {calculate,candidates,labels,end,readRates,splitBudget};
+  return {calculate,candidates,labels,end,defaults,readRates,splitBudget};
 })();

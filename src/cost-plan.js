@@ -125,6 +125,9 @@ const KCCostPlan = (function(){
     }
     d.included=false;
   }
+  function productType(d,name){
+    return d?.type||(/кухн|кухон/i.test(name)?'kitchen':/шкаф/i.test(name)?'wardrobe':'other');
+  }
   function calculate(d,contract,parse){
     const errors=[],items=[],file=!!d.file;
     let sum=0,explicit=null,area=0,hasArea=false;
@@ -160,8 +163,7 @@ const KCCostPlan = (function(){
     }
     if(d.areaText.trim()){area=Number(d.areaText.trim().replace(',','.'));hasArea=true;}
     if(hasArea&&(!Number.isFinite(area)||area<0||area>1000000))errors.push('Проверьте площадь листового материала.');
-    const byArea=hasArea?Math.round(area*50000):null;
-    const design=explicit??byArea??({kitchen:2500000,wardrobe:1500000}[d.type]??null);
+    const design=explicit??({kitchen:2500000,wardrobe:1500000}[d.type]??null);
     if(file&&!names.size)errors.push('Выберите лист со статьями и суммами.');
     if(!file&&contract)sum=Math.round(contract/2);
     const add=file&&explicit===null&&!d.included;
@@ -169,7 +171,7 @@ const KCCostPlan = (function(){
     if(!Number.isSafeInteger(sum))errors.push('Проверьте итоговую сумму.');
     if(!file&&sum&&design>sum)errors.push('Проектирование превышает норматив прямых расходов. Проверьте договор.');
     items.push(...names.values());
-    return {indicators,percent,total:errors.length||(!file&&!contract)?null:sum,items,design,byArea,explicit,area:hasArea?area:null,errors,add};
+    return {indicators,percent,total:errors.length||(!file&&!contract)?null:sum,items,design,explicit,area:hasArea?area:null,errors,add};
   }
-  return {workbook,mapSheet,calculate,compare,metrics,materialGroup,materialLabels};
+  return {productType,workbook,mapSheet,calculate,compare,metrics,materialGroup,materialLabels};
 })();

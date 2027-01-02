@@ -13,11 +13,12 @@
       (risk?'<div class="banner warn">Ниже резерва с '+ruDateFull(risk[0])+' · минимум '+money(Math.min(...values))+'</div>':'<small class="pos">Остаток не опускается ниже резерва</small>')+'</section>';
   }
   function cashNorms(s){
-    const rates=KCPayments.readRates(cash.ratesBase);
-    const input=(key,title)=>'<label>'+title+', %<input class="input" inputmode="decimal" id="cash-'+key+'" placeholder="Не задано" value="'+(rates?String(rates[key]/100).replace('.',','):'')+'"></label>';
+    const rates=KCPayments.readRates(cash.ratesBase)||KCPayments.defaults;
+    const input=(key,title)=>'<label>'+title+'<input class="input" inputmode="decimal" id="cash-'+key+'" placeholder="Не задано" value="'+String(rates[key]/100).replace('.',',')+'"></label>';
     const pct=n=>(100*n).toLocaleString('ru-RU',{maximumFractionDigits:2})+'%';
-    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50% + монтаж</b><small>Проектирование входит в долю. Ставка 500 ₽/м², без площади для шкафа 15 000 ₽, кухни 25 000 ₽. Плановый расчёт Excel имеет приоритет.</small>'+
-      '<b>Доли от полной суммы договора</b><div class="cash-select">'+input('install','Монтаж')+input('production','Производство')+'</div>'+
+    return '<section class="glass cash-box"><b>Норматив прямых расходов · 50% + монтаж</b><small>Проектирование входит в долю. Шкаф — 15 000 ₽, кухня — 25 000 ₽. Для остальных изделий укажите проектирование в Excel. Плановый расчёт Excel имеет приоритет. Если в нём нет строки монтажа, используем ставку от договора.</small>'+
+      input('install','Монтаж, % от всего договора')+
+      '<b>Производство за проект</b><div class="cash-select">'+input('kitchen','Кухня, ₽')+input('wardrobe','Шкаф, ₽')+input('other','Остальные, ₽')+'</div>'+
       '<small>Материалы = 50% договора − проектирование − производство. Монтаж оплачивается сверх 50%. Пока сумма не определена, резервируем остаток на дату закупки.</small>'+
       cashBtn('rates','Сохранить нормативы','',true)+
       '<div class="row between">'+cashBtn('year','‹','-1')+'<b>Закрытые · '+s.year+'</b>'+cashBtn('year','›','1')+'</div>'+
@@ -130,8 +131,9 @@
         const text=$('#cash-'+id).value.trim();
         return /^\d{1,2}([.,]\d{1,2})?$/.test(text)?KC.parseMoney(text):null;
       };
-      const raw=JSON.stringify({install:percent('install'),production:percent('production')});
-      if(!KCPayments.readRates(raw))return toast('Укажите оба процента. Каждая ставка от 0 до 50%.');
+      const amount=id=>KC.parseMoney($('#cash-'+id).value.trim());
+      const raw=JSON.stringify({version:2,install:percent('install'),kitchen:amount('kitchen'),wardrobe:amount('wardrobe'),other:amount('other')});
+      if(!KCPayments.readRates(raw))return toast('Монтаж от 0 до 50%. Укажите три суммы производства в рублях.');
       return cashStore('cashRates',raw);
     }
     if(a==='reserve'){
